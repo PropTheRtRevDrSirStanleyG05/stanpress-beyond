@@ -666,7 +666,7 @@ export const localAdapter = {
       files.map((f) => ({ path: f.path, content: f.base64 ? undefined : f.content, base64: f.base64 })),
       drafts,
     ) as Any[];
-    // StanPress AI plugin export: knowledge pack + chat page + widget,
+    // Orion-Synthexis plugin export: knowledge pack + chat page + widget,
     // only when enabled for the site; otherwise zero footprint.
     const augmented = ai?.enabled
       ? (Lib.augmentExportWithAi(exported, ai) as Any[])
@@ -674,7 +674,7 @@ export const localAdapter = {
     return toUiFiles(augmented);
   },
 
-  /** Files a GitHub push must include: drafts + StanPress AI changes. */
+  /** Files a GitHub push must include: drafts + Orion-Synthexis changes. */
   aiPushFiles(files: UiFile[], drafts: Record<string, string>, ai?: Any): Array<{ path: string; content: string }> {
     if (!ai?.enabled) return Object.entries(drafts).map(([path, content]) => ({ path, content }));
     const base = new Map(files.map((f) => [f.path, f.content]));

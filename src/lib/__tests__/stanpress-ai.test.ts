@@ -175,7 +175,7 @@ describe("static export integration", () => {
     expect(chat).toContain("data-stanpress-ai-chat");
     // Engine in export is byte-identical to the plugin asset.
     const engine = out.find((f) => f.path === "stanpress-ai/stanpress-ai.js")!.content!;
-    expect(engine).toContain("StanPress AI by STANBEYOND");
+    expect(engine).toContain("Orion-Synthexis (StanPress AI) by STANBEYOND");
     expect(engine.length).toBeGreaterThan(10_000);
   });
 

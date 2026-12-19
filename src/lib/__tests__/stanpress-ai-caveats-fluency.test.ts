@@ -131,9 +131,9 @@ describe("(c) conversation summary (conversational.rs respond order)", () => {
 });
 
 describe("(d) persona name/voice in answers", () => {
-  it("default persona is StanPress AI; configured name+voice surface", () => {
+  it("default persona is Orion-Synthexis (original name); configured name+voice surface", () => {
     expect(F.createConversationalEngine().respond("who are you?").text)
-      .toContain("I'm StanPress AI");
+      .toContain("I'm Orion-Synthexis");
     const e = F.createConversationalEngine({
       personaName: "Ada",
       personaVoice: "warm and brief",
@@ -155,8 +155,11 @@ describe("(d) persona name/voice in answers", () => {
     });
     expect(e.personaName).toBe("Ada Lovelace");
     expect(e.personaVoice.length).toBe(500);
-    expect(F.normalizePersona({ personaName: "   " }).personaName).toBe("StanPress AI");
-    expect(F.normalizePersona(null)).toEqual({ personaName: "StanPress AI", personaVoice: "" });
+    expect(F.normalizePersona({ personaName: "   " }).personaName).toBe("Orion-Synthexis");
+    // Legacy stored default upgrades to the original name.
+    expect(F.normalizePersona({ personaName: "StanPress AI" }).personaName).toBe("Orion-Synthexis");
+    expect(sanitizePersona({ personaName: "StanPress AI" }).personaName).toBe("Orion-Synthexis");
+    expect(F.normalizePersona(null)).toEqual({ personaName: "Orion-Synthexis", personaVoice: "" });
     expect(sanitizePersona({ personaName: "y".repeat(100) }).personaName.length).toBe(80);
   });
 
@@ -179,8 +182,9 @@ describe("(d) persona name/voice in answers", () => {
     });
     expect(index.persona).toEqual({ personaName: "Ada", personaVoice: "warm and brief" });
     expect(new AI.KnowledgeBase(index).persona.personaName).toBe("Ada");
-    expect(AI.normalizePersona(null).personaName).toBe("StanPress AI");
-    expect(AI.buildIndex([], {}).persona.personaName).toBe("StanPress AI");
+    expect(AI.normalizePersona(null).personaName).toBe("Orion-Synthexis");
+    expect(AI.normalizePersona({ personaName: "StanPress AI" }).personaName).toBe("Orion-Synthexis");
+    expect(AI.buildIndex([], {}).persona.personaName).toBe("Orion-Synthexis");
   });
 
   it("chat + widget render configured persona as text (no HTML injection)", () => {
@@ -192,6 +196,7 @@ describe("(d) persona name/voice in answers", () => {
     expect(chat.persona.personaName).toContain("<img");
     expect(root.querySelector("img")).toBeNull();
     expect(root.textContent).toContain("Voice: warm");
+    expect(AI.mountWidget(kb).fab.textContent).toBe("Ask Orion-Synthexis");
     const widget = AI.mountWidget(kb, { persona: { personaName: "Ada" } });
     expect(widget.fab.textContent).toBe("Ask Ada");
     expect(widget.panel.textContent).toContain("Ada");
@@ -226,7 +231,7 @@ describe("(d) persona in static export config", () => {
     expect(knowledge.persona).toEqual({ personaName: "Ada", personaVoice: "warm and brief" });
   });
 
-  it("defaults to StanPress AI; evil persona cannot break out of script/HTML", () => {
+  it("defaults to Orion-Synthexis; evil persona cannot break out of script/HTML", () => {
     const evil = "</script><script>alert(1)</script>";
     const chat = aiChatPageHtml("Site", { personaName: evil, personaVoice: evil });
     expect(chat).not.toContain(evil);
@@ -236,14 +241,15 @@ describe("(d) persona in static export config", () => {
       personaName: evil,
     });
     expect(widget).not.toContain(evil);
-    expect(aiChatPageHtml("Site")).toContain("Ask StanPress AI");
+    expect(aiChatPageHtml("Site")).toContain("<title>Ask Orion-Synthexis — Site</title>");
+    expect(aiChatPageHtml("Site")).toContain("<h1>Ask Orion-Synthexis about Site</h1>");
     expect(personaConfigScript({ personaName: "Ada", personaVoice: "" }))
       .toContain('"personaName":"Ada"');
     const out = augmentExportWithAi(site, { enabled: true });
     const knowledge = JSON.parse(
       out.find((f) => f.path === "stanpress-ai/knowledge.json")!.content!,
     );
-    expect(knowledge.persona.personaName).toBe("StanPress AI");
+    expect(knowledge.persona.personaName).toBe("Orion-Synthexis");
   });
 });
 

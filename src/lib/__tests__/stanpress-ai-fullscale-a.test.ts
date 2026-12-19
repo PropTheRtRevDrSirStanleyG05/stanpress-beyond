@@ -456,7 +456,7 @@ describe("editor.js appendFallback", () => {
     sandbox.globalThis = sandbox;
     sandbox.window = sandbox;
     sandbox.StanPressAI = {
-      normalizePersona: () => ({ personaName: "StanPress AI", personaVoice: "" }),
+      normalizePersona: () => ({ personaName: "Orion-Synthexis", personaVoice: "" }),
       KnowledgeBase: class { chunks = []; vocab = []; },
       htmlToText: (s: string) => s,
       autocorrect: () => [fix],

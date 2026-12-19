@@ -1,5 +1,5 @@
 /**
- * StanPress AI symbolic module (lazy-loaded) by STANBEYOND.
+ * Orion-Synthexis symbolic module (lazy-loaded) by STANBEYOND.
  *
  * Faithful JS ports of Synthexis KeimKern Studio (MIT) mechanisms:
  * pseudo_ir.rs (FM-index, random indexing, e-graph, CEGIS, ATN, AIML,
@@ -280,7 +280,7 @@ class AimlEngine{
   e.add('goodbye','Goodbye.');e.add('bye','<srai>goodbye</srai>');
   e.add('my name is *','Nice to meet you, <star/>.');
   e.add('i like *','What do you like about <star/>?');
-  e.add('what is your name','I am StanPress AI.');
+  e.add('what is your name','I am Orion-Synthexis.');
   e.add('*','',null,null);e.cats.pop(); // no catch-all: decline instead
   return e;}
  matchPattern(pat,input){const p=pat.split(/\s+/),w=input.split(/\s+/);

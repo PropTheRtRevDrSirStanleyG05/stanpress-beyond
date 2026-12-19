@@ -1,4 +1,8 @@
-# StanPress AI by STANBEYOND (optional bundled plugin)
+# Orion-Synthexis (StanPress AI) by STANBEYOND (optional bundled plugin)
+
+The AI's name is **Orion-Synthexis** (its original name); "StanPress AI"
+remains only as the plugin slug/folder (`stanpress-ai`) for compatibility.
+A custom persona name in settings overrides the default.
 
 Client-side Chimera+Pseudo-AI for free static sites: whole-website
 knowledge pack + optional Knowledge Pack folder, AI Chat page, tiny

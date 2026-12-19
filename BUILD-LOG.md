@@ -542,3 +542,18 @@
   coverage ~19-25% of 511 in-scope tests. vitest 545/545, tsc clean,
   vite build OK, assembler 33/33 markers (11 plugin files), QA PASS
   subpath chat/KB/symbolic/widget 0 errors. No release/tag.
+- 2026-12-19 — Orion-Synthexis name restored (plugin 0.4.1). Stanley:
+  the AI carries its original name, Orion-Synthexis, on every
+  user-facing surface: plugin display name "Orion-Synthexis
+  (StanPress AI) by STANBEYOND", Settings menu/page, default persona,
+  ai-chat.html title/header, per-page widget ("Ask Orion-Synthexis"),
+  Gutenberg sidebar, knowledge.json persona, identity templates
+  ("I'm Orion-Synthexis"), host Editor toggle + notify text, docs/
+  README/ledger. Slug/folder/shortcode/block/REST/export asset dir
+  stay `stanpress-ai` for compatibility. Blank persona = Orion-
+  Synthexis; stored legacy default "StanPress AI" upgrades
+  automatically; custom persona still overrides. Host-app persona
+  name/voice inputs added beside the Editor toggle, wired into
+  export/push. vitest 545/545, tsc clean, vite build OK, assembler
+  33/33 markers, QA PASS (identity + widget label + knowledge persona
+  checks added, screenshots show Orion-Synthexis). No release/tag.

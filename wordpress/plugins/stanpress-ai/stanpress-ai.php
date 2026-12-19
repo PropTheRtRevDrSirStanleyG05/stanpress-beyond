@@ -1,8 +1,8 @@
 <?php
 /**
- * Plugin Name:       StanPress AI by STANBEYOND
- * Description:       Optional client-side Chimera+Pseudo-AI for static sites: the whole website becomes its knowledge pack, plus an optional Knowledge Pack folder. Adds an AI Chat page, a tiny per-page chat box (summarize/ask), and editor autocorrect/autofill/suggestions. No server, no API keys — everything runs in the visitor's browser.
- * Version:           0.4.0
+ * Plugin Name:       Orion-Synthexis (StanPress AI) by STANBEYOND
+ * Description:       Orion-Synthexis, optional client-side Chimera+Pseudo-AI for static sites: the whole website becomes its knowledge pack, plus an optional Knowledge Pack folder. Adds an AI Chat page, a tiny per-page chat box (summarize/ask), and editor autocorrect/autofill/suggestions. No server, no API keys — everything runs in the visitor's browser.
+ * Version:           0.4.1
  * Author:            Stanley Garland (STANBEYOND)
  * License:           GPL-2.0-or-later
  * Text Domain:       stanpress-ai
@@ -10,7 +10,7 @@
  * Optional and inactive by default. StanPress Beyond core stays native;
  * this plugin is the Stanley-ordered exception that ships bundled so a
  * static site can carry its own AI. When inactive (or not exported),
- * the published site has zero StanPress AI footprint.
+ * the published site has zero Orion-Synthexis footprint.
  *
  * Ported mechanisms (BM25, HDC hypervectors, CfC, DEQ, grammar_fix,
  * Damerau-Levenshtein) come from Synthexis KeimKern Studio (MIT).
@@ -23,7 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'STANPRESS_AI_VERSION', '0.4.0' );
+define( 'STANPRESS_AI_VERSION', '0.4.1' );
 define( 'STANPRESS_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'STANPRESS_AI_URL', plugin_dir_url( __FILE__ ) );
 /** Devs drop extra knowledge files here (md/txt/json/html). */
@@ -39,7 +39,7 @@ class StanPress_AI {
 			'widget'    => true,   // Tiny per-page chat box on exported pages.
 			'editor'    => true,   // Autocorrect/autofill/suggestions in Gutenberg.
 			'site_name'     => '',
-			'persona_name'  => 'StanPress AI',
+			'persona_name'  => 'Orion-Synthexis',
 			'persona_voice' => '',
 		);
 	}
@@ -68,8 +68,8 @@ class StanPress_AI {
 
 	public static function admin_menu() {
 		add_options_page(
-			__( 'StanPress AI', 'stanpress-ai' ),
-			__( 'StanPress AI', 'stanpress-ai' ),
+			__( 'Orion-Synthexis', 'stanpress-ai' ),
+			__( 'Orion-Synthexis', 'stanpress-ai' ),
 			'manage_options',
 			'stanpress-ai',
 			array( __CLASS__, 'settings_page' )
@@ -98,17 +98,19 @@ class StanPress_AI {
 			'widget'        => ! empty( $input['widget'] ),
 			'editor'        => ! empty( $input['editor'] ),
 			'site_name'     => isset( $input['site_name'] ) ? sanitize_text_field( $input['site_name'] ) : '',
-			'persona_name'  => '' !== trim( $name ) ? trim( $name ) : 'StanPress AI',
+			'persona_name'  => ( '' !== trim( $name ) && 'StanPress AI' !== trim( $name ) ) ? trim( $name ) : 'Orion-Synthexis',
 			'persona_voice' => trim( preg_replace( '/\s+/', ' ', $voice ) ),
 		);
 	}
 
-	/** Configured persona for chat page, widget, editor, and export. */
+	/** Configured persona for chat page, widget, editor, and export.
+	 * Blank or the legacy default 'StanPress AI' resolves to the AI's
+	 * original name, Orion-Synthexis; a custom name still overrides. */
 	public static function persona() {
 		$s = self::settings();
 		return array(
 			'personaName'  => '' !== trim( (string) $s['persona_name'] )
-				? trim( (string) $s['persona_name'] ) : 'StanPress AI',
+				&& 'StanPress AI' !== trim( (string) $s['persona_name'] ) ? trim( (string) $s['persona_name'] ) : 'Orion-Synthexis',
 			'personaVoice' => trim( (string) $s['persona_voice'] ),
 		);
 	}
@@ -140,7 +142,7 @@ class StanPress_AI {
 		$chunks   = count( $index['chunks'] );
 		?>
 		<div class="wrap">
-			<h1><?php esc_html_e( 'StanPress AI by STANBEYOND', 'stanpress-ai' ); ?></h1>
+			<h1><?php esc_html_e( 'Orion-Synthexis (StanPress AI) by STANBEYOND', 'stanpress-ai' ); ?></h1>
 			<p><?php esc_html_e( 'Your whole website becomes the AI\'s knowledge pack. Everything runs client-side in the visitor\'s browser — no server, no API keys, works on free static hosting. Answers cite their source pages and decline honestly when the site does not cover a question.', 'stanpress-ai' ); ?></p>
 			<p>
 				<?php
@@ -176,9 +178,9 @@ class StanPress_AI {
 						<th scope="row"><label for="stanpress-ai-persona-name"><?php esc_html_e( 'Persona name', 'stanpress-ai' ); ?></label></th>
 						<td><input id="stanpress-ai-persona-name" type="text" class="regular-text" maxlength="80"
 							name="<?php echo esc_attr( self::OPTION ); ?>[persona_name]"
-							value="<?php echo esc_attr( $s['persona_name'] ); ?>"
-							placeholder="StanPress AI">
-						<p class="description"><?php esc_html_e( 'Name the chat page, per-page chat box, and editor sidebar use for the AI. Blank resets to StanPress AI.', 'stanpress-ai' ); ?></p></td>
+							value="<?php echo esc_attr( self::persona()['personaName'] ); ?>"
+							placeholder="Orion-Synthexis">
+						<p class="description"><?php esc_html_e( 'Name the chat page, per-page chat box, and editor sidebar use for the AI. Blank resets to Orion-Synthexis, its original name.', 'stanpress-ai' ); ?></p></td>
 					</tr>
 					<tr>
 						<th scope="row"><label for="stanpress-ai-persona-voice"><?php esc_html_e( 'Persona voice / style', 'stanpress-ai' ); ?></label></th>
@@ -197,7 +199,7 @@ class StanPress_AI {
 				</table>
 				<?php submit_button(); ?>
 			</form>
-			<p><?php esc_html_e( 'Shortcode [stanpress_ai_chat] and the "StanPress AI Chat" block place the chat anywhere. Deactivate this plugin and exports carry zero StanPress AI footprint.', 'stanpress-ai' ); ?></p>
+			<p><?php esc_html_e( 'Shortcode [stanpress_ai_chat] and the "Orion-Synthexis Chat" block place the chat anywhere. Deactivate this plugin and exports carry zero Orion-Synthexis footprint.', 'stanpress-ai' ); ?></p>
 		</div>
 		<?php
 	}
@@ -209,7 +211,7 @@ class StanPress_AI {
 			'stanpress/ai-chat',
 			array(
 				'api_version'     => 3,
-				'title'           => __( 'StanPress AI Chat', 'stanpress-ai' ),
+				'title'           => __( 'Orion-Synthexis Chat', 'stanpress-ai' ),
 				'category'        => 'widgets',
 				'render_callback' => array( __CLASS__, 'chat_shortcode' ),
 			)

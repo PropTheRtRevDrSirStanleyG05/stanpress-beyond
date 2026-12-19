@@ -104,7 +104,7 @@ Cargo, and GitHub Actions weekly.
   hotlink inserted automatically (optional local-copy toggle). The
   host app holds the IA keys and makes the archive.org requests; keys
   never enter the WordPress page.
-- **StanPress AI (optional bundled plugin)** — client-side
+- **Orion-Synthexis (optional bundled plugin, slug `stanpress-ai`)** — client-side
   Chimera+Pseudo-AI for your free static site, ported from Synthexis
   KeimKern Studio: the entire website becomes its knowledge pack,
   plus an optional `knowledge-pack/` folder of extra dev data. Adds a
@@ -121,7 +121,7 @@ Cargo, and GitHub Actions weekly.
   See [docs/stanpress-ai.md](docs/stanpress-ai.md); port ledger [docs/stanpress-ai-port.md](docs/stanpress-ai-port.md).
 - **BYOK AI** — bring your own key/endpoint: LM Studio, Ollama,
   OpenRouter, Gemini, or any OpenAI-compatible endpoint. Your keys stay
-  on your device; no cloud AI is proxied (the optional on-device StanPress AI plugin above is separate).
+  on your device; no cloud AI is proxied (the optional on-device Orion-Synthexis plugin above is separate).
 - **MCP tools** — connect Model Context Protocol servers over
   **HTTP/SSE on every platform**, plus **stdio** servers on desktop
   (Windows/Linux) only, where spawning a local process is possible.

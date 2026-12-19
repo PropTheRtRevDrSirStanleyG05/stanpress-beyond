@@ -1,5 +1,5 @@
 /**
- * StanPress AI fluency/intent module (lazy-loaded) by STANBEYOND.
+ * Orion-Synthexis fluency/intent module (lazy-loaded) by STANBEYOND.
  *
  * Faithful JS ports of Synthexis KeimKern Studio (MIT) mechanisms:
  * natural-language intent routing (natural_intent.rs — 57 intents
@@ -1432,7 +1432,8 @@
 			.replace(/\s+/g, ' ').trim().slice(0, 80);
 		voice = String(voice || '').replace(/[\u0000-\u001f\u007f]/g, ' ')
 			.replace(/\s+/g, ' ').trim().slice(0, 500);
-		return { personaName: name || 'StanPress AI', personaVoice: voice };
+		if (name === 'StanPress AI') name = ''; /* legacy default -> original name */
+		return { personaName: name || 'Orion-Synthexis', personaVoice: voice };
 	}
 
 	function ConversationalEngine(persona) {

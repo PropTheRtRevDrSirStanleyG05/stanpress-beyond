@@ -1,6 +1,6 @@
-// StanPress AI static-export integration. GPLv2+.
+// Orion-Synthexis (StanPress AI plugin) static-export integration. GPLv2+.
 //
-// When enabled for a site (the optional StanPress AI plugin activated in
+// When enabled for a site (the optional Orion-Synthexis plugin activated in
 // WordPress + the per-site host toggle), export gains:
 //   stanpress-ai/stanpress-ai.js   client-side Chimera+Pseudo-AI engine
 //   stanpress-ai/knowledge.json    versioned knowledge pack: the entire
@@ -27,7 +27,8 @@ export interface StanPressAiOptions {
   chatPage?: boolean;
   widget?: boolean;
   siteName?: string;
-  /** Persona from plugin settings; default name "StanPress AI". */
+  /** Persona from plugin settings / host UI; default name is the
+   * AI's original name, "Orion-Synthexis". */
   personaName?: string;
   personaVoice?: string;
   persona?: Partial<StanPressAiPersona> & { name?: string; voice?: string };
@@ -35,6 +36,11 @@ export interface StanPressAiOptions {
 
 /** Same sanitization as the plugin + client engine: strip control
  * characters, collapse whitespace, cap name 80 / voice 500 chars. */
+export const DEFAULT_PERSONA_NAME = "Orion-Synthexis";
+/** Pre-rename default; stored configs carrying it upgrade to the
+ * original name instead of pinning the old branding. */
+export const LEGACY_DEFAULT_PERSONA_NAME = "StanPress AI";
+
 export function sanitizePersona(
   input?: Partial<StanPressAiPersona> & { name?: string; voice?: string } | string | null,
 ): StanPressAiPersona {
@@ -43,7 +49,8 @@ export function sanitizePersona(
     String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, cap);
   const personaName = clean(raw.personaName ?? raw.name, 80);
   return {
-    personaName: personaName || "StanPress AI",
+    personaName: personaName && personaName !== LEGACY_DEFAULT_PERSONA_NAME
+      ? personaName : DEFAULT_PERSONA_NAME,
     personaVoice: clean(raw.personaVoice ?? raw.voice, 500),
   };
 }
@@ -263,7 +270,7 @@ export function injectWidget(
 }
 
 /**
- * Apply StanPress AI to an export file list. Disabled (plugin inactive /
+ * Apply Orion-Synthexis to an export file list. Disabled (plugin inactive /
  * toggle off) returns the input unchanged — zero footprint.
  */
 export function augmentExportWithAi(

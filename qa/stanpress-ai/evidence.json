@@ -1,20 +1,22 @@
 {
   "pass": true,
   "sizes": {
-    "engineBytes": 94811,
-    "reasonBytes": 65504,
+    "engineBytes": 94918,
+    "reasonBytes": 65507,
     "moduleBytes": {
-      "stanpress-ai-reason.js": 65504,
-      "stanpress-ai-kb.js": 142523,
-      "stanpress-ai-fluency.js": 218986,
-      "stanpress-ai-symbolic.js": 259557,
-      "stanpress-ai-ml.js": 529331
+      "stanpress-ai-reason.js": 65507,
+      "stanpress-ai-kb.js": 142526,
+      "stanpress-ai-fluency.js": 219072,
+      "stanpress-ai-symbolic.js": 259563,
+      "stanpress-ai-ml.js": 529334
     },
-    "knowledgeBytes": 771,
+    "knowledgeBytes": 774,
     "chunks": 3
   },
   "checks": {
     "chatAnswer": true,
+    "knowledgePersonaOrionSynthexis": true,
+    "identityOrionSynthexis": true,
     "chatCitation": true,
     "knowledgePackAnswer": true,
     "honestDecline": true,
@@ -23,6 +25,7 @@
     "kbFactViaLazyModule": true,
     "symbolicViaLazyModule": true,
     "subpathServing": true,
+    "widgetLabelOrionSynthexis": true,
     "widgetSummarize": true
   },
   "pageErrors": []

@@ -1,5 +1,5 @@
 /**
- * StanPress AI knowledge-base module (lazy-loaded) by STANBEYOND.
+ * Orion-Synthexis knowledge-base module (lazy-loaded) by STANBEYOND.
  *
  * GENERATED FILE — do not edit by hand. Regenerate with:
  *   node scripts/gen-stanpress-ai-kb.mjs [path-to-pseudo_kb.rs]

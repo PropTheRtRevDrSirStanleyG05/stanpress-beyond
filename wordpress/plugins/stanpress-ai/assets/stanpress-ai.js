@@ -1,5 +1,5 @@
 /**
- * StanPress AI by STANBEYOND — client-side Pseudo-AI for static sites.
+ * Orion-Synthexis (StanPress AI) by STANBEYOND — client-side Pseudo-AI for static sites.
  *
  * Web-standard port of the portable mechanisms from Synthexis KeimKern
  * Studio's Chimera+Pseudo-AI (MIT, Stanley Garland): BM25 retrieval
@@ -47,7 +47,8 @@
 			.replace(/\s+/g, ' ').trim().slice(0, 80);
 		voice = String(voice || '').replace(/[\u0000-\u001f\u007f]/g, ' ')
 			.replace(/\s+/g, ' ').trim().slice(0, 500);
-		return { personaName: name || 'StanPress AI', personaVoice: voice };
+		if (name === 'StanPress AI') name = ''; /* legacy default -> original name */
+		return { personaName: name || 'Orion-Synthexis', personaVoice: voice };
 	}
 	function personaFrom(options, kb) {
 		if (options && (options.persona || options.personaName || options.personaVoice))
@@ -1393,7 +1394,7 @@
 		if (!endpoint || typeof endpoint !== 'string' || !validHttpUrl(endpoint)) {
 			throw seamError('endpoint-required',
 				'An MCP endpoint URL must be configured by the user ' +
-				'(http(s)://host/...); StanPress AI ships no default server.');
+				'(http(s)://host/...); Orion-Synthexis ships no default server.');
 		}
 		var transport = function (requestJson) {
 			return fetchWithTimeout(endpoint, {
@@ -1499,7 +1500,7 @@
 		if (!endpoint || typeof endpoint !== 'string' || !validHttpUrl(endpoint)) {
 			return Promise.reject(seamError('endpoint-required',
 				'An api endpoint URL must be configured by the user ' +
-				'(http(s)://host/...); StanPress AI ships no default server.'));
+				'(http(s)://host/...); Orion-Synthexis ships no default server.'));
 		}
 		return fetchWithTimeout(endpoint, {
 			method: 'POST',
@@ -2309,7 +2310,7 @@
 	}
 
 	var api = {
-		version: '0.4.0',
+		version: '0.4.1',
 		INDEX_VERSION: INDEX_VERSION,
 		norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 		splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,

@@ -28,7 +28,7 @@ export interface UiSite {
   lastPulledAt?: string;
   lastPushedAt?: string;
   lastHeadSha?: string;
-  /** Optional StanPress AI plugin export (chat page + widget + knowledge pack). */
+  /** Optional Orion-Synthexis (StanPress AI) plugin export (chat page + widget + knowledge pack). */
   stanpressAi?: { enabled: boolean; chatPage?: boolean; widget?: boolean; personaName?: string; personaVoice?: string };
 }
 

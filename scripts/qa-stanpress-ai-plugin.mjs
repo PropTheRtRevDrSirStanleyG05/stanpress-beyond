@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// QA StanPress AI plugin live in bundled Playground: activate plugin,
+// QA Orion-Synthexis plugin live in bundled Playground: activate plugin,
 // settings page, shortcode/block render, Gutenberg sidebar
 // autocorrect/autofill/suggestions, export-with-plugin assets.
 // Re-bakes overlay+plugin delta into bundle copy (QA only; CI restages).
@@ -338,7 +338,7 @@ async function main(){
  log("rendered: "+JSON.stringify(rendered));
  evidence.checks.shortcodeRender=rendered.hasChat&&rendered.hasEngine;
  evidence.checks.widgetOnFrontend=rendered.hasWidget;
- // Gutenberg sidebar: insert typo paragraph, open StanPress AI sidebar.
+ // Gutenberg sidebar: insert typo paragraph, open Orion-Synthexis sidebar.
  await frame.evaluate(()=>{
    const {createBlock}=window.wp.blocks;
    const block=createBlock("core/paragraph",{content:"the the studioo makes films in Washington"});
@@ -349,19 +349,19 @@ async function main(){
  });
  await sleep(2500);
  const sidebarText=await frame.locator("body").innerText();
- evidence.checks.sidebarPresent=sidebarText.includes("StanPress AI");
+ evidence.checks.sidebarPresent=sidebarText.includes("Orion-Synthexis");
  const checkBtn=frame.getByRole("button",{name:"Check writing"}).first();
  if(await checkBtn.isVisible().catch(()=>false)){await checkBtn.click();await sleep(1500);}
  const afterText=await frame.locator("body").innerText();
  evidence.checks.autocorrectShown=/studioo|Grammar|Spelling/.test(afterText);
- evidence.sidebarExcerpt=afterText.slice(afterText.indexOf("StanPress AI"),afterText.indexOf("StanPress AI")+1200);
+ evidence.sidebarExcerpt=afterText.slice(afterText.indexOf("Orion-Synthexis"),afterText.indexOf("Orion-Synthexis")+1200);
  evidence.checks.suggestionsShown=/autofill/i.test(afterText)&&/suggestions/i.test(afterText);
  await screenshot("plugin-editor-sidebar.png");
  // Settings page via wp-admin navigation in frame.
  await frame.evaluate(()=>{location.href="options-general.php?page=stanpress-ai";});
  await sleep(6000);
  const settingsText=await frame.locator("body").innerText().catch(()=>"" );
- evidence.checks.settingsPage=settingsText.includes("StanPress AI by STANBEYOND")&&settingsText.includes("Knowledge pack");
+ evidence.checks.settingsPage=settingsText.includes("Orion-Synthexis (StanPress AI) by STANBEYOND")&&settingsText.includes("Knowledge pack");
  await screenshot("plugin-settings.png");
  evidence.pass=Object.values(evidence.checks).every(Boolean)&&evidence.pageErrors.length===0;
 }

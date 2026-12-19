@@ -1,4 +1,12 @@
-# StanPress AI by STANBEYOND
+# Orion-Synthexis (StanPress AI) by STANBEYOND
+
+The AI is named **Orion-Synthexis** — its original name. "StanPress AI"
+survives only as the plugin slug/folder, shortcode, block name, REST
+namespace and export asset folder (`stanpress-ai/`) for compatibility;
+every user-facing surface (chat page, per-page chat box, Gutenberg
+sidebar, settings, identity answers) says Orion-Synthexis unless a
+custom persona name is configured. Stored configs carrying the old
+default name upgrade automatically.
 
 Optional bundled plugin that gives a **free static website its own AI**,
 running entirely client-side in the visitor's browser. No server, no API
@@ -8,19 +16,19 @@ Internet Archive, a folder) and — with an inlined knowledge pack — from
 
 StanPress Beyond core stays native. This plugin is the one bundled
 exception, **inactive by default**: activate it in WordPress
-(Plugins → StanPress AI) and flip the **StanPress AI** toggle in the
+(Plugins → Orion-Synthexis (StanPress AI)) and flip the **Orion-Synthexis** toggle in the
 StanPress Editor for the site. Inactive/off = exports carry zero
-StanPress AI footprint.
+Orion-Synthexis footprint.
 
 ## What it adds
 
 1. **AI Chat page** (`ai-chat.html`) — a standard chat UI for viewers.
    Answers are grounded in the site's knowledge pack, cite their source
    pages, and decline honestly when the site doesn't cover a question.
-2. **Tiny per-page chat box** — a floating "Ask AI" button on every
+2. **Tiny per-page chat box** — a floating "Ask Orion-Synthexis" button on every
    exported page: *Summarize this page* plus ask-about-this-site.
    Toggleable in plugin settings.
-3. **Editor assistance** — a StanPress AI sidebar in Gutenberg:
+3. **Editor assistance** — an Orion-Synthexis sidebar in Gutenberg:
    autocorrect (spelling + grammar), autofill continuations learned
    from your site, and title/tag/heading/summary suggestions. Nothing
    is ever auto-applied; every suggestion needs your **Accept**.
@@ -60,8 +68,9 @@ push sends only the files that changed.
 
 ## How it works (honest scope)
 
-Web-standard JavaScript port of the **portable mechanisms** from
-Synthexis KeimKern Studio's Chimera+Pseudo-AI (MIT):
+Web-standard JavaScript port of the Chimera Layers + Pseudo-AI Tier
+from Synthexis KeimKern Studio (MIT) — mechanism parity in scope,
+full-scale constants/tables, lazy modules; see the port ledger:
 
 - **BM25 retrieval** — same formula/constants as `pseudo_ai.rs`
   (k1 = 1.5, b = 0.75).
@@ -75,9 +84,10 @@ Synthexis KeimKern Studio's Chimera+Pseudo-AI (MIT):
 - Extractive QA/summarization, n-gram autofill and keyword
   suggestions built on those mechanisms.
 
-This is deliberately **not** the full Synthexis stack: the seeded
-Chimera recurrence, GGUF model runtime, GPU kernels and
-corpus-scale retrieval don't run in a static page and aren't claimed.
+GGUF and Seed AI are deliberately **not** included (out of scope by
+design, see below): no seeded model runtime or GPU kernels run in a
+static page, and none are claimed. The site's own knowledge pack
+replaces corpus-scale retrieval.
 Answers are extractive (real sentences from your site, cited), not
 generated prose — the AI cannot invent facts your site doesn't state,
 and says so when it doesn't know.
@@ -91,15 +101,17 @@ offline.
 
 ## Settings
 
-WordPress → Settings → StanPress AI: chat page on/off, per-page chat
-box on/off, editor assistance on/off, site name. Shortcode
-`[stanpress_ai_chat]` and the **StanPress AI Chat** block place the
+WordPress → Settings → Orion-Synthexis: chat page on/off, per-page chat
+box on/off, editor assistance on/off, persona name/voice (blank name =
+Orion-Synthexis; the StanPress Editor toggle area has the same persona
+fields for exports), site name. Shortcode
+`[stanpress_ai_chat]` and the **Orion-Synthexis Chat** block place the
 chat anywhere. REST: `GET stanpress-ai/v1/status`,
 `GET stanpress-ai/v1/knowledge` (editors only).
 
 ## Scope + static-host compliance
 
-StanPress AI is the Chimera Layers + Pseudo-AI Tier only, executed
+Orion-Synthexis is the Chimera Layers + Pseudo-AI Tier only, executed
 client-side. GGUF and Seed AI from Synthexis are **not** included —
 by design, so free static sites keep GitHub Pages / Cloudflare Pages
 ToS support. Exports are purely static files (no server code), all

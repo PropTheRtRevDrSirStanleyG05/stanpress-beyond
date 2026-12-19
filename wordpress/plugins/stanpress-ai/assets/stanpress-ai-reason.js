@@ -1,5 +1,5 @@
 /**
- * StanPress AI reasoning module (lazy-loaded) by STANBEYOND.
+ * Orion-Synthexis reasoning module (lazy-loaded) by STANBEYOND.
  *
  * Faithful JS ports of Synthexis KeimKern Studio (MIT) mechanisms:
  * math (pseudo_math2.rs, all 23 handlers), sketches (pseudo_sweep_ml.rs),

@@ -1,5 +1,5 @@
 /**
- * StanPress AI ML/brain module (lazy-loaded) by STANBEYOND.
+ * Orion-Synthexis ML/brain module (lazy-loaded) by STANBEYOND.
  *
  * Faithful JS ports of Synthexis KeimKern Studio (MIT, Stanley Garland)
  * mechanisms, CPU math only, deterministic seeded RNGs, bounded inputs

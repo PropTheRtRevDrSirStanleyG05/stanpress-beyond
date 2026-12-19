@@ -484,7 +484,7 @@ export async function assemble(args) {
     throw new Error('overlay contains wp-content/plugins/ — StanPress is native core, not a plugin');
   }
 
-  // Optional bundled plugin (Stanley-ordered exception): StanPress AI
+  // Optional bundled plugin (Stanley-ordered exception): Orion-Synthexis (StanPress AI)
   // ships in wp-content/plugins, INACTIVE by default (WordPress never
   // auto-activates bundled plugins). Core remains native; this is the
   // only plugin StanPress itself bundles.
@@ -528,7 +528,7 @@ export async function assemble(args) {
     ['wp-includes/js/stanpress/ia-media-browser.js', 'stanpress-ia-media'],
     ['wp-includes/js/stanpress/ia-media-browser.js', 'browseRouter'],
     ['wp-includes/js/stanpress/ia-media-browser.js', 'upload-file'],
-    ['wp-content/plugins/stanpress-ai/stanpress-ai.php', 'Plugin Name:       StanPress AI by STANBEYOND'],
+    ['wp-content/plugins/stanpress-ai/stanpress-ai.php', 'Plugin Name:       Orion-Synthexis (StanPress AI) by STANBEYOND'],
     ['wp-content/plugins/stanpress-ai/assets/stanpress-ai.js', 'KnowledgeBase'],
     ['wp-content/plugins/stanpress-ai/assets/editor.js', 'stanpress-ai'],
     ['wp-content/plugins/stanpress-ai/assets/stanpress-ai-reason.js', 'StanPressAIReason'],

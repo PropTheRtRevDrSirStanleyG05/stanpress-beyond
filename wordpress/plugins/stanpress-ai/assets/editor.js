@@ -1,5 +1,5 @@
 /**
- * StanPress AI editor assistance (Gutenberg sidebar).
+ * Orion-Synthexis editor assistance (Gutenberg sidebar).
  *
  * Autocorrect, autofill and suggestions while writing — all client-side
  * via window.StanPressAI (assets/stanpress-ai.js) and the site knowledge
@@ -25,7 +25,7 @@
 				window.STANPRESS_AI_CONFIG ||
 				(window.STANPRESS_AI_KNOWLEDGE || {}).persona || null);
 		}
-		return { personaName: 'StanPress AI', personaVoice: '' };
+		return { personaName: 'Orion-Synthexis', personaVoice: '' };
 	}
 	var kb = null;
 	function knowledge() {

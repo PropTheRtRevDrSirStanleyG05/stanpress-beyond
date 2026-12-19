@@ -1,7 +1,7 @@
-# StanPress AI — Chimera+Pseudo-AI port inventory
+# Orion-Synthexis (StanPress AI) — Chimera+Pseudo-AI port inventory
 
 Faithful-port ledger for Synthexis KeimKern Studio (MIT, Stanley Garland)
-→ StanPress AI client-side JS. Source audited 2026-12-19 at synthexis
+→ Orion-Synthexis client-side JS (plugin slug `stanpress-ai`). Source audited 2026-12-19 at synthexis
 `c341b36` (136 Rust files in `src/`, ~210k lines; brain CPU-reference
 math lives in `gpu_pseudo.rs` ll.199–450, delegated to by
 `pseudo_brain.rs`). Status: **ported** (same formulas/constants, parity

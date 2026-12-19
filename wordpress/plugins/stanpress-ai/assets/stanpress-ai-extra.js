@@ -1,5 +1,5 @@
 /**
- * StanPress AI extra module (lazy-loaded) by STANBEYOND.
+ * Orion-Synthexis extra module (lazy-loaded) by STANBEYOND.
  *
  * Faithful JS ports of the previously unledgered Synthexis KeimKern
  * Studio (MIT) files, scoped to Stanley's rule (2026-12-19): Chimera

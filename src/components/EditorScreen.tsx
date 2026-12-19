@@ -51,6 +51,7 @@ export function EditorScreen({
   onNavigate,
   notify,
   onToggleStanpressAi,
+  onStanpressAiPersona,
 }: {
   site: UiSite | null;
   pulled: PulledSite | null;
@@ -71,6 +72,9 @@ export function EditorScreen({
   onNavigate: (screen: Screen) => void;
   notify: (kind: 'success' | 'error' | 'info', message: string) => void;
   onToggleStanpressAi: (enabled: boolean) => void;
+  /** Persona name/voice for Orion-Synthexis on this site (blank name
+   * = its original name, Orion-Synthexis). Wired into export. */
+  onStanpressAiPersona: (personaName: string, personaVoice: string) => void;
 }) {
   const [tab, setTab] = useState<EditorTab>('gutenberg');
   const [boot, setBoot] = useState<BootState>('idle');
@@ -253,14 +257,42 @@ export function EditorScreen({
           </p>
         </div>
         <div className="screen-head-actions">
-          <label className="check" title="Optional StanPress AI plugin: export includes the client-side AI chat page, per-page chat box and a knowledge pack built from the whole site plus knowledge-pack/. Activate the plugin in WordPress for editor assistance. Off = zero footprint.">
+          <label className="check" title="Optional Orion-Synthexis plugin: export includes the client-side AI chat page, per-page chat box and a knowledge pack built from the whole site plus knowledge-pack/. Activate the Orion-Synthexis (StanPress AI) plugin in WordPress for editor assistance. Off = zero footprint.">
             <input
               type="checkbox"
               checked={Boolean(site.stanpressAi?.enabled)}
               onChange={(e) => onToggleStanpressAi(e.target.checked)}
             />{' '}
-            StanPress AI
+            Orion-Synthexis
           </label>
+          {site.stanpressAi?.enabled ? (
+            <span className="persona-fields">
+              <label className="persona-field">
+                <span>AI name</span>
+                <input
+                  type="text"
+                  maxLength={80}
+                  placeholder="Orion-Synthexis"
+                  aria-label="Orion-Synthexis persona name (blank keeps its original name)"
+                  value={site.stanpressAi.personaName ?? ''}
+                  onChange={(e) => onStanpressAiPersona(
+                    e.target.value, site.stanpressAi?.personaVoice ?? '')}
+                />
+              </label>
+              <label className="persona-field">
+                <span>Voice / style</span>
+                <input
+                  type="text"
+                  maxLength={500}
+                  placeholder="e.g. Warm, brief, plain-spoken"
+                  aria-label="Orion-Synthexis persona voice or style"
+                  value={site.stanpressAi.personaVoice ?? ''}
+                  onChange={(e) => onStanpressAiPersona(
+                    site.stanpressAi?.personaName ?? '', e.target.value)}
+                />
+              </label>
+            </span>
+          ) : null}
           {site.kind === 'local' ? (
             <>
               <button type="button" className="btn btn-ghost" onClick={onExportFolder} disabled={!pulled}>
