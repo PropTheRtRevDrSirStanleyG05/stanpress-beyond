@@ -531,6 +531,7 @@ export async function assemble(args) {
     ['wp-content/plugins/stanpress-ai/stanpress-ai.php', 'Plugin Name:       StanPress AI by STANBEYOND'],
     ['wp-content/plugins/stanpress-ai/assets/stanpress-ai.js', 'KnowledgeBase'],
     ['wp-content/plugins/stanpress-ai/assets/editor.js', 'stanpress-ai'],
+    ['wp-content/plugins/stanpress-ai/assets/stanpress-ai-reason.js', 'StanPressAIReason'],
     // Pure-hotlink featured image / gallery (no IA attachments anywhere).
     ['wp-includes/post-thumbnail-template.php', 'StanPress_Media::remote_thumbnail_url'],
     ['wp-includes/stanpress/media.php', '_stanpress_thumbnail_url'],

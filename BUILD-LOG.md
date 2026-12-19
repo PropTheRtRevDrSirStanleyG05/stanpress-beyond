@@ -483,3 +483,31 @@
   php -l (no PHP binary; assembler + structure only — activation in
   Playground not yet QA-exercised), answers extractive by design,
   PDF knowledge files need text conversion first.
+
+## 2026-12-19 — StanPress AI port tranche 2 (Chimera+Pseudo-AI faithful port)
+  Inventory: docs/stanpress-ai-port.md — every Synthexis mechanism
+  classified ported/partial/pending/native-only (audited c341b36,
+  136 Rust files; brain CPU refs in gpu_pseudo.rs). Ported this round:
+  core (52,484 B) Titans memory, ESN+RLS, hypernetwork modulation,
+  JEPA-MCTS UCB, active-inference ensemble, confidence Calibration+ECE,
+  CentralExecutive process() bottleneck, self-consistency
+  parse/extract/vote, LZ/NCD + ID3 classification, extractive QA typed
+  span, corpus MC bonus + MC solver through bottleneck. Lazy reason
+  module stanpress-ai-reason.js (33,555 B, loads only for
+  reasoning-shaped questions): math2 subset, Bloom/Count-Min/HLL/
+  MinHash sketches, Dung grounded, d-separation, Nash 2x2, Shapley,
+  exact Bayes, CSP AC-3+MRV, Dijkstra/PageRank/SCC, Gated DeltaNet
+  state step, ROSA SAM indices, State Matrix + SuLoRA forwards,
+  Rule-110 reservoir. Parity: 22 new tests from Rust #[test] vectors
+  (ROSA traces + GatedDelta + SuLoRA routing exact); benchmark fixture
+  MC/QA/math/decline/summarize 5/5; full vitest 215/215; build clean;
+  assembler 28/28 markers. QA gaps closed: stage-playground delta now
+  includes bundled plugin (shipping bundle previously had no plugin to
+  activate); scripts/qa-stanpress-ai-plugin.mjs PASS live in bundled
+  Playground (activate via REST, status endpoint, settings page,
+  shortcode render + widget, Gutenberg sidebar autocorrect/autofill/
+  suggestions screenshots qa/stanpress-ai/plugin-*.png, 0 page
+  errors); static-export QA PASS incl. lazy math + MC solver.
+  WASM evaluated: no toolchain on VM, DIM=32 JS already sub-ms,
+  f32 parity via Float32Array — stay JS (docs/stanpress-ai-port.md).
+  Plugin 0.2.0. No release/tag.

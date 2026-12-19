@@ -48,6 +48,8 @@ for (const [path, content] of Object.entries(pages)) {
   writeFileSync(join(SITE, path), content);
 }
 writeFileSync(join(SITE, "stanpress-ai/stanpress-ai.js"), engine);
+const reason = readFileSync(join(root, "wordpress/plugins/stanpress-ai/assets/stanpress-ai-reason.js"), "utf8");
+writeFileSync(join(SITE, "stanpress-ai/stanpress-ai-reason.js"), reason);
 writeFileSync(join(SITE, "stanpress-ai/knowledge.json"), JSON.stringify(index));
 writeFileSync(join(SITE, "ai-chat.html"), `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Ask AI — TreganFilms</title></head>
 <body><h1>Ask AI about TreganFilms</h1><div data-stanpress-ai-chat></div>
@@ -55,6 +57,7 @@ writeFileSync(join(SITE, "ai-chat.html"), `<!DOCTYPE html><html><head><meta char
 
 const sizes = {
   engineBytes: Buffer.byteLength(engine),
+  reasonBytes: Buffer.byteLength(reason),
   knowledgeBytes: Buffer.byteLength(JSON.stringify(index)),
   chunks: index.chunks.length,
 };
@@ -107,6 +110,17 @@ try {
   await page.waitForFunction(() =>
     document.querySelector(".spai-log")?.textContent?.includes("could not find"));
   evidence.checks.honestDecline = true;
+  // Lazy reason module: math question loads stanpress-ai-reason.js.
+  await page.fill(".spai-input", "What is 15% of 200?");
+  await page.click(".spai-btn");
+  await page.waitForFunction(() =>
+    document.querySelector(".spai-log")?.textContent?.includes("Answer: 30"));
+  evidence.checks.mathViaReasonModule = true;
+  await page.fill(".spai-input", "Who founded TreganFilms? (A) Stanley Garland (B) Mars (C) Ocean");
+  await page.click(".spai-btn");
+  await page.waitForFunction(() =>
+    document.querySelector(".spai-log")?.textContent?.includes("Answer: (A)"));
+  evidence.checks.mcSolver = true;
   await page.screenshot({ path: join(OUT, "ai-chat-page.png") });
 
   // Per-page widget: summarize this page.

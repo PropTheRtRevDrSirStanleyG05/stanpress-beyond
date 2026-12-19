@@ -1,7 +1,8 @@
 {
   "pass": true,
   "sizes": {
-    "engineBytes": 28974,
+    "engineBytes": 52484,
+    "reasonBytes": 33555,
     "knowledgeBytes": 712,
     "chunks": 3
   },
@@ -10,6 +11,8 @@
     "chatCitation": true,
     "knowledgePackAnswer": true,
     "honestDecline": true,
+    "mathViaReasonModule": true,
+    "mcSolver": true,
     "widgetSummarize": true
   },
   "pageErrors": []

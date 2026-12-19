@@ -330,6 +330,15 @@ function bakePatchedCoreIntoSource(patchedTree) {
   const overlayRoot = path.join(ROOT, "wordpress/overlay");
   for (const rel of walk(overlayRoot)) delta.push(rel.split(path.sep).join("/"));
   delta.push("wp-settings.php", "wp-admin/menu.php", "wp-includes/post-thumbnail-template.php");
+  // Optional bundled StanPress AI plugin (inactive by default): without
+  // these delta entries the shipping bundle has no plugin to activate.
+  const pluginRoot = path.join(patchedTree, "wp-content/plugins/stanpress-ai");
+  if (!fs.existsSync(path.join(pluginRoot, "stanpress-ai.php"))) {
+    fail("patched tree missing bundled plugin wp-content/plugins/stanpress-ai — run assembler first");
+  }
+  for (const rel of walk(pluginRoot)) {
+    delta.push(`wp-content/plugins/stanpress-ai/${rel.split(path.sep).join("/")}`);
+  }
   for (const rel of delta) {
     const src = path.join(patchedTree, rel);
     if (!fs.existsSync(src)) fail(`patched tree missing delta file ${rel}`);

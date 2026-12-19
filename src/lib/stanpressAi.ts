@@ -9,6 +9,7 @@
 //   widget <script> + body attr    tiny per-page chat box (optional)
 // Disabled = files returned unchanged (zero footprint).
 import engineSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai.js?raw";
+import reasonSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-reason.js?raw";
 import type { LocalSiteFile } from "./localSite";
 
 export interface StanPressAiOptions {
@@ -208,6 +209,10 @@ export function augmentExportWithAi(
     path: `${AI_ASSET_DIR}stanpress-ai.js`,
     content: engineSource,
   });
+  byPath.set(`${AI_ASSET_DIR}stanpress-ai-reason.js`, {
+    path: `${AI_ASSET_DIR}stanpress-ai-reason.js`,
+    content: reasonSource,
+  });
   byPath.set(`${AI_ASSET_DIR}knowledge.json`, {
     path: `${AI_ASSET_DIR}knowledge.json`,
     content: `${JSON.stringify(index)}\n`,
@@ -227,3 +232,5 @@ export function augmentExportWithAi(
 
 export const stanpressAiEngineBytes = (): number =>
   new TextEncoder().encode(engineSource).length;
+export const stanpressAiReasonBytes = (): number =>
+  new TextEncoder().encode(reasonSource).length;

@@ -219,7 +219,41 @@
 	function Brain() {
 		this.cfc = new Cfc();
 		this.deq = new Deq();
+		this.titans = null; // lazy: 32KB resident, allocated on process()
+		this.esn = null;
+		this.hyper = null;
+		this.calibration = null;
 	}
+	/** CentralExecutive::process bottleneck (pseudo_brain.rs): bundle ->
+	 * hypernetwork modulation -> CfC/Titans/ESN ensemble -> DEQ latent ->
+	 * active-inference uncertainty -> surprise-gated Titans write. */
+	Brain.prototype.process = function (query, retrieved) {
+		if (!this.titans) {
+			this.titans = new TitansMemory();
+			this.esn = new EsnRls();
+			this.hyper = new Hypernetwork();
+			this.calibration = new Calibration();
+		}
+		var x = bundle(query);
+		var task = x.slice(0, 16);
+		var modulation = this.hyper.modulate(task);
+		var cfcState = this.cfc.step(x, 1.0, modulation.cfcGate);
+		var titansRead = this.titans.read(x);
+		var esnPred = this.esn.predict(x);
+		var input = new Float32Array(DIM);
+		for (var i = 0; i < DIM; i++) {
+			input[i] = 0.5 * cfcState[i] + 0.25 * titansRead[i] + 0.25 * esnPred[i];
+		}
+		var latent = this.deq.solve(input, modulation.deqBudget);
+		var inference = activeInference([cfcState, titansRead, esnPred, latent], !!retrieved);
+		var surprise = this.titans.write(x, latent, modulation.titansGate);
+		return {
+			latent: latent, route: modulation.route,
+			uncertainty: inference.uncertainty, action: inference.action,
+			surprise: surprise, deqIterations: this.deq.lastIterations,
+			deqResidual: this.deq.lastResidual,
+		};
+	};
 	Brain.prototype.think = function (text) {
 		var hv = bundle(text);
 		var state = this.cfc.step(hv, 1.0, 1.0);
@@ -346,8 +380,101 @@
 	 * Extractive grounded answer: best sentences from top chunks, with
 	 * citations. Declines honestly below the evidence threshold.
 	 */
+	/** Corpus MC bonus (pseudo_corpus.rs): support=0.5*coverage+
+	 * 0.3*choice-doc+0.2*phrase, bonus=conf*(-1+4*support) clamp[-1,3],
+	 * negated stem x-0.7. Site KB stands in for the SimpleWiki corpus. */
+	KnowledgeBase.prototype.mcBonus = function (question, choice) {
+		var qTerms = contentWords(question);
+		var cTerms = contentWords(choice).filter(function (w) {
+			return qTerms.indexOf(w) === -1;
+		}).slice(0, 12);
+		if (!cTerms.length || !this.chunks.length) return 0;
+		var hits = this.search(question, 10);
+		if (!hits.length) return 0;
+		var top = hits[0].bm25 || 1;
+		var confidence = top / (top + 3);
+		var coverage = 0;
+		cTerms.forEach(function (term) {
+			var best = 0;
+			hits.forEach(function (hit) {
+				var weight = Math.pow((hit.bm25 || 0) / top, 3);
+				var text = (hit.chunk.title + ' ' + hit.chunk.text).toLowerCase();
+				var tf = text.split(term).length - 1;
+				if (tf) best = Math.max(best, weight * tf / (tf + 1.5));
+			});
+			coverage += Math.min(1, best);
+		});
+		coverage /= cTerms.length;
+		var choiceHits = this.search(choice, 5);
+		var choiceDoc = 0;
+		if (choiceHits.length) {
+			var docText = (choiceHits[0].chunk.title + ' ' + choiceHits[0].chunk.text).toLowerCase();
+			var qCov = qTerms.length
+				? qTerms.filter(function (w) { return docText.indexOf(w) !== -1; }).length / qTerms.length
+				: 0;
+			choiceDoc = qCov;
+		}
+		var phrase = 0;
+		var phraseText = norm(choice);
+		if (phraseText.length >= 3) {
+			hits.slice(0, 8).forEach(function (hit) {
+				var weight = Math.pow((hit.bm25 || 0) / top, 3);
+				if (norm(hit.chunk.title).indexOf(phraseText) !== -1) phrase = Math.max(phrase, weight);
+				else if (norm(hit.chunk.title + ' ' + hit.chunk.text).indexOf(phraseText) !== -1) {
+					phrase = Math.max(phrase, 0.85 * weight);
+				}
+			});
+		}
+		var support = Math.min(1, Math.max(0, 0.5 * coverage + 0.3 * choiceDoc + 0.2 * phrase));
+		var bonus = confidence * (-1 + 4 * support);
+		if (/\b(not|never|except|false|incorrect)\b/.test(norm(question))) bonus *= -0.7;
+		return Math.min(3, Math.max(-1, bonus));
+	};
+	/** MC solver: parse (A)..(D) choices, score by corpus bonus through
+	 * the CfC+DEQ bottleneck (Brain.process), self-consistency vote. */
+	KnowledgeBase.prototype.solveMc = function (question) {
+		var matches = [...String(question).matchAll(/\(?([A-D])[).]\s*([^()]+?)(?=\(?[A-D][).]|$)/g)];
+		var choices = matches.map(function (m) {
+			return { letter: m[1], text: m[2].trim().replace(/[?]+$/, '') };
+		}).filter(function (c) { return c.text; });
+		if (choices.length < 2) return null;
+		var stem = String(question).slice(0, matches[0].index).trim();
+		var decision = this.brain.process(stem || question, true);
+		var self = this;
+		var scored = choices.map(function (c) {
+			return { letter: c.letter, text: c.text, bonus: self.mcBonus(stem, c.text) };
+		}).sort(function (a, b) { return b.bonus - a.bonus; });
+		var margin = scored[0].bonus - (scored[1] ? scored[1].bonus : 0);
+		var vote = voteAnswers('multiple-choice', scored.slice(0, 3).map(function (c) {
+			return 'Answer: ' + c.letter;
+		}));
+		return {
+			answered: true, mechanism: 'mc-corpus-bonus',
+			text: 'Answer: (' + scored[0].letter + ') ' + scored[0].text,
+			citations: this.search(stem + ' ' + scored[0].text, 2).map(function (h) {
+				return { url: h.chunk.url, title: h.chunk.title, source: h.chunk.source };
+			}),
+			confidence: Math.min(0.97, Math.max(0.42, 0.42 + 0.10 * margin +
+				(vote.strictMajority ? 0.12 : 0))),
+			scores: scored, uncertainty: decision.uncertainty,
+		};
+	};
+
 	KnowledgeBase.prototype.answer = function (question, options) {
 		options = options || {};
+		// Reasoning module (lazy): math/symbolic payloads first.
+		if (global.StanPressAIReason && global.StanPressAIReason.answer) {
+			var reasoned = global.StanPressAIReason.answer(question, this);
+			if (reasoned) {
+				this.brain.process(question, true);
+				return reasoned;
+			}
+		}
+		if (parseableAnswerKind(question) === 'multiple-choice' ||
+			/\([A-D]\)/.test(question)) {
+			var mc = this.solveMc(question);
+			if (mc) return mc;
+		}
 		var hits = this.search(question, options.limit || 4);
 		var qWords = contentWords(question);
 		// Evidence threshold: at least one content word of the question
@@ -463,6 +590,7 @@
 		var seen = {};
 		words(text).forEach(function (w) {
 			if (w.length < 4 || dictionary[w] || seen[w] || /^\d+$/.test(w)) return;
+			if (/s$/.test(w) && dictionary[w.slice(0, -1)]) return; // plural/3rd-person
 			seen[w] = true;
 			var candidates = [];
 			for (var candidate in dictionary) {
@@ -532,6 +660,451 @@
 			summary: summarize(text, 2),
 		};
 		function cap(w) { return w.charAt(0).toUpperCase() + w.slice(1); }
+	}
+
+	/* --------------------------------- Titans / ESN+RLS / hypernetwork */
+	/* pseudo_brain.rs + gpu_pseudo.rs CPU refs. DIM=32, RESERVOIR=64,
+	 * TITANS_HIDDEN=64, TASK_DIM=16. */
+
+	function TitansMemory() {
+		this.w1 = new Float32Array(64 * DIM);
+		this.w2 = new Float32Array(DIM * 64);
+		for (var i = 0; i < 64 * DIM; i++) this.w1[i] = denseInit(i, 0.35);
+		for (var j = 0; j < DIM * 64; j++) this.w2[j] = denseInit(j + 7919, 0.35);
+		this.momentum = new Float32Array(4096);
+		this.updates = 0; this.skipped = 0;
+	}
+	TitansMemory.prototype.hidden = function (x) {
+		var h = new Float32Array(64);
+		for (var j = 0; j < 64; j++) {
+			var s = 0;
+			for (var i = 0; i < DIM; i++) s += this.w1[j * DIM + i] * x[i];
+			h[j] = s * sigmoid(s); // SiLU (cpu_titans_read)
+		}
+		return h;
+	};
+	TitansMemory.prototype.read = function (x) {
+		var h = this.hidden(x);
+		var y = new Float32Array(DIM);
+		for (var i = 0; i < DIM; i++) {
+			var s = 0;
+			for (var j = 0; j < 64; j++) s += this.w2[i * 64 + j] * h[j];
+			y[i] = s;
+		}
+		return y;
+	};
+	/** Surprise-gated write; gradient step on w2 only. Returns MSE. */
+	TitansMemory.prototype.write = function (x, target, gate) {
+		var y = this.read(x);
+		var surprise = 0;
+		for (var i = 0; i < DIM; i++) surprise += (y[i] - target[i]) * (y[i] - target[i]);
+		surprise /= DIM;
+		if (surprise < gate) { this.skipped++; return surprise; }
+		var h = this.hidden(x);
+		var eta = 0.9, theta = 0.05, alpha = 0.001, off = 2048;
+		for (var r = 0; r < DIM; r++) {
+			for (var c = 0; c < 64; c++) {
+				var idx = r * 64 + c;
+				var grad = (y[r] - target[r]) * h[c] / DIM;
+				this.momentum[off + idx] = eta * this.momentum[off + idx] - theta * grad;
+				this.w2[idx] = (1 - alpha) * this.w2[idx] + this.momentum[off + idx];
+			}
+		}
+		this.updates++;
+		return surprise;
+	};
+
+	function EsnRls() {
+		this.state = new Float32Array(64);
+		this.readout = new Float32Array(DIM * 64);
+		this.p = new Float32Array(64 * 64);
+		for (var i = 0; i < 64; i++) this.p[i * 64 + i] = 100.0;
+		this.lambda = 0.99;
+	}
+	EsnRls.prototype.step = function (x) {
+		var next = new Float32Array(64);
+		for (var j = 0; j < 64; j++) {
+			var rec = 0.6 * this.state[j] + 0.25 * this.state[(j + 63) % 64] -
+				0.15 * this.state[(j + 57) % 64];
+			var inp = 0;
+			for (var i = 0; i < DIM; i += 4) inp += denseInit(j * DIM + i, 0.8) * x[i];
+			next[j] = Math.tanh(rec + inp);
+		}
+		this.state = next;
+		return next;
+	};
+	EsnRls.prototype.predict = function (x) {
+		var s = this.step(x);
+		var out = new Float32Array(DIM);
+		for (var i = 0; i < DIM; i++) {
+			var sum = 0;
+			for (var j = 0; j < 64; j++) sum += this.readout[i * 64 + j] * s[j];
+			out[i] = sum;
+		}
+		return out;
+	};
+	/** RLS train; returns pre-update MSE (pseudo_brain.rs EsnRls::train). */
+	EsnRls.prototype.train = function (x, target) {
+		var s = this.step(x);
+		var ps = new Float32Array(64);
+		for (var a = 0; a < 64; a++) {
+			var sum = 0;
+			for (var b = 0; b < 64; b++) sum += this.p[a * 64 + b] * s[b];
+			ps[a] = sum;
+		}
+		var denom = this.lambda;
+		for (var d = 0; d < 64; d++) denom += s[d] * ps[d];
+		var k = new Float32Array(64);
+		for (var e = 0; e < 64; e++) k[e] = ps[e] / denom;
+		var err = 0;
+		for (var i = 0; i < DIM; i++) {
+			var pred = 0;
+			for (var j = 0; j < 64; j++) pred += this.readout[i * 64 + j] * s[j];
+			var ei = target[i] - pred;
+			err += ei * ei;
+			for (var m = 0; m < 64; m++) this.readout[i * 64 + m] += ei * k[m];
+		}
+		var sp = new Float32Array(64); // P^T s
+		for (var u = 0; u < 64; u++) {
+			var t = 0;
+			for (var v = 0; v < 64; v++) t += this.p[v * 64 + u] * s[v];
+			sp[u] = t;
+		}
+		for (var r = 0; r < 64; r++) {
+			for (var c = 0; c < 64; c++) {
+				this.p[r * 64 + c] = (this.p[r * 64 + c] - k[r] * sp[c]) / this.lambda;
+			}
+		}
+		return err / DIM;
+	};
+
+	function Hypernetwork() {
+		this.w = new Float32Array(8 * 16);
+		for (var i = 0; i < 128; i++) this.w[i] = denseInit(i + 15485863, 0.6);
+	}
+	Hypernetwork.prototype.modulate = function (task) {
+		var out = new Float32Array(8);
+		for (var r = 0; r < 8; r++) {
+			var s = 0;
+			for (var c = 0; c < 16; c++) s += this.w[r * 16 + c] * task[c];
+			out[r] = Math.tanh(s);
+		}
+		var route = [0, 0, 0, 0], sum = 0;
+		for (var i = 0; i < 4; i++) { route[i] = Math.exp(out[4 + i]); sum += route[i]; }
+		for (var j = 0; j < 4; j++) route[j] /= sum;
+		return {
+			cfcGate: 0.5 + sigmoid(out[0]),
+			deqBudget: out[1] > 0.5 ? 24 : (out[1] > -0.2 ? 8 : 3),
+			titansGate: 0.0005 + 0.008 * sigmoid(out[2]),
+			route: route,
+		};
+	};
+
+	/** JEPA-MCTS depth-2 UCB search (pseudo_brain.rs JepaMcts). */
+	function jepaMcts(root, rounds, expand, value) {
+		var children = expand(root);
+		if (!children.length) return null;
+		var nodes = children.map(function (text) {
+			return { text: text, visits: 1, value: value(text) };
+		});
+		for (var round = 1; round < rounds; round++) {
+			var total = nodes.reduce(function (s, n) { return s + n.visits; }, 0);
+			var best = null, bestUcb = -Infinity;
+			nodes.forEach(function (n) {
+				var ucb = n.value / Math.max(n.visits, 1) +
+					1.41 * Math.sqrt(Math.log(Math.max(total, 1)) / Math.max(n.visits, 1));
+				if (ucb >= bestUcb) { bestUcb = ucb; best = n; } // Rust max_by: last-max
+			});
+			best.visits++;
+			best.value += value(best.text);
+		}
+		var winner = null;
+		nodes.forEach(function (n) {
+			if (!winner || n.visits >= winner.visits) winner = n;
+		});
+		return winner.text;
+	}
+
+	/** Ensemble uncertainty + active-inference action (pseudo_brain.rs). */
+	function activeInference(ensemble, retrieved) {
+		if (!ensemble.length) return { uncertainty: 1.0, action: 'EscalateTier' };
+		var mean = new Float32Array(DIM);
+		ensemble.forEach(function (e) {
+			for (var i = 0; i < DIM; i++) mean[i] += e[i] / ensemble.length;
+		});
+		var variance = 0;
+		ensemble.forEach(function (e) {
+			var s = 0;
+			for (var i = 0; i < DIM; i++) s += (e[i] - mean[i]) * (e[i] - mean[i]);
+			variance += (s / DIM) / ensemble.length;
+		});
+		var uncertainty = Math.min(1, Math.max(0, Math.sqrt(variance) * 3.0));
+		var action = uncertainty < 0.15 ? 'AnswerFast'
+			: !retrieved ? 'RetrieveInternal'
+			: uncertainty < 0.6 ? 'QueryTools' : 'EscalateTier';
+		return { uncertainty: uncertainty, action: action };
+	}
+
+	/** Confidence calibration bins (pseudo_brain.rs Calibration). */
+	function Calibration() { this.bins = Array.from({ length: 10 }, function () { return [0, 0]; }); }
+	Calibration.prototype.bin = function (conf) {
+		return Math.min(Math.floor(Math.min(0.999, Math.max(0, conf)) * 10), 9);
+	};
+	Calibration.prototype.record = function (conf, correct) {
+		var b = this.bin(conf);
+		this.bins[b][0]++;
+		if (correct) this.bins[b][1]++;
+	};
+	Calibration.prototype.calibrate = function (conf, uncertainty) {
+		var bin = this.bins[this.bin(conf)];
+		var observed = (bin[1] + 1) / (bin[0] + 2);
+		var weight = Math.min(bin[0] / (bin[0] + 20), 0.8);
+		var base = conf * (1 - weight) + observed * weight;
+		return Math.min(0.999, Math.max(0.01,
+			base * (1 - 0.25 * Math.min(1, Math.max(0, uncertainty || 0)))));
+	};
+	Calibration.prototype.ece = function () {
+		var total = this.bins.reduce(function (s, b) { return s + b[0]; }, 0);
+		if (!total) return 0;
+		var self = this;
+		return this.bins.reduce(function (s, b, i) {
+			return b[0] ? s + (b[0] / total) * Math.abs((i + 0.5) / 10 - b[1] / b[0]) : s;
+		}, 0);
+	};
+
+	/* ---------------- self-consistency (pseudo_self_consistency.rs) */
+
+	function parseableAnswerKind(prompt) {
+		var p = String(prompt || '').toLowerCase();
+		if (['which option', 'which choice', 'multiple choice', 'choose one', 'select one']
+			.some(function (s) { return p.indexOf(s) !== -1; })) return 'multiple-choice';
+		if (['yes or no', 'true or false', 'answer yes/no', 'answer yes or no']
+			.some(function (s) { return p.indexOf(s) !== -1; })) return 'boolean';
+		if (['answer with only a number', 'answer with a number', 'numeric answer',
+			'number only', 'give only the number', 'return only a number', 'as a number',
+			'how many', 'how much', 'what percentage', 'calculate', 'compute', 'evaluate']
+			.some(function (s) { return p.indexOf(s) !== -1; })) return 'number';
+		var digits = p.match(/\d+/g) || [];
+		if (digits.length >= 2 && /[+*/^%]/.test(p)) return 'number';
+		if (digits.length >= 2 && /\d-/.test(p)) return 'number';
+		return null;
+	}
+	function canonicalNumber(raw) {
+		var s = String(raw).trim().replace(/^[`$()[\]{};:]+|[`$()[\]{};:]+$/g, '')
+			.replace(/,/g, '').replace(/−/g, '-');
+		var pct = /%$/.test(s);
+		if (pct) s = s.slice(0, -1);
+		var v = Number(s);
+		if (s === '' || !isFinite(v)) {
+			if (/\.$/.test(s)) v = Number(s.slice(0, -1));
+			if (!isFinite(v)) return null;
+		}
+		var out = v.toFixed(12).replace(/0+$/, '').replace(/\.$/, '');
+		if (out === '-0' || out === '') out = '0';
+		return out + (pct ? '%' : '');
+	}
+	function extractAnswer(kind, candidate) {
+		var text = String(candidate || '');
+		if (text.length > 32768) return null;
+		var lines = text.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+		var tail = null;
+		for (var i = lines.length - 1; i >= 0 && tail === null; i--) {
+			var lower = lines[i].toLowerCase();
+			var markers = ['final answer:', 'answer:', 'result:', 'choice:'];
+			for (var m = 0; m < markers.length; m++) {
+				var at = lower.lastIndexOf(markers[m]);
+				if (at !== -1) { tail = lines[i].slice(at + markers[m].length).trim(); break; }
+			}
+		}
+		if (tail === null) {
+			var boxed = text.match(/\\boxed\{([^}]*)\}/);
+			tail = boxed ? boxed[1] : (lines[lines.length - 1] || '');
+		}
+		var inner = tail.match(/\\boxed\{([^}]*)\}/);
+		if (inner) tail = inner[1];
+		if (kind === 'number') return canonicalNumber(tail);
+		if (kind === 'boolean') {
+			var clean = tail.replace(/^[*`"'( )[\]:.,;]+|[*`"'( )[\]:.,;]+$/g, '').toLowerCase();
+			var first = clean.split(/\s+/)[0].replace(/[^a-z]/g, '');
+			if (first === 'yes' || first === 'true') return 'true';
+			if (first === 'no' || first === 'false') return 'false';
+			var phrases = [['answer is yes', 'true'], ['answer: yes', 'true'],
+				['answer is no', 'false'], ['answer: no', 'false']];
+			for (var p = 0; p < phrases.length; p++) {
+				if (text.toLowerCase().indexOf(phrases[p][0]) !== -1) return phrases[p][1];
+			}
+			return null;
+		}
+		if (kind === 'multiple-choice') {
+			var up = tail.toUpperCase();
+			['THE ANSWER IS ', 'ANSWER IS ', 'OPTION ', 'CHOICE '].forEach(function (pre) {
+				if (up.indexOf(pre) === 0) up = up.slice(pre.length);
+			});
+			up = up.replace(/^[*`"'( )[\]{}:.,;]+|[*`"'( )[\]{}:.,;]+$/g, '').trim();
+			return /^[A-D]$/.test(up) ? up : null;
+		}
+		return null;
+	}
+	function voteAnswers(kind, candidates) {
+		var groups = new Map();
+		var parseable = 0;
+		candidates.forEach(function (cand, i) {
+			var ans = extractAnswer(kind, cand);
+			if (ans === null) return;
+			parseable++;
+			if (!groups.has(ans)) groups.set(ans, { answer: ans, votes: 0, firstIndex: i });
+			groups.get(ans).votes++;
+		});
+		var ranked = [...groups.values()].sort(function (a, b) {
+			return b.votes - a.votes || a.firstIndex - b.firstIndex;
+		});
+		var winner = ranked[0] || null;
+		var strict = !!winner && winner.votes * 2 > candidates.length;
+		return {
+			kind: kind, parseableSamples: parseable,
+			selectedIndex: strict ? winner.firstIndex : 0,
+			answer: strict ? winner.answer : null,
+			votes: winner ? winner.votes : 0,
+			strictMajority: strict,
+		};
+	}
+
+	/* ---------------- LZ/NCD + ID3 classification (pseudo_ai.rs) */
+
+	/** Greedy LZ77 length: window 4096, max match 18, min 3, lit 2, match 3. */
+	function lzLen(text) {
+		var s = String(text || '');
+		var cost = 0, i = 0;
+		while (i < s.length) {
+			var best = 0;
+			var start = Math.max(0, i - 4096);
+			for (var j = start; j < i; j++) {
+				var len = 0;
+				while (len < 18 && i + len < s.length && s[j + len] === s[i + len]) len++;
+				if (len > best) best = len;
+			}
+			if (best >= 3) { cost += 3; i += best; }
+			else { cost += 2; i++; }
+		}
+		return cost;
+	}
+	function ncd(a, b) {
+		var la = lzLen(a), lb = lzLen(b), lab = lzLen(String(a) + String(b));
+		return (lab - Math.min(la, lb)) / Math.max(1, Math.max(la, lb));
+	}
+
+	/** ID3 decision tree over categorical k=v features (pseudo_ai.rs). */
+	function trainTree(rows) {
+		// rows: [{features:{k:v}, label}]
+		function entropy(subset) {
+			var counts = {};
+			subset.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
+			var e = 0;
+			for (var k in counts) {
+				var p = counts[k] / subset.length;
+				e -= p * Math.log2(p);
+			}
+			return e;
+		}
+		function majority(subset) {
+			var counts = {};
+			subset.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
+			return Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; })[0];
+		}
+		function build(subset, keys) {
+			var label = majority(subset);
+			if (subset.every(function (r) { return r.label === label; }) || !keys.length) {
+				return { label: label };
+			}
+			var base = entropy(subset), bestKey = null, bestGain = 0;
+			keys.forEach(function (key) {
+				var groups = {};
+				subset.forEach(function (r) {
+					var v = r.features[key];
+					(groups[v] = groups[v] || []).push(r);
+				});
+				var rest = 0;
+				for (var v in groups) rest += (groups[v].length / subset.length) * entropy(groups[v]);
+				var gain = base - rest;
+				if (gain > bestGain) { bestGain = gain; bestKey = key; }
+			});
+			if (!bestKey) return { label: label };
+			var branches = {};
+			var groups2 = {};
+			subset.forEach(function (r) {
+				var v = r.features[bestKey];
+				(groups2[v] = groups2[v] || []).push(r);
+			});
+			for (var v2 in groups2) {
+				branches[v2] = build(groups2[v2], keys.filter(function (k) { return k !== bestKey; }));
+			}
+			return { key: bestKey, branches: branches, label: label };
+		}
+		var keys = rows.length ? Object.keys(rows[0].features) : [];
+		var tree = build(rows, keys);
+		return {
+			tree: tree,
+			classify: function (features) {
+				var node = tree;
+				while (node.key) {
+					node = node.branches[features[node.key]] || { label: node.label };
+				}
+				return { label: node.label, confidence: 0.9 };
+			},
+		};
+	}
+	/** Compression classification fallback: nearest exemplar by NCD. */
+	function classifyByCompression(text, exemplars) {
+		// exemplars: [{label, text}]; accept NCD<0.95, margin>0.02.
+		var scored = exemplars.map(function (e) {
+			return { label: e.label, ncd: ncd(text, e.text) };
+		}).sort(function (a, b) { return a.ncd - b.ncd; });
+		if (!scored.length) return null;
+		var second = scored.find(function (s) { return s.label !== scored[0].label; });
+		var margin = second ? second.ncd - scored[0].ncd : 1;
+		if (scored[0].ncd >= 0.95 || margin <= 0.02) return null;
+		return { label: scored[0].label, confidence: Math.min(0.6 + margin, 0.95), ncd: scored[0].ncd };
+	}
+
+	/* ---------------- extractive QA span (conversational.rs) */
+
+	function extractiveQa(context, question) {
+		var sentences = splitSentences(context).filter(function (s) {
+			return words(s).length >= 3;
+		});
+		var qTerms = contentWords(question);
+		if (!sentences.length || !qTerms.length) return null;
+		var best = null;
+		sentences.forEach(function (sentence) {
+			var sTerms = contentWords(sentence);
+			var overlap = qTerms.filter(function (w) { return sTerms.indexOf(w) !== -1; }).length;
+			var score = overlap / Math.sqrt(qTerms.length) / Math.sqrt(Math.max(1, sTerms.length));
+			if (!best || score > best.score) best = { sentence: sentence, score: score };
+		});
+		if (!best || best.score < 0.18) return null;
+		var q = norm(question);
+		var span = null;
+		if (/^who\b/.test(q)) {
+			var caps = best.sentence.match(/\b[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)*/g) || [];
+			caps = caps.filter(function (c) { return best.sentence.indexOf(c) > 0; });
+			if (caps.length) span = caps.sort(function (a, b) { return b.length - a.length; })[0];
+		} else if (/^when\b/.test(q)) {
+			var when = best.sentence.match(
+				/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}(?:,\s*\d{4})?|\b(1[0-9]{3}|20[0-9]{2})\b/);
+			if (when) span = when[0];
+		} else if (/^how (many|much)\b/.test(q)) {
+			var noun = qTerms[qTerms.length - 1];
+			var near = best.sentence.match(new RegExp('(\\d[\\d,.]*)\\s+' + noun, 'i'));
+			var anyNum = best.sentence.match(/\d[\d,.]*/);
+			span = near ? near[1] : (anyNum ? anyNum[0] : null);
+		} else if (/^where\b/.test(q)) {
+			var where = best.sentence.match(/\b(?:in|at|from)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)/);
+			if (where) span = where[1];
+		}
+		var confidence = Math.min(0.55 + best.score, 0.95);
+		return span
+			? { answer: span, sentence: best.sentence, score: best.score, confidence: confidence }
+			: { answer: best.sentence, sentence: best.sentence, score: best.score, confidence: confidence * 0.9 };
 	}
 
 	/* --------------------------------------------------------- UI */
@@ -613,7 +1186,9 @@
 			if (!q) return;
 			input.value = '';
 			log.appendChild(el('div', 'spai-msg spai-user', q));
-			renderAnswer(log, kb.answer(q));
+			ensureReasonModule(q).then(function () {
+				renderAnswer(log, kb.answer(q));
+			});
 		});
 		root.appendChild(log);
 		root.appendChild(form);
@@ -676,6 +1251,26 @@
 	 * inlined for file://), then mount chat page and/or widget per
 	 * data attributes: <div data-stanpress-ai-chat>, body[data-stanpress-ai-widget].
 	 */
+	var reasonLoading = null;
+	/** Lazy-load stanpress-ai-reason.js only for reasoning-shaped
+	 * questions (math, dung:/dsep: payloads); retrieval never pays. */
+	function ensureReasonModule(question) {
+		if (global.StanPressAIReason) return Promise.resolve(true);
+		if (!/(\d\s*[-+*/%^]\s*\d|%\s+of|\bof\s+\d|choose\s+\d|dung:|dsep:|consecutive|together|\bkm\b|\bc to f\b)/i
+			.test(question)) return Promise.resolve(false);
+		if (typeof document === 'undefined') return Promise.resolve(false);
+		if (!reasonLoading) {
+			reasonLoading = new Promise(function (resolve) {
+				var script = document.createElement('script');
+				script.src = scriptBase() + 'stanpress-ai-reason.js';
+				script.onload = function () { resolve(true); };
+				script.onerror = function () { resolve(false); };
+				document.head.appendChild(script);
+			});
+		}
+		return reasonLoading;
+	}
+
 	function autoInit() {
 		var chatRoot = document.querySelector('[data-stanpress-ai-chat]');
 		var wantWidget = (document.body && document.body.hasAttribute('data-stanpress-ai-widget')) ||
@@ -702,7 +1297,7 @@
 	}
 
 	var api = {
-		version: '0.1.0',
+		version: '0.2.0',
 		INDEX_VERSION: INDEX_VERSION,
 		norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 		splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,
@@ -713,6 +1308,12 @@
 		summarize: summarize, autocorrect: autocorrect,
 		completions: completions, suggestMeta: suggestMeta,
 		mountChat: mountChat, mountWidget: mountWidget, autoInit: autoInit,
+		TitansMemory: TitansMemory, EsnRls: EsnRls, Hypernetwork: Hypernetwork,
+		jepaMcts: jepaMcts, activeInference: activeInference, Calibration: Calibration,
+		parseableAnswerKind: parseableAnswerKind, extractAnswer: extractAnswer,
+		voteAnswers: voteAnswers, lzLen: lzLen, ncd: ncd,
+		trainTree: trainTree, classifyByCompression: classifyByCompression,
+		extractiveQa: extractiveQa, ensureReasonModule: ensureReasonModule,
 	};
 	global.StanPressAI = api;
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;

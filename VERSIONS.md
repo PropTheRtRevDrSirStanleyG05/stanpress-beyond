@@ -111,4 +111,9 @@ Studio (MIT, Stanley Garland; `pseudo_ai.rs` / `pseudo_brain.rs` /
 `gpu_pseudo.rs` CPU reference formulas). No WASM toolchain: compiling
 the full Synthexis crate (GPU/GGUF/native deps) to WASM is not
 feasible for a static page, so the portable subset is a faithful JS
-port (~29 KB engine, lazy-loaded with `defer`).
+port. Tranche 2 (2026-12-19, plugin 0.2.0): core engine 52,484 B +
+lazy reasoning module 33,555 B (Titans/ESN+RLS/hypernetwork/JEPA-MCTS/
+calibration/self-consistency/MC in core; math/sketches/Dung/d-sep/
+Nash/Shapley/Bayes/CSP/graph/GatedDelta/ROSA/StateMatrix/SuLoRA in
+the lazy module). Full mechanism ledger: docs/stanpress-ai-port.md.
+WASM re-evaluated and declined with measurements there.
