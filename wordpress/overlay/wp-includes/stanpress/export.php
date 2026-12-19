@@ -103,7 +103,7 @@ class StanPress_Export {
 	 *     @type bool $document Wrap the fragment in a full HTML document
 	 *                          (doctype, head, stored CSS/JS injection).
 	 * }
-	 * @return array{path:string,title:string,slug:string,html:string,blocks:array}
+	 * @return array{path:string,title:string,slug:string,html:string,blocks:array,featured_image_url:string,featured_image_alt:string}
 	 */
 	public static function export_page( $post, $options = array() ) {
 		$fragment = self::render_blocks_to_html( $post->post_content );
@@ -111,12 +111,18 @@ class StanPress_Export {
 		if ( ! empty( $options['document'] ) ) {
 			$html = self::wrap_document( $post, $fragment );
 		}
+		$featured = StanPress_Media::featured_image_state( $post->ID );
 		return array(
-			'path'   => self::path_for_page( $post ),
-			'title'  => get_the_title( $post ),
-			'slug'   => $post->post_name,
-			'html'   => $html,
-			'blocks' => self::summarize_blocks( $post->post_content ),
+			'path'               => self::path_for_page( $post ),
+			'title'              => get_the_title( $post ),
+			'slug'               => $post->post_name,
+			'html'               => $html,
+			'blocks'             => self::summarize_blocks( $post->post_content ),
+			// Effective featured image (remote IA hotlink or local
+			// attachment URL); '' when none. Document exports also
+			// carry it as og:image / twitter:image (wrap_document).
+			'featured_image_url' => $featured['url'],
+			'featured_image_alt' => $featured['alt'],
 		);
 	}
 
@@ -142,6 +148,20 @@ class StanPress_Export {
 			'<meta name="viewport" content="width=device-width, initial-scale=1">',
 			'<title>' . esc_html( get_the_title( $post ) ) . '</title>',
 		);
+		$featured = StanPress_Media::featured_image_state( $post->ID );
+		if ( '' !== $featured['url'] ) {
+			// Social-card image: for a remote featured image this is
+			// the archive.org hotlink itself (no local copy exists).
+			$lines[] = '<meta property="og:image" content="' . esc_url( $featured['url'] ) . '">';
+			if ( '' !== $featured['alt'] ) {
+				$lines[] = '<meta property="og:image:alt" content="' . esc_attr( $featured['alt'] ) . '">';
+			}
+			$lines[] = '<meta name="twitter:card" content="summary_large_image">';
+			$lines[] = '<meta name="twitter:image" content="' . esc_url( $featured['url'] ) . '">';
+			if ( '' !== $featured['alt'] ) {
+				$lines[] = '<meta name="twitter:image:alt" content="' . esc_attr( $featured['alt'] ) . '">';
+			}
+		}
 		if ( '' !== $injection['css'] ) {
 			$lines[] = '<style data-stanpress-injection="css">';
 			$lines[] = $injection['css'];

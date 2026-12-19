@@ -329,7 +329,7 @@ function bakePatchedCoreIntoSource(patchedTree) {
   const delta = [];
   const overlayRoot = path.join(ROOT, "wordpress/overlay");
   for (const rel of walk(overlayRoot)) delta.push(rel.split(path.sep).join("/"));
-  delta.push("wp-settings.php", "wp-admin/menu.php");
+  delta.push("wp-settings.php", "wp-admin/menu.php", "wp-includes/post-thumbnail-template.php");
   for (const rel of delta) {
     const src = path.join(patchedTree, rel);
     if (!fs.existsSync(src)) fail(`patched tree missing delta file ${rel}`);

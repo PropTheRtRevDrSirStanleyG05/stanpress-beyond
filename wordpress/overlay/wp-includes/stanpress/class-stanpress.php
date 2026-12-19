@@ -342,6 +342,42 @@ class StanPress {
 				)
 			);
 		}
+
+		// Remote featured-image hotlink (pure hotlink, no attachment):
+		// exposed in REST so the block editor can read/write it as post
+		// meta alongside the stanpress/v1/featured-image route.
+		foreach ( array( 'post', 'page' ) as $post_type ) {
+			foreach ( array( StanPress_Media::THUMBNAIL_URL_META, StanPress_Media::THUMBNAIL_ALT_META ) as $key ) {
+				register_post_meta(
+					$post_type,
+					$key,
+					array(
+						'type'          => 'string',
+						'single'        => true,
+						'show_in_rest'  => true,
+						'auth_callback' => static function ( $allowed, $meta_key, $object_id ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter -- auth callback signature.
+							return current_user_can( 'edit_post', $object_id );
+						},
+					)
+				);
+			}
+		}
+
+		// Legacy remote-reference attachment URL: readable/writable in
+		// REST (edit_post on the attachment) so old attachments can be
+		// inspected/migrated. No new ones are created.
+		register_post_meta(
+			'attachment',
+			StanPress_Media::REMOTE_URL_META,
+			array(
+				'type'          => 'string',
+				'single'        => true,
+				'show_in_rest'  => true,
+				'auth_callback' => static function ( $allowed, $meta_key, $object_id ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter -- auth callback signature.
+					return current_user_can( 'edit_post', $object_id );
+				},
+			)
+		);
 	}
 
 	/**

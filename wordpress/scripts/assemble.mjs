@@ -484,6 +484,32 @@ export async function assemble(args) {
     throw new Error('overlay contains wp-content/plugins/ — StanPress is native core, not a plugin');
   }
 
+  // Optional bundled plugin (Stanley-ordered exception): StanPress AI
+  // ships in wp-content/plugins, INACTIVE by default (WordPress never
+  // auto-activates bundled plugins). Core remains native; this is the
+  // only plugin StanPress itself bundles.
+  const pluginFiles = [];
+  const pluginSrc = path.join(WP_DIR, 'plugins', 'stanpress-ai');
+  async function copyPlugin(dir, relBase) {
+    const items = await fs.readdir(dir, { withFileTypes: true });
+    items.sort((a, b) => a.name.localeCompare(b.name));
+    for (const item of items) {
+      const rel = relBase ? `${relBase}/${item.name}` : item.name;
+      const src = path.join(dir, item.name);
+      const dest = path.join(out, 'wp-content', 'plugins', 'stanpress-ai', ...rel.split('/'));
+      if (item.isDirectory()) {
+        await fs.mkdir(dest, { recursive: true });
+        await copyPlugin(src, rel);
+      } else if (item.isFile()) {
+        await fs.mkdir(path.dirname(dest), { recursive: true });
+        await fs.copyFile(src, dest);
+        pluginFiles.push(`wp-content/plugins/stanpress-ai/${rel}`);
+      }
+    }
+  }
+  await copyPlugin(pluginSrc, '');
+  console.log(`bundled optional plugin: ${pluginFiles.length} files (stanpress-ai, inactive by default)`);
+
   // --- post-assembly verification ---------------------------------------
   const checks = [
     ['wp-settings.php', "stanpress/class-stanpress.php"],
@@ -502,6 +528,18 @@ export async function assemble(args) {
     ['wp-includes/js/stanpress/ia-media-browser.js', 'stanpress-ia-media'],
     ['wp-includes/js/stanpress/ia-media-browser.js', 'browseRouter'],
     ['wp-includes/js/stanpress/ia-media-browser.js', 'upload-file'],
+    ['wp-content/plugins/stanpress-ai/stanpress-ai.php', 'Plugin Name:       StanPress AI by STANBEYOND'],
+    ['wp-content/plugins/stanpress-ai/assets/stanpress-ai.js', 'KnowledgeBase'],
+    ['wp-content/plugins/stanpress-ai/assets/editor.js', 'stanpress-ai'],
+    // Pure-hotlink featured image / gallery (no IA attachments anywhere).
+    ['wp-includes/post-thumbnail-template.php', 'StanPress_Media::remote_thumbnail_url'],
+    ['wp-includes/stanpress/media.php', '_stanpress_thumbnail_url'],
+    ['wp-includes/stanpress/media.php', 'maybe_migrate_remote_attachments'],
+    ['wp-includes/stanpress/rest-routes.php', '/featured-image'],
+    ['wp-includes/stanpress/export.php', 'og:image'],
+    ['wp-includes/js/stanpress/ia-media-browser.js', 'setRemoteFeaturedImage'],
+    ['wp-includes/js/stanpress/ia-media-browser.js', 'Add selected to gallery'],
+    ['wp-includes/js/stanpress/editor-sidebar.js', 'Featured image (hotlink)'],
   ];
   for (const [rel, needle] of checks) {
     const text = await fs.readFile(path.join(out, ...rel.split('/')), 'utf8');
@@ -515,6 +553,7 @@ export async function assemble(args) {
     wordpress: { version: lock.version, url: lock.url, sha256: lock.sha256, md5: lock.md5 },
     patches: appliedPatches,
     overlayFiles,
+    bundledPlugins: [{ slug: 'stanpress-ai', activeByDefault: false, files: pluginFiles }],
   };
   await fs.writeFile(
     path.join(out, 'wp-includes', 'stanpress', MANIFEST_NAME),

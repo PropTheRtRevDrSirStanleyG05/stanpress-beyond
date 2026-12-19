@@ -18,7 +18,9 @@
  *   POST stanpress/v1/pages/import
  *   GET  stanpress/v1/pages/{id}/export       (?document=1 for a full HTML doc)
  *   GET  stanpress/v1/assets/injection        POST stanpress/v1/assets/injection
- *   POST stanpress/v1/media/insert
+ *   POST stanpress/v1/media/insert        (pure hotlink, attachment_id 0)
+ *   GET|POST|DELETE stanpress/v1/featured-image  (remote hotlink meta)
+ *   POST stanpress/v1/featured-image/clear
  *   GET  stanpress/v1/media/outbox            POST stanpress/v1/media/outbox/ack
  *
  * Core code, not a plugin: wp-includes/stanpress/, loaded by a core
@@ -192,6 +194,57 @@ class StanPress_REST {
 			)
 		);
 
+		// Remote featured image: pure hotlink in post meta
+		// (_stanpress_thumbnail_url/_alt), never an attachment.
+		// Core featured_media stays 0 for a remote image; the
+		// effective URL is in this route's state and in the
+		// stanpress_featured_image_url REST field on posts/pages.
+		register_rest_route(
+			$ns,
+			'/featured-image',
+			array(
+				array(
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => array( __CLASS__, 'get_featured_image' ),
+					'permission_callback' => array( __CLASS__, 'featured_image_permission' ),
+					'args'                => array(
+						'post_id' => array( 'required' => true, 'type' => 'integer' ),
+					),
+				),
+				array(
+					'methods'             => WP_REST_Server::CREATABLE,
+					'callback'            => array( __CLASS__, 'set_featured_image' ),
+					'permission_callback' => array( __CLASS__, 'featured_image_permission' ),
+					'args'                => array(
+						'post_id' => array( 'required' => true, 'type' => 'integer' ),
+						'url'     => array( 'required' => true, 'type' => 'string' ),
+						'alt'     => array( 'type' => 'string' ),
+					),
+				),
+				array(
+					'methods'             => WP_REST_Server::DELETABLE,
+					'callback'            => array( __CLASS__, 'clear_featured_image' ),
+					'permission_callback' => array( __CLASS__, 'featured_image_permission' ),
+					'args'                => array(
+						'post_id' => array( 'required' => true, 'type' => 'integer' ),
+					),
+				),
+			)
+		);
+
+		register_rest_route(
+			$ns,
+			'/featured-image/clear',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => array( __CLASS__, 'clear_featured_image' ),
+				'permission_callback' => array( __CLASS__, 'featured_image_permission' ),
+				'args'                => array(
+					'post_id' => array( 'required' => true, 'type' => 'integer' ),
+				),
+			)
+		);
+
 		register_rest_route(
 			$ns,
 			'/media/outbox',
@@ -230,6 +283,7 @@ class StanPress_REST {
 				'php_version'       => PHP_VERSION,
 				'rest_namespace'    => StanPress::REST_NAMESPACE,
 				'site_url'          => site_url(),
+				'remote_attachment_migration' => get_option( StanPress_Media::MIGRATION_OPTION, null ),
 			)
 		);
 	}
@@ -434,7 +488,9 @@ class StanPress_REST {
 	}
 
 	/**
-	 * POST /media/insert — register a remote (IA hotlink) attachment.
+	 * POST /media/insert — pure-hotlink insert descriptor for a remote
+	 * (IA) file. Creates no attachment; attachment_id is always 0
+	 * (back-compat shape, see StanPress_Media::insert_remote).
 	 *
 	 * @param WP_REST_Request $request Request.
 	 * @return WP_REST_Response|WP_Error
@@ -450,6 +506,60 @@ class StanPress_REST {
 				'ia_identifier' => $request->get_param( 'ia_identifier' ),
 			)
 		);
+		return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
+	}
+
+	/**
+	 * Permission for featured-image routes: edit_post on the target.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return bool
+	 */
+	public static function featured_image_permission( $request ) {
+		$post_id = (int) $request->get_param( 'post_id' );
+		return $post_id > 0 && current_user_can( 'edit_post', $post_id );
+	}
+
+	/**
+	 * GET /featured-image?post_id= — remote/local featured state.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function get_featured_image( $request ) {
+		$post_id = (int) $request->get_param( 'post_id' );
+		if ( ! get_post( $post_id ) ) {
+			return new WP_Error( 'stanpress_post_not_found', 'Post not found.', array( 'status' => 404 ) );
+		}
+		return rest_ensure_response( StanPress_Media::featured_image_state( $post_id ) );
+	}
+
+	/**
+	 * POST /featured-image {post_id,url,alt} — set the remote
+	 * featured-image hotlink (detaches any local featured image;
+	 * creates no attachment).
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function set_featured_image( $request ) {
+		$result = StanPress_Media::set_remote_thumbnail(
+			(int) $request->get_param( 'post_id' ),
+			(string) $request->get_param( 'url' ),
+			(string) $request->get_param( 'alt' )
+		);
+		return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
+	}
+
+	/**
+	 * DELETE /featured-image {post_id} (or POST /featured-image/clear)
+	 * — clear the remote featured-image hotlink.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function clear_featured_image( $request ) {
+		$result = StanPress_Media::clear_remote_thumbnail( (int) $request->get_param( 'post_id' ) );
 		return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
 	}
 

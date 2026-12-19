@@ -4,6 +4,8 @@ import {
   buildUploaderQuery,
   handleIaBridgeRequest,
   iaAccountEmail,
+  iaFeaturedImageRequest,
+  iaGalleryDescriptor,
   iaInsertDescriptor,
   iaInsertHtml,
   isAllowedIaBridgeOrigin,
@@ -183,6 +185,31 @@ describe("insert descriptors (hotlink, no attachment)", () => {
     expect(String(link.attributes.content)).toContain(
       "https://archive.org/download/beach-day/data.zip",
     );
+  });
+
+  it("gallery -> core/gallery inner core/image hotlinks, no ids", () => {
+    const g = iaGalleryDescriptor([byName["photo.jpg"]!, byName["clip.mp4"]!]);
+    expect(g.block).toBe("core/gallery");
+    expect(g.innerBlocks).toHaveLength(1); // video dropped
+    expect(g.innerBlocks[0]).toMatchObject({
+      block: "core/image",
+      attributes: {
+        url: "https://archive.org/download/beach-day/photo.jpg",
+        alt: "Beach Day",
+      },
+    });
+    expect(g.innerBlocks[0]!.attributes).not.toHaveProperty("id");
+    expect(g.attachments[0]).not.toHaveProperty("id");
+  });
+
+  it("featured image -> hotlink meta request, no attachment id", () => {
+    expect(iaFeaturedImageRequest(byName["photo.jpg"]!, 42)).toEqual({
+      post_id: 42,
+      url: "https://archive.org/download/beach-day/photo.jpg",
+      alt: "Beach Day",
+    });
+    expect(iaFeaturedImageRequest(byName["clip.mp4"]!, 42)).toBeNull();
+    expect(iaFeaturedImageRequest(byName["photo.jpg"]!, 0)).toBeNull();
   });
 
   it("classic HTML escapes and hotlinks", () => {

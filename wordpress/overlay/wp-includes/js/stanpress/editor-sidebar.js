@@ -106,6 +106,16 @@
 		var busyState = useState( false );
 		var busy = busyState[ 0 ];
 		var setBusy = busyState[ 1 ];
+		// Remote featured image (pure IA hotlink, no attachment).
+		var featuredState = useState( null );
+		var featured = featuredState[ 0 ];
+		var setFeatured = featuredState[ 1 ];
+		var featuredUrlState = useState( '' );
+		var featuredUrl = featuredUrlState[ 0 ];
+		var setFeaturedUrl = featuredUrlState[ 1 ];
+		var featuredAltState = useState( '' );
+		var featuredAlt = featuredAltState[ 0 ];
+		var setFeaturedAlt = featuredAltState[ 1 ];
 
 		useEffect( function () {
 			var id = currentPageId();
@@ -120,7 +130,81 @@
 			api( '/assets/injection' )
 				.then( setInjection )
 				.catch( function () { /* Injection store is optional in the sidebar. */ } );
+			if ( id ) {
+				api( '/featured-image?post_id=' + id )
+					.then( applyFeatured )
+					.catch( function () { /* Featured section stays empty. */ } );
+			}
+			// IA media browser sets/clears the remote featured image
+			// from the media modal; refresh this section when it does.
+			function onRemoteThumbnailChanged( event ) {
+				if ( event.detail && event.detail.post_id === currentPageId() ) {
+					applyFeatured( event.detail );
+				}
+			}
+			window.addEventListener(
+				'stanpress:remote-thumbnail-changed', onRemoteThumbnailChanged
+			);
+			return function () {
+				window.removeEventListener(
+					'stanpress:remote-thumbnail-changed', onRemoteThumbnailChanged
+				);
+			};
 		}, [] );
+
+		function applyFeatured( state ) {
+			setFeatured( state );
+			setFeaturedUrl( state.remote_url || '' );
+			setFeaturedAlt( state.remote_alt || '' );
+		}
+
+		function syncEditorFeatured( state ) {
+			if ( wp.data && wp.data.dispatch ) {
+				wp.data.dispatch( 'core/editor' ).editPost( {
+					featured_media: state.is_remote ? 0 : state.attachment_id,
+					meta: {
+						_stanpress_thumbnail_url: state.remote_url || '',
+						_stanpress_thumbnail_alt: state.remote_alt || '',
+					},
+				} );
+			}
+		}
+
+		function saveFeatured() {
+			var id = currentPageId();
+			if ( ! id || ! featuredUrl ) {
+				return;
+			}
+			run(
+				__( 'Featured image hotlink saved.', 'stanpress' ),
+				api( '/featured-image', {
+					method: 'POST',
+					data: { post_id: id, url: featuredUrl, alt: featuredAlt },
+				} ).then( function ( state ) {
+					applyFeatured( state );
+					syncEditorFeatured( state );
+					return state;
+				} )
+			).catch( function () {} );
+		}
+
+		function clearFeatured() {
+			var id = currentPageId();
+			if ( ! id ) {
+				return;
+			}
+			run(
+				__( 'Remote featured image removed.', 'stanpress' ),
+				api( '/featured-image', {
+					method: 'DELETE',
+					data: { post_id: id },
+				} ).then( function ( state ) {
+					applyFeatured( state );
+					syncEditorFeatured( state );
+					return state;
+				} )
+			).catch( function () {} );
+		}
 
 		function run( label, promise ) {
 			setBusy( true );
@@ -299,6 +383,75 @@
 					null,
 					__( 'Browse or upload to your Internet Archive account and hotlink it here. Local media stays in the media browser Upload files / Media Library tabs.', 'stanpress' )
 				)
+			),
+			el(
+				PanelBody,
+				{ title: __( 'Featured image (hotlink)', 'stanpress' ), initialOpen: false },
+				featured && featured.is_remote
+					? el(
+						'div',
+						null,
+						el( 'img', {
+							src: featured.remote_url,
+							alt: featured.remote_alt || '',
+							style: { maxWidth: '100%', height: 'auto', display: 'block' },
+						} ),
+						el(
+							'p',
+							null,
+							__( 'Remote featured image — hotlinked, no media-library attachment. It is used for og:image / twitter:image in the static export.', 'stanpress' )
+						)
+					)
+					: el(
+						'p',
+						null,
+						featured && featured.attachment_id
+							? __( 'A local featured image is set. Saving a hotlink below replaces it (the local file stays in the Media Library).', 'stanpress' )
+							: __( 'No remote featured image. Pick one from your Internet Archive uploads, or paste a hotlink URL — no attachment is created either way.', 'stanpress' )
+					),
+				el( TextControl, {
+					label: __( 'Featured image URL', 'stanpress' ),
+					value: featuredUrl,
+					onChange: setFeaturedUrl,
+					placeholder: 'https://archive.org/download/…',
+				} ),
+				el( TextControl, {
+					label: __( 'Alt text', 'stanpress' ),
+					value: featuredAlt,
+					onChange: setFeaturedAlt,
+				} ),
+				el(
+					Button,
+					{ variant: 'secondary', onClick: saveFeatured, disabled: busy || ! featuredUrl },
+					__( 'Save featured image', 'stanpress' )
+				),
+				' ',
+				el(
+					Button,
+					{
+						variant: 'primary',
+						disabled: busy,
+						onClick: function () {
+							if ( window.StanPressIaMedia && window.StanPressIaMedia.openFeaturedImage ) {
+								window.StanPressIaMedia.openFeaturedImage();
+							} else {
+								setStatus( __( 'Internet Archive browser is not loaded in this editor yet — open the media browser from an image block instead.', 'stanpress' ) );
+							}
+						},
+					},
+					__( 'Browse Internet Archive', 'stanpress' )
+				),
+				featured && featured.is_remote
+					? el(
+						'p',
+						null,
+						el(
+							Button,
+							{ variant: 'link', isDestructive: true, onClick: clearFeatured, disabled: busy },
+							__( 'Remove remote featured image', 'stanpress' )
+						)
+					)
+					: null
 			),
 			el(
 				PanelBody,

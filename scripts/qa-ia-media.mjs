@@ -12,6 +12,10 @@
 // + static assets. CI restages from source; this is QA-only.
 //
 // Usage: npm run build && node scripts/qa-ia-media.mjs [--timeout-ms n]
+// Phase D+: featured image + gallery pure hotlinks (no attachments),
+// export og:image, /media/insert attachment_id 0, attachment count
+// unchanged, legacy remote-reference migration. Screenshots
+// featured-remote.png + gallery-remote.png.
 // Evidence: qa/ia-media/evidence.json + screenshots. GPL-2.0-or-later.
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
@@ -55,7 +59,17 @@ const evidence = {
     noAttachmentId: false,
     uploadNewInserted: false,
     s3PutSeen: false,
+    featuredRemoteSet: false,
+    featuredShownInSidebar: false,
+    exportOgImage: false,
+    galleryRemoteInserted: false,
+    mediaInsertPureHotlink: false,
+    attachmentCountUnchanged: false,
+    legacyMigrationConverted: false,
+    legacyAttachmentKept: false,
   },
+  featuredPath: null,
+  attachmentCounts: {},
   iaRequests: [],
   pageErrors: [],
   consoleErrors: [],
@@ -161,7 +175,7 @@ function patchBundle() {
     }
   };
   walk(overlayRoot);
-  delta.push("wp-settings.php", "wp-admin/menu.php");
+  delta.push("wp-settings.php", "wp-admin/menu.php", "wp-includes/post-thumbnail-template.php");
   const patchedTree = join(root, "wordpress/build/wordpress");
 
   // Re-bake tar asset.
@@ -338,6 +352,7 @@ async function handleIa(route, url) {
       files: [
         { name: "__ia_thumb.jpg", source: "original", format: "JPEG Thumb", size: "100" },
         { name: "beach photo.jpg", source: "original", format: "JPEG", size: "204800" },
+        { name: "beach sunset.jpg", source: "original", format: "JPEG", size: "102400" },
         { name: "beach_files.xml", source: "metadata", format: "Metadata", size: "900" },
       ],
     });
@@ -406,7 +421,7 @@ async function openMediaModal(frame) {
     if (!clicked) await sleep(1000);
   }
   if (!clicked) throw new Error("Media Library placeholder button never appeared");
-  await frame.locator(".media-modal").waitFor({ state: "visible", timeout: 30_000 });
+  await frame.locator(".media-modal:visible").last().waitFor({ state: "visible", timeout: 30_000 });
   await sleep(1000);
 }
 
@@ -508,6 +523,13 @@ async function main() {
   await sleep(3000);
   await frame.locator("body").press("Escape").catch(() => {});
 
+  const mediaCount = () => frame.evaluate(async () => {
+    const media = await window.wp.apiFetch({ path: "/wp/v2/media?per_page=100" });
+    return media.length;
+  });
+  evidence.attachmentCounts.baseline = await mediaCount();
+  log(`attachment baseline: ${evidence.attachmentCounts.baseline}`);
+
   await openMediaModal(frame);
   await frame.locator(".media-router .media-menu-item", { hasText: "Internet Archive" }).first().click();
   await frame.getByText("QA Beach Day").first().waitFor({ state: "visible", timeout: 60_000 });
@@ -557,6 +579,225 @@ async function main() {
   );
   log(`upload-new block present: ${evidence.checks.uploadNewInserted}, s3 PUT: ${evidence.checks.s3PutSeen}`);
   await screenshot("gutenberg-upload-new-inserted.png");
+
+  /* Phase D: featured image = pure IA hotlink (no attachment) */
+  const postId = await frame.evaluate(() =>
+    window.wp.data.select("core/editor").getCurrentPostId());
+  log(`current post id: ${postId}`);
+  // Prefer the core Featured image panel (featured-image media frame);
+  // fall back to the StanPress sidebar featured section.
+  let featuredViaCore = false;
+  try {
+    await frame.evaluate(() => {
+      const d = window.wp.data.dispatch;
+      try { d("core/interface").enableComplementaryArea("core/edit-post", "edit-post/document"); } catch {}
+      try { d("core/edit-post").openGeneralSidebar("edit-post/document"); } catch {}
+    });
+    await sleep(1500);
+    const panelBtn = frame.getByRole("button", { name: /^Featured image$/ }).first();
+    if (!(await panelBtn.isVisible().catch(() => false))) {
+      await frame.getByRole("button", { name: "Settings", exact: true }).first()
+        .click({ timeout: 5000 }).catch(() => {});
+      await sleep(1000);
+    }
+    await panelBtn.click({ timeout: 5000 });
+    await sleep(500);
+    await frame.getByRole("button", { name: /Set featured image/ }).first()
+      .click({ timeout: 5000 });
+    await frame.locator(".media-modal:visible").last().waitFor({ state: "visible", timeout: 15_000 });
+    featuredViaCore = true;
+  } catch {
+    featuredViaCore = false;
+    evidence.featuredDebug = await frame.evaluate(() => ({
+      buttons: [...document.querySelectorAll("button")]
+        .map((b) => b.getAttribute("aria-label") || b.textContent.trim())
+        .filter((t) => /featured|settings|page|post/i.test(t)).slice(0, 30),
+      complementary: (() => { try {
+        return window.wp.data.select("core/interface")
+          .getActiveComplementaryArea("core/edit-post");
+      } catch { return null; } })(),
+    })).catch(() => null);
+    log(`featured core-panel debug: ${JSON.stringify(evidence.featuredDebug)}`);
+  }
+  evidence.featuredPath = featuredViaCore ? "core-featured-panel" : "stanpress-sidebar";
+  log(`featured path: ${evidence.featuredPath}`);
+  if (!featuredViaCore) {
+    await frame.getByRole("button", { name: /StanPress Beyond/ }).first().click();
+    await sleep(1000);
+    await frame.getByRole("button", { name: /Featured image \(hotlink\)/ }).first().click();
+    await sleep(500);
+    await frame.getByRole("button", { name: "Browse Internet Archive", exact: true })
+      .first().click();
+    await frame.locator(".media-modal:visible").last().waitFor({ state: "visible", timeout: 15_000 });
+  } else {
+    await frame.locator(".media-modal:visible").last()
+      .locator(".media-router .media-menu-item", { hasText: "Internet Archive" })
+      .first().click();
+  }
+  const featuredModal = frame.locator(".media-modal:visible").last();
+  await featuredModal.getByText("QA Beach Day").first().waitFor({ state: "visible", timeout: 60_000 });
+  await featuredModal.locator(".stanpress-ia-card", { hasText: "QA Beach Day" }).first().click();
+  await featuredModal.getByText("beach photo.jpg").first().waitFor({ state: "visible", timeout: 60_000 });
+  await featuredModal.locator(".stanpress-ia-file button", { hasText: "Use as featured image" })
+    .first().click();
+  await sleep(2500);
+  const featuredState = await frame.evaluate(async (id) => {
+    const state = await window.wp.apiFetch({
+      path: `/stanpress/v1/featured-image?post_id=${id}`,
+    });
+    const editor = window.wp.data.select("core/editor");
+    return {
+      state,
+      featuredMedia: editor.getEditedPostAttribute("featured_media"),
+      meta: editor.getEditedPostAttribute("meta"),
+    };
+  }, postId);
+  log(`featured state: ${JSON.stringify(featuredState)}`);
+  evidence.checks.featuredRemoteSet =
+    featuredState.state.is_remote === true &&
+    featuredState.state.remote_url.includes("archive.org/download/qa-beach-day/beach%20photo.jpg") &&
+    featuredState.state.attachment_id === 0 &&
+    !featuredState.featuredMedia;
+
+  // Sidebar shows the remote featured image.
+  const featuredPanel = frame.getByRole("button", { name: /Featured image \(hotlink\)/ }).first();
+  if (!(await featuredPanel.isVisible().catch(() => false))) {
+    await frame.getByRole("button", { name: /StanPress Beyond/ }).first()
+      .click().catch(() => {});
+    await sleep(1000);
+  }
+  if (await featuredPanel.isVisible().catch(() => false)) {
+    const expanded = await featuredPanel.getAttribute("aria-expanded").catch(() => null);
+    if (expanded !== "true") await featuredPanel.click().catch(() => {});
+    await sleep(800);
+  }
+  const sidebarText = await frame.locator("body").innerText().catch(() => "");
+  evidence.checks.featuredShownInSidebar =
+    sidebarText.includes("Remote featured image — hotlinked");
+  await screenshot("featured-remote.png");
+
+  // Static export carries og:image / twitter:image + featured_image_url.
+  const exported = await frame.evaluate(async (id) =>
+    window.wp.apiFetch({ path: `/stanpress/v1/pages/${id}/export?document=1` }), postId);
+  evidence.checks.exportOgImage =
+    exported.html.includes('property="og:image"') &&
+    exported.html.includes('name="twitter:image"') &&
+    exported.html.includes("archive.org/download/qa-beach-day/beach%20photo.jpg") &&
+    exported.featured_image_url.includes("archive.org/download/qa-beach-day/beach%20photo.jpg");
+  log(`export og:image: ${evidence.checks.exportOgImage}, featured_image_url=${exported.featured_image_url}`);
+
+  /* Phase E: gallery = core/gallery + inner core/image hotlinks, no ids */
+  await frame.evaluate(() => {
+    const { createBlock } = window.wp.blocks;
+    window.wp.data.dispatch("core/block-editor").insertBlocks(createBlock("core/gallery", {}));
+  });
+  await sleep(1500);
+  let galleryClicked = false;
+  for (let i = 0; i < 30 && !galleryClicked; i++) {
+    for (const f of page.frames()) {
+      const btn = f.getByRole("button", { name: /Media Library/i }).first();
+      if (await btn.isVisible().catch(() => false)) {
+        await btn.click().catch(() => {});
+        galleryClicked = true;
+        break;
+      }
+    }
+    if (!galleryClicked) await sleep(1000);
+  }
+  if (!galleryClicked) throw new Error("Gallery Media Library button never appeared");
+  await frame.locator(".media-modal:visible").last().waitFor({ state: "visible", timeout: 30_000 });
+  await sleep(1000);
+  const galleryModal = frame.locator(".media-modal:visible").last();
+  await galleryModal.locator(".media-router .media-menu-item", { hasText: "Internet Archive" })
+    .first().click();
+  await galleryModal.getByText("QA Beach Day").first().waitFor({ state: "visible", timeout: 60_000 });
+  await galleryModal.locator(".stanpress-ia-card", { hasText: "QA Beach Day" }).first().click();
+  await galleryModal.getByText("beach sunset.jpg").first().waitFor({ state: "visible", timeout: 60_000 });
+  const picks = galleryModal.locator(".stanpress-ia-gallery-pick");
+  const pickCount = await picks.count();
+  log(`gallery pick checkboxes: ${pickCount}`);
+  for (let i = 0; i < pickCount; i++) {
+    await picks.nth(i).click();
+    await sleep(400);
+  }
+  await galleryModal.locator("button", { hasText: "Add selected to gallery" }).first().click();
+  await sleep(2500);
+  const galleryBlocks = await frame.evaluate(() =>
+    window.wp.data.select("core/block-editor").getBlocks()
+      .filter((b) => b.name === "core/gallery")
+      .map((b) => ({
+        name: b.name,
+        inner: (b.innerBlocks || []).map((inner) => ({
+          name: inner.name, attributes: inner.attributes,
+        })),
+      })),
+  );
+  log(`gallery blocks: ${JSON.stringify(galleryBlocks)}`);
+  const gallery = galleryBlocks[galleryBlocks.length - 1];
+  evidence.checks.galleryRemoteInserted = Boolean(gallery) &&
+    gallery.inner.length === 2 &&
+    gallery.inner.every((inner) =>
+      inner.name === "core/image" &&
+      inner.attributes?.url?.includes("archive.org/download/qa-beach-day/") &&
+      !inner.attributes.id);
+  await screenshot("gallery-remote.png");
+
+  /* Phase F: /media/insert pure hotlink + attachment count unchanged */
+  const insertResult = await frame.evaluate(async () =>
+    window.wp.apiFetch({
+      path: "/stanpress/v1/media/insert",
+      method: "POST",
+      data: {
+        url: "https://archive.org/download/qa-beach-day/beach%20photo.jpg",
+        title: "QA Beach Day", alt: "QA Beach Day",
+        source: "internet-archive", ia_identifier: "qa-beach-day",
+      },
+    }));
+  log(`media/insert: ${JSON.stringify(insertResult)}`);
+  evidence.checks.mediaInsertPureHotlink =
+    insertResult.attachment_id === 0 &&
+    insertResult.block.includes("archive.org/download/qa-beach-day/") &&
+    !insertResult.block.includes("wp-image-") &&
+    !insertResult.block.includes('"id"');
+  evidence.attachmentCounts.afterFeaturedGallery =
+    await mediaCount();
+  evidence.checks.attachmentCountUnchanged =
+    evidence.attachmentCounts.afterFeaturedGallery ===
+    evidence.attachmentCounts.baseline;
+  log(`attachments baseline=${evidence.attachmentCounts.baseline} after=${evidence.attachmentCounts.afterFeaturedGallery}`);
+
+  /* Phase G: legacy remote-reference attachment migration (last:
+     intentionally creates one legacy attachment, which must be
+     converted to remote meta and KEPT, never deleted) */
+  const legacy = await frame.evaluate(async ({ id, pngB64 }) => {
+    const bytes = Uint8Array.from(atob(pngB64), (c) => c.charCodeAt(0));
+    const form = new FormData();
+    form.append("file", new Blob([bytes], { type: "image/png" }), "legacy.png");
+    const att = await window.wp.apiFetch({ path: "/wp/v2/media", method: "POST", body: form });
+    await window.wp.apiFetch({
+      path: `/wp/v2/media/${att.id}`, method: "POST",
+      data: { meta: { _stanpress_remote_url: "https://archive.org/download/qa-beach-day/legacy.jpg" } },
+    });
+    await window.wp.apiFetch({
+      path: `/wp/v2/pages/${id}`, method: "POST",
+      data: { featured_media: att.id },
+    });
+    // Next request: init migration converts _thumbnail_id -> remote meta.
+    const state = await window.wp.apiFetch({
+      path: `/stanpress/v1/featured-image?post_id=${id}`,
+    });
+    const kept = await window.wp.apiFetch({ path: `/wp/v2/media/${att.id}` })
+      .catch(() => null);
+    const health = await window.wp.apiFetch({ path: "/stanpress/v1/health" });
+    return { attId: att.id, state, kept: Boolean(kept), migration: health.remote_attachment_migration };
+  }, { id: postId, pngB64: PNG.toString("base64") });
+  log(`legacy migration: ${JSON.stringify(legacy)}`);
+  evidence.checks.legacyMigrationConverted =
+    legacy.state.is_remote === true &&
+    legacy.state.remote_url === "https://archive.org/download/qa-beach-day/legacy.jpg" &&
+    legacy.state.attachment_id === 0 &&
+    (legacy.migration?.converted_total ?? 0) >= 1;
+  evidence.checks.legacyAttachmentKept = legacy.kept === true;
 
   evidence.pass = Object.values(evidence.checks).every(Boolean);
   log(`checks: ${JSON.stringify(evidence.checks)}`);

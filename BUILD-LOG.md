@@ -392,3 +392,61 @@
   Limitations: real IA account round-trip still needs Stanley;
   featured/gallery remote-reference exception as above; classic-editor
   insert path implemented but QA exercised Gutenberg.
+- 2026-12-19 ~07:03 PST — D1: featured-image/gallery IA remote-reference
+  exception removed; pure hotlink everywhere, NO WP attachment
+  registration for IA media in any flow (Stanley). No release/tag:
+  1. Featured image = post meta _stanpress_thumbnail_url/_alt (REST
+     GET|POST|DELETE stanpress/v1/featured-image + POST .../clear,
+     edit_post per post; meta show_in_rest for post/page;
+     stanpress_featured_image_url REST field; core featured_media
+     stays 0). Media-modal featured frame (Gutenberg featured-image
+     state + classic post.php #post_ID) saves the hotlink to the
+     current post and closes without touching featured_media;
+     classic metabox shows remote preview + remove link
+     (admin_post_thumbnail_html). Gutenberg sidebar gains "Featured
+     image (hotlink)" section: preview, URL/alt set, Browse IA
+     (featured mode), remove; refreshes on modal set/clear. Local
+     vs remote mutually exclusive (setting either detaches the
+     other; local file stays in library).
+  2. Thumbnail rendering: has_post_thumbnail / post_thumbnail_html
+     (the_post_thumbnail) / post_thumbnail_url filters + core patch
+     0003 so get_the_post_thumbnail_url() (early-returns in core
+     with no _thumbnail_id) returns the remote URL. Static export:
+     featured_image_url/_alt fields + og:image/og:image:alt/
+     twitter:card/twitter:image in document wrap.
+  3. Gallery: IA selection = no-id selection models -> core/gallery
+     inner core/image url+alt, no id; multi-select checkboxes +
+     "Add selected to gallery (N)", single Add still works
+     (repeated add). Verified live: 2 inner images, no ids.
+  4. POST /media/insert now pure hotlink descriptor: attachment_id
+     always 0 (back-compat shape documented), block markup with no
+     id attribute / wp-image-N class, creates nothing.
+  5. Legacy remote-reference attachments: idempotent init migration
+     (direct postmeta lookups — WP_Query hides drafts pre-REST-auth;
+     auto-draft posts included). Referenced as _thumbnail_id ->
+     converted to remote thumbnail meta + detached; unreferenced
+     left untouched, never deleted; counts in
+     stanpress_remote_attachment_migration option + /health.
+  Tests: vitest ia-browse 29/29 (+2 gallery/featured descriptors),
+  full tree 193/193 (incl. concurrent D2 tests), tsc clean,
+  assembler 27/27 markers (incl. D2 plugin markers; patch 0003
+  applies), node --check overlay JS. No php binary on VM — PHP
+  proven by Playground boot/QA instead of php -l.
+  Live QA scripts/qa-ia-media.mjs PASS 21/21 (mocked archive.org):
+  featured hotlink set (attachment_id 0, featured_media 0, meta
+  synced) + shown in sidebar, export og:image/twitter:image +
+  featured_image_url, gallery 2 hotlink inner images no ids,
+  /media/insert attachment_id 0, attachment count 0 -> 0 across
+  featured+gallery, legacy attachment converted to remote meta
+  and kept (converted_total 1). Screenshots qa/ia-media/
+  featured-remote.png + gallery-remote.png (gitignored per repo
+  convention; evidence.json tracked).
+  Limitations: QA featured path was the StanPress sidebar Browse
+  IA featured mode — the core Featured image panel would not open
+  in the QA editor (document sidebar stayed closed; same
+  featured-image state handling code path, verified in
+  media-utils dist, but not exercised live). Classic post.php
+  featured flow implemented, not QA-exercised. Gallery edit of
+  pre-existing no-id hotlink images follows core behaviour
+  (selection is id-based there). Real IA account round-trip
+  still needs Stanley.

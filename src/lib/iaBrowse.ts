@@ -326,6 +326,55 @@ export function iaInsertDescriptor(file: IaBrowseFile): IaInsertDescriptor {
   }
 }
 
+/**
+ * Gallery insert descriptor: core/gallery whose inner core/image
+ * blocks hotlink url+alt with NO id — pure hotlink, no attachment is
+ * registered for any image (mirrors ia-media-browser.js gallery flow).
+ * Non-image files are dropped (a gallery holds images only).
+ */
+export interface IaGalleryDescriptor {
+  block: "core/gallery";
+  innerBlocks: Array<{
+    block: "core/image";
+    attributes: { url: string; alt: string; sizeSlug: string; linkDestination: string };
+  }>;
+  /** Attachment-shaped selection models (no id) for wp.media consumers. */
+  attachments: Array<Record<string, unknown>>;
+}
+
+export function iaGalleryDescriptor(files: IaBrowseFile[]): IaGalleryDescriptor {
+  const images = files.filter((f) => f.kind === "image");
+  return {
+    block: "core/gallery",
+    innerBlocks: images.map((f) => ({
+      block: "core/image" as const,
+      attributes: {
+        url: f.url,
+        alt: f.alt,
+        sizeSlug: "full",
+        linkDestination: "none",
+      },
+    })),
+    attachments: images.map((f) => iaInsertDescriptor(f).attachment),
+  };
+}
+
+/**
+ * Featured-image request for POST stanpress/v1/featured-image: the
+ * hotlink URL+alt saved to the post's _stanpress_thumbnail_url/_alt
+ * meta. No attachment id anywhere; core featured_media stays 0.
+ * Returns null for non-image files or a missing post id.
+ */
+export function iaFeaturedImageRequest(
+  file: IaBrowseFile,
+  postId: number,
+): { post_id: number; url: string; alt: string } | null {
+  if (file.kind !== "image" || !Number.isInteger(postId) || postId <= 0) {
+    return null;
+  }
+  return { post_id: postId, url: file.url, alt: file.alt };
+}
+
 /** Plain HTML for classic-editor insertion (no attachment). */
 export function iaInsertHtml(file: IaBrowseFile): string {
   const esc = (s: string) =>

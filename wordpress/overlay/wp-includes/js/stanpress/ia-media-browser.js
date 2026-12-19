@@ -25,12 +25,18 @@
  * S3 keys never enter this page. Signed out -> the tab says so and
  * offers to open the host Media screen; no dead UI.
  *
- * Insert: hotlink only, nothing is uploaded or imported into the media
- * library. Single-media frames get a selection model with no attachment
- * id, so Gutenberg inserts core/image|video|audio with the archive.org
- * URL. Featured-image and gallery flows are attachment-ID based in core,
- * so those two register a remote-reference attachment (the file itself
- * stays on archive.org; see StanPress_Media::insert_remote).
+ * Insert: pure hotlink only, in EVERY flow (Stanley, 2026-12-19) —
+ * nothing is uploaded, imported, or registered as a WordPress
+ * attachment. Single-media frames get a selection model with no
+ * attachment id, so Gutenberg inserts core/image|video|audio with the
+ * archive.org URL. Gallery frames get no-id selection models too, so
+ * core/gallery inner core/image blocks carry url+alt and no id
+ * (multi-select via the checkboxes in the file list). The
+ * featured-image flow saves the hotlink URL to the current post's
+ * _stanpress_thumbnail_url/_alt meta via POST
+ * stanpress/v1/featured-image and closes without touching
+ * featured_media (core featured_media stays 0; the StanPress sidebar
+ * shows/manages the remote featured image).
  *
  * Copyright (C) 2026 Stanley Garland
  * GPL-2.0-or-later. See wordpress/README.md.
@@ -186,9 +192,19 @@
 
 	/* ------------------------------------------------ insert logic */
 
-	function allowedKinds( frame ) {
+	function isGalleryStateId( stateId ) {
+		return stateId === 'gallery' || stateId === 'gallery-library' ||
+			stateId === 'gallery-edit';
+	}
+
+	function isFeaturedFrame( frame ) {
 		var state = frame.state();
-		if ( state && state.id === 'featured-image' ) {
+		return ( state && state.id === 'featured-image' ) ||
+			( frame.options && frame.options.stanpressMode === 'featured-image' );
+	}
+
+	function allowedKinds( frame ) {
+		if ( isFeaturedFrame( frame ) ) {
 			return [ 'image' ];
 		}
 		var type = null;
@@ -213,7 +229,8 @@
 		return kinds.length ? kinds : null;
 	}
 
-	function attachmentAttrs( file, attachmentId ) {
+	function attachmentAttrs( file ) {
+		// No id, ever: IA media is a pure hotlink, not an attachment.
 		var attrs = {
 			url: file.url,
 			link: file.url,
@@ -231,9 +248,6 @@
 				kind: file.kind,
 			},
 		};
-		if ( attachmentId ) {
-			attrs.id = attachmentId;
-		}
 		return attrs;
 	}
 
@@ -249,27 +263,187 @@
 	}
 
 	/**
-	 * Featured-image / gallery flows need a real attachment ID in core.
-	 * Register a remote-reference attachment: the file stays on
-	 * archive.org (hotlinked), nothing is uploaded or copied.
+	 * The post being edited, in Gutenberg or classic post.php.
+	 * Gutenberg: core/editor store. Classic: #post_ID hidden field /
+	 * wp.media.view.settings.post.id.
 	 */
-	function registerRemoteAttachment( file ) {
-		if ( ! wp.apiFetch ) {
-			return Promise.reject( new Error( 'wp.apiFetch unavailable' ) );
+	function currentPostId() {
+		if ( wp.data && wp.data.select ) {
+			var editor = wp.data.select( 'core/editor' );
+			if ( editor && editor.getCurrentPostId ) {
+				var id = editor.getCurrentPostId();
+				if ( id ) {
+					return id;
+				}
+			}
+		}
+		var field = document.getElementById( 'post_ID' );
+		if ( field && field.value ) {
+			return parseInt( field.value, 10 ) || 0;
+		}
+		if ( wp.media.view.settings && wp.media.view.settings.post ) {
+			return wp.media.view.settings.post.id || 0;
+		}
+		return 0;
+	}
+
+	/**
+	 * Reflect a remote featured-image change in the Gutenberg store
+	 * (meta + featured_media 0, since there is no attachment) and
+	 * notify the StanPress sidebar to refresh its section.
+	 */
+	function syncEditorRemoteThumbnail( state ) {
+		if ( wp.data && wp.data.dispatch && wp.data.select ) {
+			var editor = wp.data.select( 'core/editor' );
+			if ( editor && editor.getCurrentPostId &&
+				editor.getCurrentPostId() === state.post_id ) {
+				wp.data.dispatch( 'core/editor' ).editPost( {
+					featured_media: 0,
+					meta: {
+						_stanpress_thumbnail_url: state.remote_url || '',
+						_stanpress_thumbnail_alt: state.remote_alt || '',
+					},
+				} );
+			}
+		}
+		window.dispatchEvent( new window.CustomEvent(
+			'stanpress:remote-thumbnail-changed', { detail: state }
+		) );
+	}
+
+	function notice( message ) {
+		if ( wp.data && wp.data.dispatch ) {
+			var notices = wp.data.dispatch( 'core/notices' );
+			if ( notices && notices.createSuccessNotice ) {
+				notices.createSuccessNotice( message, { isDismissible: true } );
+			}
+		}
+	}
+
+	/**
+	 * Classic post.php featured-image metabox: show the remote
+	 * hotlink + remove control (mirrors the PHP
+	 * admin_post_thumbnail_html filter for page loads).
+	 */
+	function updateClassicThumbnailMetabox( state ) {
+		var box = document.querySelector( '#postimagediv .inside' );
+		if ( ! box ) {
+			return;
+		}
+		box.innerHTML = '';
+		if ( state && state.is_remote ) {
+			var p = el( 'p', 'hide-if-no-js' );
+			var link = el( 'a' );
+			link.href = '#';
+			link.id = 'set-post-thumbnail';
+			var img = el( 'img' );
+			img.src = state.remote_url;
+			img.alt = state.remote_alt || '';
+			img.style.cssText = 'max-width:100%;height:auto;';
+			link.appendChild( img );
+			p.appendChild( link );
+			box.appendChild( p );
+			box.appendChild( el( 'p', 'hide-if-no-js howto',
+				__( 'Remote featured image (hotlinked, no media-library attachment). Click the image to replace it with a local one.', 'stanpress' ) ) );
+			var removeP = el( 'p', 'hide-if-no-js' );
+			var remove = el( 'a', 'stanpress-remove-remote-thumbnail',
+				__( 'Remove remote featured image', 'stanpress' ) );
+			remove.href = '#';
+			remove.setAttribute( 'data-post-id', String( state.post_id ) );
+			removeP.appendChild( remove );
+			box.appendChild( removeP );
+		} else {
+			var setP = el( 'p', 'hide-if-no-js' );
+			var setLink = el( 'a', null, __( 'Set featured image', 'stanpress' ) );
+			setLink.href = '#';
+			setLink.id = 'set-post-thumbnail';
+			setP.appendChild( setLink );
+			box.appendChild( setP );
+		}
+	}
+
+	/**
+	 * Featured image = pure hotlink: save URL+alt to the current
+	 * post's remote-thumbnail meta. No attachment is created and
+	 * core featured_media is left at 0.
+	 */
+	function setRemoteFeaturedImage( frame, file, view ) {
+		var postId = currentPostId();
+		if ( ! postId || ! wp.apiFetch ) {
+			view.showError( {
+				title: __( 'Could not set the featured image here', 'stanpress' ),
+				message: __( 'StanPress could not tell which post is being edited, so the hotlink was not saved.', 'stanpress' ),
+				nextStep: __( 'Open the post in the editor and try again, or set the featured image URL in the StanPress sidebar.', 'stanpress' ),
+			} );
+			return Promise.resolve();
+		}
+		view.setBusy( true );
+		return wp.apiFetch( {
+			path: REST_NS + '/featured-image',
+			method: 'POST',
+			data: { post_id: postId, url: file.url, alt: file.alt || '' },
+		} ).then( function ( state ) {
+			view.setBusy( false );
+			frame.close();
+			syncEditorRemoteThumbnail( state );
+			updateClassicThumbnailMetabox( state );
+			notice( __( 'Featured image set as an Internet Archive hotlink (no media-library attachment). Manage it in the StanPress sidebar.', 'stanpress' ) );
+			frame.reset();
+		} ).catch( function ( error ) {
+			view.setBusy( false );
+			view.showError( {
+				title: __( 'Could not set the featured image', 'stanpress' ),
+				message: ( error && error.message ) ||
+					__( 'WordPress could not save the hotlink URL for this post.', 'stanpress' ),
+				nextStep: __( 'The file itself is fine on archive.org — try Copy URL and set it in the StanPress sidebar instead.', 'stanpress' ),
+			} );
+		} );
+	}
+
+	function clearRemoteFeaturedImage( postId ) {
+		if ( ! postId || ! wp.apiFetch ) {
+			return Promise.resolve();
 		}
 		return wp.apiFetch( {
-			path: REST_NS + '/media/insert',
-			method: 'POST',
-			data: {
-				url: file.url,
-				title: file.title || file.filename,
-				alt: file.alt || '',
-				source: 'internet-archive',
-				ia_identifier: file.identifier,
-			},
-		} ).then( function ( inserted ) {
-			return inserted.attachment_id;
+			path: REST_NS + '/featured-image',
+			method: 'DELETE',
+			data: { post_id: postId },
+		} ).then( function ( state ) {
+			syncEditorRemoteThumbnail( state );
+			updateClassicThumbnailMetabox( state );
+			notice( __( 'Remote featured image removed.', 'stanpress' ) );
 		} );
+	}
+
+	// Classic metabox remove link (PHP-rendered or JS-rendered above).
+	document.addEventListener( 'click', function ( event ) {
+		var link = event.target.closest &&
+			event.target.closest( '.stanpress-remove-remote-thumbnail' );
+		if ( ! link ) {
+			return;
+		}
+		event.preventDefault();
+		var postId = parseInt( link.getAttribute( 'data-post-id' ), 10 ) ||
+			currentPostId();
+		clearRemoteFeaturedImage( postId );
+	} );
+
+	/**
+	 * Gallery insert: no-id selection models, so core/gallery inner
+	 * core/image blocks carry url+alt and no attachment id.
+	 */
+	function insertGalleryFiles( frame, files ) {
+		var state = frame.state();
+		var selection = state.get( 'selection' );
+		files.forEach( function ( file ) {
+			file.mime = mimeFor( file.filename );
+		} );
+		selection.add( files.map( function ( file ) {
+			return new wp.media.model.Attachment( attachmentAttrs( file ) );
+		} ) );
+		frame.close();
+		state.trigger( 'update', selection );
+		frame.reset();
 	}
 
 	function insertFile( frame, file, view ) {
@@ -277,48 +451,26 @@
 		var stateId = state ? state.id : '';
 		file.mime = mimeFor( file.filename );
 
-		function finishWithModel( model ) {
-			var selection = state.get( 'selection' );
-			if ( stateId === 'gallery' || stateId === 'gallery-library' || stateId === 'gallery-edit' ) {
-				selection.add( model );
-				frame.close();
-				state.trigger( 'update', selection );
-				frame.reset();
-				return;
-			}
-			selection.reset( [ model ] );
-			frame.close();
-			// Classic Add Media listens for 'insert'; Gutenberg MediaUpload
-			// for 'select'. Fire the one this frame's toolbar would fire.
-			state.trigger( stateId === 'insert' ? 'insert' : 'select' );
-			if ( frame.options && frame.options.state ) {
-				frame.setState( frame.options.state );
-			}
-			frame.reset();
+		if ( isFeaturedFrame( frame ) ) {
+			return setRemoteFeaturedImage( frame, file, view );
 		}
 
-		if ( stateId === 'featured-image' ||
-			stateId === 'gallery' || stateId === 'gallery-library' || stateId === 'gallery-edit' ) {
-			view.setBusy( true );
-			return registerRemoteAttachment( file )
-				.then( function ( attachmentId ) {
-					finishWithModel(
-						new wp.media.model.Attachment( attachmentAttrs( file, attachmentId ) )
-					);
-				} )
-				.catch( function ( error ) {
-					view.setBusy( false );
-					view.showError( {
-						title: __( 'Could not use that file here', 'stanpress' ),
-						message: ( error && error.message ) ||
-							__( 'WordPress could not register the hotlink for this flow.', 'stanpress' ),
-						nextStep: __( 'The file itself is fine on archive.org — try Copy URL and paste it, or insert it from an image block instead.', 'stanpress' ),
-					} );
-				} );
+		if ( isGalleryStateId( stateId ) ) {
+			insertGalleryFiles( frame, [ file ] );
+			return Promise.resolve();
 		}
 
 		// Single-media / classic insert: no attachment, pure hotlink.
-		finishWithModel( new wp.media.model.Attachment( attachmentAttrs( file ) ) );
+		var selection = state.get( 'selection' );
+		selection.reset( [ new wp.media.model.Attachment( attachmentAttrs( file ) ) ] );
+		frame.close();
+		// Classic Add Media listens for 'insert'; Gutenberg MediaUpload
+		// for 'select'. Fire the one this frame's toolbar would fire.
+		state.trigger( stateId === 'insert' ? 'insert' : 'select' );
+		if ( frame.options && frame.options.state ) {
+			frame.setState( frame.options.state );
+		}
+		frame.reset();
 		return Promise.resolve();
 	}
 
@@ -344,6 +496,7 @@
 				busy: false,
 				uploading: false,
 				keepLocal: false,
+				selectedGallery: {}, // url -> file (gallery multi-select)
 			};
 		},
 
@@ -698,6 +851,8 @@
 			var self = this;
 			var kinds = allowedKinds( this.frame );
 			var stateId = this.frame.state() ? this.frame.state().id : '';
+			var featured = isFeaturedFrame( this.frame );
+			var gallery = isGalleryStateId( stateId );
 
 			root.appendChild( button( __( '← All uploads', 'stanpress' ), 'button', function () {
 				s.item = null;
@@ -707,7 +862,11 @@
 			title.style.margin = '12px 0 4px';
 			root.appendChild( title );
 			root.appendChild( el( 'p', 'stanpress-ia-note',
-				__( 'Inserting hotlinks the file from archive.org — nothing is uploaded or copied into the media library.', 'stanpress' ) ) );
+				featured
+					? __( 'Using a file here sets it as the featured image hotlink for this post — no media-library attachment is created.', 'stanpress' )
+					: gallery
+						? __( 'Add images to the gallery as archive.org hotlinks — no media-library attachments are created. Tick several images to add them together, or add them one at a time.', 'stanpress' )
+						: __( 'Inserting hotlinks the file from archive.org — nothing is uploaded or copied into the media library.', 'stanpress' ) ) );
 
 			if ( ! s.files.length ) {
 				root.appendChild( el( 'p', 'stanpress-ia-note',
@@ -752,9 +911,9 @@
 				row.appendChild( main );
 
 				var actions = el( 'div', 'stanpress-ia-file-actions' );
-				var insertLabel = stateId === 'featured-image'
+				var insertLabel = featured
 					? __( 'Use as featured image', 'stanpress' )
-					: ( stateId.indexOf( 'gallery' ) === 0
+					: ( gallery
 						? __( 'Add to gallery', 'stanpress' )
 						: __( 'Insert', 'stanpress' ) );
 				var insertBtn = button( insertLabel, 'button button-primary', function () {
@@ -766,6 +925,29 @@
 				}
 				if ( s.busy ) {
 					insertBtn.disabled = true;
+				}
+				if ( gallery && file.kind === 'image' ) {
+					var pickLabel = el( 'label' );
+					pickLabel.style.cssText = 'display:flex;gap:6px;align-items:center;';
+					var pick = el( 'input' );
+					pick.type = 'checkbox';
+					pick.className = 'stanpress-ia-gallery-pick';
+					pick.checked = Boolean( s.selectedGallery[ file.url ] );
+					pick.setAttribute( 'aria-label',
+						__( 'Select for gallery:', 'stanpress' ) + ' ' + file.filename );
+					( function ( pickedFile, checkbox ) {
+						checkbox.addEventListener( 'change', function () {
+							if ( checkbox.checked ) {
+								s.selectedGallery[ pickedFile.url ] = pickedFile;
+							} else {
+								delete s.selectedGallery[ pickedFile.url ];
+							}
+							self.paint();
+						} );
+					} )( file, pick );
+					pickLabel.appendChild( pick );
+					pickLabel.appendChild( el( 'span', null, __( 'Select', 'stanpress' ) ) );
+					actions.appendChild( pickLabel );
 				}
 				actions.appendChild( insertBtn );
 				var copyBtn = button( __( 'Copy URL', 'stanpress' ), 'button', function () {
@@ -780,6 +962,24 @@
 				row.appendChild( actions );
 				root.appendChild( row );
 			} );
+
+			if ( gallery ) {
+				var selected = Object.keys( s.selectedGallery ).map( function ( url ) {
+					return s.selectedGallery[ url ];
+				} );
+				var footer = el( 'div', 'stanpress-ia-pager' );
+				var addSelected = button(
+					__( 'Add selected to gallery', 'stanpress' ) +
+						( selected.length ? ' (' + selected.length + ')' : '' ),
+					'button button-primary',
+					function () {
+						insertGalleryFiles( self.frame, selected );
+					}
+				);
+				addSelected.disabled = ! selected.length || s.busy;
+				footer.appendChild( addSelected );
+				root.appendChild( footer );
+			}
 
 			if ( s.hiddenCount > 0 ) {
 				root.appendChild( el( 'p', 'stanpress-ia-note',
@@ -881,8 +1081,28 @@
 		return frame;
 	}
 
+	/**
+	 * Open the IA tab in featured-image mode (StanPress sidebar):
+	 * choosing an image saves it as the current post's remote
+	 * featured-image hotlink instead of inserting a block.
+	 */
+	function openIaFeaturedImage() {
+		var frame = wp.media( {
+			title: __( 'Featured image — Internet Archive', 'stanpress' ),
+			multiple: false,
+			library: { type: 'image' },
+			stanpressMode: 'featured-image',
+		} );
+		frame.open();
+		frame.content.mode( CONTENT_MODE );
+		return frame;
+	}
+
 	window.StanPressIaMedia = {
 		open: openIaBrowser,
+		openFeaturedImage: openIaFeaturedImage,
+		clearRemoteFeaturedImage: clearRemoteFeaturedImage,
+		currentPostId: currentPostId,
 		contentMode: CONTENT_MODE,
 		bridgeRequest: bridgeRequest,
 	};
