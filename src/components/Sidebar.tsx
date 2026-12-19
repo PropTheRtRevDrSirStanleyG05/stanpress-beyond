@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import type { Screen } from './model';
 import {
+  BrandMark,
   IconAi,
   IconEditor,
   IconGitHub,
@@ -51,6 +52,10 @@ export function Sidebar({
         ))}
       </ul>
       <p className="sidebar-foot">
+        <span className="sidebar-brand">
+          <BrandMark size={22} />
+          <span>StanPress Beyond</span>
+        </span>
         Static GitHub sites only.
         <br />
         Pull before you edit, review before you push.

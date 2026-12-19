@@ -50,3 +50,14 @@ Desktop.ini
 # --- Logs / misc build output ---
 *.log
 coverage/
+
+# --- Staged Playground bundle (scripts/stage-playground.mjs) ---
+# Built from pinned Playground source + patched core; never committed
+# (binaries/WASM). The placeholder README.txt files stay tracked.
+.cache/
+src-tauri/resources/playground/*
+!src-tauri/resources/playground/README.txt
+src-tauri/resources/wordpress/*
+!src-tauri/resources/wordpress/README.txt
+qa/webview/*
+!qa/webview/README.md

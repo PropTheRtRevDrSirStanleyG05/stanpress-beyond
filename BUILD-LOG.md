@@ -97,3 +97,55 @@
   secrets) 10m02s, artifact android-apk 273,406,170 bytes (~273 MB).
   Artifacts expire 2027-01-18. Platform artifact proof complete:
   .exe/.deb/.AppImage/.apk all build in CI.
+
+## Round 3 — Tauri WebView Playground bundle spike + S logo (2026-12-18 night PST, no release/tag)
+
+- Audit finding: shipping boot was NOT offline/bundled — adapter passed
+  no remoteUrl, so it defaulted to playground.wordpress.net (stock WP,
+  online; also outside the Tauri CSP frame-src), the Rust loopback
+  server was never invoked from TS, resources held only placeholders
+  locally / the @wp-playground/client npm package in CI (client API,
+  not the runtime), and the loopback port was ephemeral (OPFS/SW are
+  origin-keyed, so persistence would orphan every launch). QA dry run
+  also caught: indirect-specifier dynamic import of
+  @wp-playground/client does not resolve in the Vite browser build.
+- Fixes: fixed scope `stanpress-beyond`; adapter starts Rust loopback
+  server (deterministic 127.0.0.1:47821, fallbacks 47822/47823),
+  boots bundled remote.html, persisted-site marker keyed by exact
+  remoteUrl, isReady() awaited; static startPlaygroundWeb import so
+  Vite bundles the client (dist JS ~810 KB); Rust root detection now
+  requires remote.html. cargo test 25/25 (new deterministic-port test).
+- scripts/stage-playground.mjs: clones pinned Playground v3.1.71
+  (8a75b8b; npm fallback 11.21.3 via npx when system npm < 11.16),
+  bakes patched WP 7.2 core into wp-7.2.tar.zst (overlay delta +
+  patched wp-settings.php/menu.php over stock bundle, descriptor
+  size/sha256/fileCount refreshed, static overlay assets into
+  public/wp-7.2 + remote-asset-paths), builds website same-origin,
+  trims other WP/PHP version data, stages to
+  src-tauri/resources/playground + stanpress-bundle.json manifest.
+  --check validates pins (CI step added). Release workflow desktop +
+  Android jobs stage via this script (workflow files need web-UI
+  upload; connector has no workflows permission).
+- scripts/qa-webview.mjs: host dist on 127.0.0.1:47820, bundle on
+  47821 with exact Rust COOP/COEP/CORP/ACAO headers, GitHub API
+  mocked, every other external request blocked+recorded; drives
+  PAT connect -> pull -> Start Gutenberg, polls nested
+  scope:stanpress-beyond frame for Gutenberg + StanPress sidebar,
+  screenshots + qa/webview/evidence.json. Dry run: graceful failure
+  with no bundle; stub run proved UI driving up to boot.
+- S logo (Stanley 21:13): original navy/amber circular badge with
+  serif-slab S evoking WP composition (assets/logo.svg +
+  logo-mono.svg); gen-icons.py redrawn (disc icons, all sizes+.ico
+  regenerated); overlay brands admin bar (wp-logo node replaced,
+  About/WordPress.org children kept), login logo, admin-menu icon,
+  favicon, native screen H1, Gutenberg sidebar icon; host React
+  BrandMark + sidebar + favicon. WP credits kept. Assemble: 9
+  overlay files, 7/7 markers; PHP 6/6 parse; tsc clean; vitest 52/52.
+- BLOCKED (needs Stanley go-ahead): local bundle build + live
+  offline boot proof. Playground v3.1.71 source was cloned and
+  `npm ci` (npm 11.21.3) completed, then the environment flagged the
+  installed content with an execution-risk check; building/running
+  it locally is paused pending Stanley's explicit approval to
+  process/build the upstream Playground source. Until then: no
+  screenshot claim for bundled boot or S logo in wp-admin, Android
+  WebView device check still outstanding (debug APK -> Editor).

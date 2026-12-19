@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  StanPress Beyond by STANBEYOND — single-colour logo (original artwork).
+
+  Same S-badge geometry as assets/logo.svg without the navy disc: ring,
+  arc segment, and serif-slabbed S all in currentColor, so inline use
+  (admin bar, editor) inherits the surrounding text colour. Used as a
+  CSS background it renders black — use logo.svg there instead.
+  Copyright (C) 2026 Stanley Garland. GPL-2.0-or-later.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="StanPress Beyond">
+  <title>StanPress Beyond</title>
+  <g fill="none" stroke="currentColor">
+    <circle cx="50" cy="50" r="41.5" stroke-width="4.5"/>
+    <path d="M82.70 24.45 A41.5 41.5 0 0 1 88.48 65.55" stroke-width="4.5" stroke-linecap="round"/>
+    <g stroke-linecap="butt">
+      <path d="M58.32 23.62 A14.5 14.5 0 1 0 57.25 48.06" stroke-width="10.5"/>
+      <path d="M42.75 51.94 A14.5 14.5 0 1 1 41.68 76.38" stroke-width="10.5"/>
+      <path d="M54.59 28.94 L62.05 18.30" stroke-width="3.5"/>
+      <path d="M45.41 71.06 L37.95 81.70" stroke-width="3.5"/>
+    </g>
+  </g>
+</svg>

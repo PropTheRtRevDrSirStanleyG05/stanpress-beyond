@@ -43,6 +43,30 @@
 	var config = window.StanPressConfig || {};
 	var NS = '/' + ( config.restNamespace || 'stanpress/v1' );
 
+	// StanPress "S" badge (assets/logo.svg geometry): navy disc, white
+	// ring + serif-slabbed S, amber arc segment. Used as the sidebar /
+	// plugin icon so Gutenberg carries the S, not a generic dashicon.
+	function stanpressIcon() {
+		return el(
+			'svg',
+			{ viewBox: '0 0 100 100', width: 24, height: 24, 'aria-hidden': true, focusable: false },
+			el( 'circle', { cx: 50, cy: 50, r: 49, fill: '#12244d' } ),
+			el( 'circle', { cx: 50, cy: 50, r: 41.5, fill: 'none', stroke: '#f5f7fc', strokeWidth: 4.5 } ),
+			el( 'path', {
+				d: 'M82.70 24.45 A41.5 41.5 0 0 1 88.48 65.55',
+				fill: 'none', stroke: '#ffb020', strokeWidth: 4.5, strokeLinecap: 'round',
+			} ),
+			el(
+				'g',
+				{ fill: 'none', stroke: '#f5f7fc', strokeLinecap: 'butt' },
+				el( 'path', { d: 'M58.32 23.62 A14.5 14.5 0 1 0 57.25 48.06', strokeWidth: 10.5 } ),
+				el( 'path', { d: 'M42.75 51.94 A14.5 14.5 0 1 1 41.68 76.38', strokeWidth: 10.5 } ),
+				el( 'path', { d: 'M54.59 28.94 L62.05 18.30', strokeWidth: 3.5 } ),
+				el( 'path', { d: 'M45.41 71.06 L37.95 81.70', strokeWidth: 3.5 } )
+			)
+		);
+	}
+
 	function api( path, options ) {
 		return wp.apiFetch( Object.assign( { path: NS + path }, options || {} ) );
 	}
@@ -180,7 +204,7 @@
 
 		return el(
 			PluginSidebar,
-			{ name: 'stanpress-sidebar', title: __( 'StanPress Beyond', 'stanpress' ), icon: 'admin-site-alt3' },
+			{ name: 'stanpress-sidebar', title: __( 'StanPress Beyond', 'stanpress' ), icon: stanpressIcon() },
 			el(
 				PanelBody,
 				{ title: __( 'Static site', 'stanpress' ), initialOpen: true },
@@ -276,6 +300,6 @@
 
 	wp.plugins.registerPlugin( 'stanpress-sidebar', {
 		render: StanPressSidebar,
-		icon: 'admin-site-alt3',
+		icon: stanpressIcon(),
 	} );
 } )();

@@ -219,14 +219,27 @@ Verified so far (2026-12-18):
 - [x] GitHub OAuth Device Flow client ID wired as built-in default
       (overridable; PAT paste under Advanced)
 - [x] Full GPLv2 license text; real app icons
-- [x] Local battery: tsc clean, vitest 52/52, cargo test 24/24,
+- [x] StanPress "S" badge logo (original artwork evoking the WP
+      badge composition) on app icon, host UI, wp-admin bar, login
+      screen, editor sidebar, and native StanPress screen;
+      WordPress credits kept in About/footer
+- [x] Local battery: tsc clean, vitest 52/52, cargo test 25/25,
       Vite build OK
-- [ ] CI green on GitHub Actions + artifacts-only platform builds
+- [x] CI green on GitHub Actions + artifacts-only platform builds
       (`.exe` / `.apk` / `.deb` / AppImage) proven
+- [x] Self-hosted Playground bundle staging
+      (`scripts/stage-playground.mjs`: pinned Playground v3.1.71
+      source, patched WP 7.2 core baked into `wp-7.2.tar.zst`,
+      trimmed to PHP 8.5/WP 7.2) + host boot wiring (Rust loopback
+      server on deterministic 127.0.0.1:47821, fixed scope, OPFS
+      persisted-site marker) + offline QA harness
+      (`scripts/qa-webview.mjs`, external requests blocked)
 - [ ] Live GitHub pull/edit/push and Internet Archive
       login/upload/hotlink round-trips with a real account
 - [ ] Android release-signing keystore secret (debug APK meanwhile)
-- [ ] Tauri WebView Playground service-worker/OPFS spike on device
+- [ ] Live bundled-Playground boot proof in WebView/Chromium
+      (QA harness ready; bundle build + run pending) and Android
+      WebView device check (install debug APK, open Editor)
 - [ ] First tagged release (only after the above)
 
 ## Contributing

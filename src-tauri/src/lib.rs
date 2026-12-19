@@ -731,22 +731,32 @@ fn playground_root_candidates(app: &AppHandle) -> Vec<PathBuf> {
     if let Ok(data_dir) = app.path().app_data_dir() {
         candidates.push(data_dir.join("playground"));
     }
-    // Dev fallback: repo layout (src-tauri/../playground, ../wordpress/build).
+    // Dev fallback: repo layout. The staged bundle
+    // (scripts/stage-playground.mjs) lands in resources/playground.
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     if let Some(repo) = manifest_dir.parent() {
-        candidates.push(repo.join("playground"));
-        candidates.push(repo.join("wordpress").join("build"));
         candidates.push(repo.join("src-tauri").join("resources").join("playground"));
+        candidates.push(repo.join("playground"));
     }
     candidates
 }
 
+/// Deterministic loopback port for the bundled Playground. OPFS and
+/// Service Worker registrations are keyed by origin (scheme+host+PORT),
+/// so an ephemeral port would orphan the persisted WordPress site on
+/// every launch. Fallbacks are tried in order only if the preferred
+/// port is taken; the host UI keys its persisted-site marker by the
+/// exact remoteUrl, so a fallback port reinstalls cleanly instead of
+/// claiming a site that lives under another origin.
+const PLAYGROUND_PORTS: [u16; 3] = [47821, 47822, 47823];
+
 /// Start (or return the already-running) static server for the bundled
-/// WordPress Playground assets on `127.0.0.1:<ephemeral>`. Serving over
-/// http://127.0.0.1 gives the Playground iframe a secure context with
-/// Service Worker + SharedArrayBuffer support (via COOP/COEP headers),
-/// which the `tauri://` custom protocol cannot guarantee — especially in
-/// the Android WebView. Pass `root` to override asset discovery.
+/// WordPress Playground assets on `127.0.0.1:47821` (see
+/// PLAYGROUND_PORTS). Serving over http://127.0.0.1 gives the Playground
+/// iframe a secure context with Service Worker + SharedArrayBuffer
+/// support (via COOP/COEP headers), which the `tauri://` custom
+/// protocol cannot guarantee — especially in the Android WebView.
+/// Pass `root` to override asset discovery.
 #[tauri::command]
 async fn playground_server_start(
     app: AppHandle,
@@ -763,10 +773,11 @@ async fn playground_server_start(
         }
         _ => playground_root_candidates(&app)
             .into_iter()
-            .find(|p| p.join("index.html").is_file())
+            .find(|p| p.join("remote.html").is_file())
             .ok_or_else(|| {
-                "no bundled Playground assets found (looked for playground/index.html \
-                 in resources, app data, and the dev repo layout); pass `root` explicitly"
+                "no bundled Playground assets found (looked for playground/remote.html \
+                 in resources, app data, and the dev repo layout; run \
+                 scripts/stage-playground.mjs); pass `root` explicitly"
                     .to_string()
             })?,
     };
@@ -791,9 +802,30 @@ async fn playground_server_start(
     }
     stop_playground(&state);
 
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .map_err(|e| format!("cannot bind localhost playground server: {e}"))?;
+    let mut listener = None;
+    let mut last_err = None;
+    for port in PLAYGROUND_PORTS {
+        match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+            Ok(l) => {
+                listener = Some(l);
+                break;
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    let listener = match listener {
+        Some(l) => l,
+        // All deterministic ports taken (another app, or a second
+        // StanPress instance): ephemeral keeps the editor usable; the
+        // persisted-site marker mismatch forces a clean reinstall.
+        None => tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .map_err(|e| {
+                format!(
+                    "cannot bind localhost playground server: {e} (preferred ports: {last_err:?})"
+                )
+            })?,
+    };
     let port = listener
         .local_addr()
         .map_err(|e| format!("cannot read playground server address: {e}"))?
@@ -1156,6 +1188,18 @@ mod server_tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).await.unwrap();
         response
+    }
+
+    #[test]
+    fn playground_ports_are_deterministic_and_distinct() {
+        // OPFS/SW persistence is origin-keyed: the preferred port must
+        // never drift between releases or persisted sites are orphaned.
+        assert_eq!(PLAYGROUND_PORTS[0], 47821);
+        let mut sorted = PLAYGROUND_PORTS.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), PLAYGROUND_PORTS.len());
+        assert!(PLAYGROUND_PORTS.iter().all(|p| *p > 1024));
     }
 
     #[tokio::test]

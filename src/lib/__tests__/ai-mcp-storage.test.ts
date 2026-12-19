@@ -179,6 +179,15 @@ describe("playground blueprint", () => {
   });
   it("client options default to OPFS mount persistence", () => {
     const opts = buildClientOptions({});
+    // Fixed scope + explicit bundled remoteUrl: OPFS is origin+scope
+    // keyed, so both must be stable across launches (round 3 spike).
+    expect(opts.scope).toBe("stanpress-beyond");
+    const bundled = buildClientOptions(
+      {},
+      { remoteUrl: "http://127.0.0.1:47821/remote.html", hasPersistedSite: true },
+    );
+    expect(bundled.remoteUrl).toBe("http://127.0.0.1:47821/remote.html");
+    expect(bundled.scope).toBe("stanpress-beyond");
     expect(opts.mounts?.[0]).toMatchObject({ mountpoint: "/wordpress", device: { type: "opfs" } });
     expect(opts.wordpressInstallMode).toBe("download-and-install");
     expect(buildClientOptions({}, { hasPersistedSite: true }).wordpressInstallMode)

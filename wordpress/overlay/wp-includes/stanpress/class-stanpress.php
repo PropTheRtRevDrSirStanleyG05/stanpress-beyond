@@ -80,6 +80,7 @@ class StanPress {
 	public static function bootstrap() {
 		StanPress_REST::register_hooks();
 		StanPress_Media::register_hooks();
+		self::register_branding_hooks();
 
 		add_action( 'init', array( __CLASS__, 'register_meta' ) );
 		add_action( 'init', array( __CLASS__, 'maybe_auto_admin' ), 1 );
@@ -87,6 +88,204 @@ class StanPress {
 		add_action( 'wp_enqueue_scripts', array( __CLASS__, 'enqueue_frontend_injection' ) );
 		add_action( 'wp_footer', array( __CLASS__, 'print_footer_injection' ) );
 		add_filter( 'user_has_cap', array( __CLASS__, 'grant_unfiltered_html' ), 10, 3 );
+	}
+
+	/**
+	 * StanPress branding for the local instance (logo only).
+	 *
+	 * Stanley's direction: the WordPress "W" badge becomes a stylised
+	 * "S" badge (original artwork, assets/logo.svg in the repo; overlay
+	 * copies in wp-includes/images/stanpress-logo{,-mono}.svg) on every
+	 * surface of this local editing instance — admin bar, login screen,
+	 * admin menu, editor. WordPress credits stay: the admin-bar menu
+	 * keeps "About WordPress" / WordPress.org links and the About /
+	 * footer text is untouched (GPL attribution).
+	 */
+	public static function register_branding_hooks() {
+		// Priority 11: right after core adds the wp-logo node (10), so
+		// the StanPress node keeps the top-left slot in node order.
+		add_action( 'admin_bar_menu', array( __CLASS__, 'brand_admin_bar' ), 11 );
+		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_branding_assets' ) );
+		add_action( 'wp_enqueue_scripts', array( __CLASS__, 'enqueue_branding_assets' ) );
+		add_action( 'login_enqueue_scripts', array( __CLASS__, 'enqueue_login_branding' ) );
+		add_filter( 'login_headerurl', array( __CLASS__, 'login_header_url' ) );
+		add_filter( 'login_headertext', array( __CLASS__, 'login_header_text' ) );
+		add_action( 'admin_head', array( __CLASS__, 'print_favicon' ) );
+		add_action( 'login_head', array( __CLASS__, 'print_favicon' ) );
+	}
+
+	/**
+	 * URL of the shipped S-badge SVG (colour or single-colour).
+	 *
+	 * @param bool $mono Single-colour (currentColor) variant.
+	 * @return string
+	 */
+	public static function logo_url( $mono = false ) {
+		return includes_url( 'images/stanpress-logo' . ( $mono ? '-mono' : '' ) . '.svg' );
+	}
+
+	/**
+	 * Inline S badge for the dark admin bar: white ring + S, amber arc,
+	 * no disc (mirrors how core's W sits directly on the bar). Geometry
+	 * matches assets/logo.svg; core's .ab-icon.svg-icon CSS sizes it.
+	 *
+	 * @return string SVG markup.
+	 */
+	private static function logo_svg_inline() {
+		return '<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">'
+			. '<g fill="none" stroke="#f5f7fc">'
+			. '<circle cx="50" cy="50" r="41.5" stroke-width="4.5"/>'
+			. '<path d="M82.70 24.45 A41.5 41.5 0 0 1 88.48 65.55" stroke="#ffb020" stroke-width="4.5" stroke-linecap="round"/>'
+			. '<g stroke-linecap="butt">'
+			. '<path d="M58.32 23.62 A14.5 14.5 0 1 0 57.25 48.06" stroke-width="10.5"/>'
+			. '<path d="M42.75 51.94 A14.5 14.5 0 1 1 41.68 76.38" stroke-width="10.5"/>'
+			. '<path d="M54.59 28.94 L62.05 18.30" stroke-width="3.5"/>'
+			. '<path d="M45.41 71.06 L37.95 81.70" stroke-width="3.5"/>'
+			. '</g></g></svg>';
+	}
+
+	/**
+	 * Replace the admin-bar WordPress logo node with the StanPress S.
+	 *
+	 * remove_node() only unsets one node, so the wp-logo children are
+	 * removed explicitly; "About WordPress" and WordPress.org are then
+	 * re-added under the StanPress node so the credits/links survive —
+	 * only the logo changes.
+	 *
+	 * @param WP_Admin_Bar $wp_admin_bar Admin bar instance.
+	 */
+	public static function brand_admin_bar( $wp_admin_bar ) {
+		foreach ( array( 'wp-logo', 'about', 'contribute', 'wp-logo-external', 'wporg', 'documentation', 'learn', 'support-forums', 'feedback' ) as $node_id ) {
+			$wp_admin_bar->remove_node( $node_id );
+		}
+
+		$wp_admin_bar->add_node(
+			array(
+				'id'    => 'stanpress-logo',
+				'title' => '<span class="ab-icon svg-icon stanpress-logo" aria-hidden="true">'
+					. self::logo_svg_inline()
+					. '</span><span class="screen-reader-text">'
+					. esc_html__( 'StanPress Beyond', 'stanpress' )
+					. '</span>',
+				'href'  => admin_url( 'stanpress.php' ),
+				'meta'  => array(
+					'menu_title' => __( 'StanPress Beyond', 'stanpress' ),
+				),
+			)
+		);
+		$wp_admin_bar->add_node(
+			array(
+				'parent' => 'stanpress-logo',
+				'id'     => 'stanpress-about',
+				'title'  => __( 'About StanPress Beyond', 'stanpress' ),
+				'href'   => admin_url( 'stanpress.php' ),
+			)
+		);
+		if ( current_user_can( 'read' ) ) {
+			$wp_admin_bar->add_node(
+				array(
+					'parent' => 'stanpress-logo',
+					'id'     => 'about',
+					'title'  => __( 'About WordPress' ),
+					'href'   => self_admin_url( 'about.php' ),
+				)
+			);
+		}
+		$wp_admin_bar->add_group(
+			array(
+				'parent' => 'stanpress-logo',
+				'id'     => 'stanpress-logo-external',
+			)
+		);
+		$wp_admin_bar->add_node(
+			array(
+				'parent' => 'stanpress-logo-external',
+				'id'     => 'wporg',
+				'title'  => __( 'WordPress.org' ),
+				'href'   => __( 'https://wordpress.org/' ),
+			)
+		);
+	}
+
+	/**
+	 * Branding CSS shared by wp-admin, the front-end preview admin bar,
+	 * and the block editor. Every selector is scoped to admin chrome
+	 * (#wpadminbar / #adminmenu / the editor back button), so the
+	 * owner's site content and static export are unaffected.
+	 *
+	 * @return string CSS.
+	 */
+	private static function branding_css() {
+		$logo = esc_url( self::logo_url() );
+		$mono = esc_url( self::logo_url( true ) );
+		return '#wpadminbar #wp-admin-bar-stanpress-logo > .ab-item{padding:0 7px;}'
+			. '#wpadminbar #wp-admin-bar-stanpress-logo .ab-icon{margin-right:0;}'
+			// Native StanPress admin-menu item: S badge instead of the
+			// dashicons-admin-site-alt3 glyph from the menu patch.
+			. '#adminmenu .menu-icon-stanpress div.wp-menu-image{'
+			. 'background:url("' . $logo . '") center/22px 22px no-repeat;}'
+			. '#adminmenu .menu-icon-stanpress div.wp-menu-image::before{content:none;}'
+			// Legacy Gutenberg top-left logo button (pre-chevrons cores):
+			// mono S badge as background, core SVG hidden. In current
+			// core the editor header shows a back chevron (functional,
+			// left alone) and the admin bar above it carries the S.
+			. '.edit-post-fullscreen-mode-close{'
+			. 'background:url("' . $mono . '") center/28px 28px no-repeat !important;}'
+			. '.edit-post-fullscreen-mode-close svg{visibility:hidden;}';
+	}
+
+	/**
+	 * Enqueue the branding CSS (admin + front-end admin bar).
+	 */
+	public static function enqueue_branding_assets() {
+		if ( wp_style_is( 'stanpress-branding', 'registered' ) ) {
+			return; // Editor screens hit both admin + block-editor hooks.
+		}
+		wp_register_style( 'stanpress-branding', false, array(), self::VERSION );
+		wp_enqueue_style( 'stanpress-branding' );
+		wp_add_inline_style( 'stanpress-branding', self::branding_css() );
+	}
+
+	/**
+	 * Login screen: S badge instead of the WordPress logo.
+	 */
+	public static function enqueue_login_branding() {
+		wp_register_style( 'stanpress-login-branding', false, array(), self::VERSION );
+		wp_enqueue_style( 'stanpress-login-branding' );
+		wp_add_inline_style(
+			'stanpress-login-branding',
+			'.login h1 a{background-image:url("' . esc_url( self::logo_url() ) . '");'
+			. 'background-size:96px 96px;width:96px;height:96px;}'
+		);
+	}
+
+	/**
+	 * Login logo link target: this local instance, not wordpress.org.
+	 *
+	 * @return string
+	 */
+	public static function login_header_url() {
+		return home_url( '/' );
+	}
+
+	/**
+	 * Login logo link text.
+	 *
+	 * @return string
+	 */
+	public static function login_header_text() {
+		return __( 'StanPress Beyond', 'stanpress' );
+	}
+
+	/**
+	 * Default favicon for admin/login when no site icon is set (a
+	 * user-chosen site icon always wins).
+	 */
+	public static function print_favicon() {
+		if ( function_exists( 'has_site_icon' ) && has_site_icon() ) {
+			return;
+		}
+		echo '<link rel="icon" type="image/svg+xml" href="' . esc_url( self::logo_url() ) . '">' . "\n";
 	}
 
 	/**
@@ -197,6 +396,9 @@ class StanPress {
 	 * wp.element, wp.components, wp.data, wp.blocks, wp.apiFetch).
 	 */
 	public static function enqueue_editor_assets() {
+		// Branding CSS in the editor too (admin bar S + legacy
+		// top-left logo button; see branding_css()).
+		self::enqueue_branding_assets();
 		wp_enqueue_script(
 			'stanpress-editor-sidebar',
 			includes_url( 'js/stanpress/editor-sidebar.js' ),

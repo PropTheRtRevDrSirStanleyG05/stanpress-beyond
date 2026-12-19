@@ -82,7 +82,7 @@ export function EditorScreen({
       });
       handleRef.current = handle;
       setBoot('ready');
-      notify('success', 'WordPress Playground / Gutenberg is ready.');
+      notify('success', `WordPress Playground / Gutenberg is ready (${handle.remoteUrl}).`);
     } catch (err) {
       setBoot('error');
       setBootError(errorMessage(err));
@@ -237,7 +237,7 @@ export function EditorScreen({
                 <div className="playground-bar">
                   <span role="status" aria-live="polite">
                     {boot === 'idle' && 'WordPress Playground has not started yet.'}
-                    {boot === 'booting' && <Spinner label="Booting WordPress Playground (first boot downloads WordPress)…" />}
+                    {boot === 'booting' && <Spinner label="Booting bundled WordPress Playground (offline)…" />}
                     {boot === 'ready' &&
                       'Gutenberg ready. Edit there, then Import into draft to bring the page back.'}
                     {boot === 'error' && 'Playground failed to boot.'}

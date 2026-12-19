@@ -13,6 +13,8 @@ crates = `cargo info <crate>@<major>` (plain `cargo search`/`cargo info` returns
 | WordPress checksum source | Per-file MD5: `https://api.wordpress.org/core/checksums/1.0/?version=7.2&locale=en_US`; version check: `https://api.wordpress.org/core/version-check/1.7/` | https://codex.wordpress.org/WordPress.org_API ; https://developer.wordpress.org/reference/functions/get_core_checksums/ | yes |
 | SQLite Database Integration (feature plugin, Playground DB layer) | 3.2.1 (2026-12-10; tested up to WP 7.1.5 per directory — see risk note) | https://wordpress.org/plugins/sqlite-database-integration/ | yes |
 | PHP in Playground (default / latest stable offered) | 8.5 (Query API default `php=8.5`; accepted: 7.4, 8.0–8.5, `latest`, `next`) | https://developer.wordpress.org/playground/developers/apis/query-api/ | yes |
+| WordPress Playground source (self-hosted bundle, scripts/stage-playground.mjs) | tag v3.1.71 (commit 8a75b8b) | github.com/WordPress/wordpress-playground tags | yes |
+| npm (Playground build fallback, engines require >= 11.16) | 11.21.3 (latest 11.x; system npm 10.9.4 too old) | `npm view npm dist-tags` | yes |
 | @wp-playground/client | 3.1.71 | `npm view @wp-playground/client version` (dist-tags: latest 3.1.71, next 0.7.10) | yes |
 | @php-wasm/web | 3.1.71 | `npm view @php-wasm/web version` | yes |
 | @wp-playground/blueprints | 3.1.71 | `npm view @wp-playground/blueprints version` | yes |

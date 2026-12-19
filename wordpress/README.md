@@ -57,10 +57,19 @@ overlay/
   wp-includes/js/stanpress/
     editor-sidebar.js     Gutenberg sidebar, plain JS (wp.plugins / wp.editor /
                           wp.element — no build step, no JSX).
+  wp-includes/images/
+    stanpress-logo.svg    StanPress "S" badge (copy of assets/logo.svg).
+    stanpress-logo-mono.svg  Single-colour (currentColor) variant.
   wp-admin/
     stanpress.php         Native wp-admin screen: profile, injection store,
                           page inventory + export links, media queue.
 ```
+
+Branding (logo only): `StanPress::register_branding_hooks()` swaps the
+admin-bar WordPress logo node for the S badge (keeping About WordPress /
+WordPress.org links), brands the login screen logo + header link, the
+StanPress admin-menu icon, the editor sidebar icon, and the default
+admin/login favicon. WordPress credits in About/footer text are untouched.
 
 ## Assemble
 

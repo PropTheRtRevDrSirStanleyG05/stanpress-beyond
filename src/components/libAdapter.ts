@@ -23,6 +23,10 @@
  * and stays usable even if a lib piece is missing.
  */
 import * as LibModule from '../lib';
+// Static import so Vite bundles the Playground client into dist/.
+// (The lib's indirect-specifier dynamic import cannot resolve in a
+// browser build — caught by scripts/qa-webview.mjs dry run.)
+import { startPlaygroundWeb } from '@wp-playground/client';
 import type {
   AiConfig,
   GitHubUser,
@@ -823,20 +827,77 @@ export const aiAdapter = {
 /* ------------------------------------------------------------------ */
 
 export interface PlaygroundHandle {
+  /** Exact remote.html URL booted (bundled loopback in shipping builds). */
+  remoteUrl: string;
   exportHtml?: () => Promise<string | null>;
   dispose?: () => void;
+}
+
+const LS_PLAYGROUND_PERSISTED = 'stanpress-beyond:playground-persisted-v1';
+
+/**
+ * Resolve the Playground runtime origin. Shipping path (Tauri): start the
+ * Rust loopback server over the bundled self-hosted Playground assets
+ * (resources/playground, staged by scripts/stage-playground.mjs with the
+ * patched StanPress core baked into wp.zip) and boot remote.html from
+ * there — fully offline, no playground.wordpress.net. The loopback port
+ * is deterministic (src-tauri) because OPFS persistence is origin-keyed.
+ * Browser dev/QA: window.__STANPRESS_PLAYGROUND_REMOTE_URL__ override, or
+ * VITE_PLAYGROUND_REMOTE_URL at build time. No override in a plain
+ * browser falls back to the public Playground (stock WP, online) and is
+ * labelled as such in the console — never the shipping path.
+ */
+async function resolvePlaygroundRemoteUrl(): Promise<string> {
+  const override = (window as Any).__STANPRESS_PLAYGROUND_REMOTE_URL__;
+  if (typeof override === 'string' && override) return override;
+  const invoke = tauriInvoke();
+  if (invoke) {
+    const info: Any = await invoke('playground_server_start', {});
+    const base = str(pick(info, 'baseUrl', 'base_url'));
+    if (!base) throw new Error('Bundled Playground server started without a base URL.');
+    return new URL('remote.html', base.endsWith('/') ? base : `${base}/`).href;
+  }
+  const envUrl = (import.meta as Any).env?.VITE_PLAYGROUND_REMOTE_URL;
+  if (typeof envUrl === 'string' && envUrl) return envUrl;
+  console.warn(
+    '[StanPress] No bundled Playground runtime (not in Tauri, no override): ' +
+      'falling back to playground.wordpress.net — stock WordPress, online only.',
+  );
+  return 'https://playground.wordpress.net/remote.html';
 }
 
 export async function bootPlaygroundAdapter(
   iframe: HTMLIFrameElement,
   opts: { siteName?: string; pagePath?: string },
 ): Promise<PlaygroundHandle> {
-  if (typeof Lib.bootPlayground !== 'function') throw notReady('WordPress Playground boot');
-  const raw: Any = await Lib.bootPlayground(iframe, {
-    siteTitle: opts.siteName ?? 'StanPress Beyond',
-    landingPage: '/wp-admin/post-new.php?post_type=page',
-  });
-  if (raw?.onReady && typeof raw.onReady.then === 'function') await raw.onReady;
+  if (typeof Lib.buildClientOptions !== 'function') throw notReady('WordPress Playground boot');
+  const remoteUrl = await resolvePlaygroundRemoteUrl();
+  const hasPersistedSite = (() => {
+    try {
+      return localStorage.getItem(LS_PLAYGROUND_PERSISTED) === remoteUrl;
+    } catch {
+      return false;
+    }
+  })();
+  const raw: Any = await startPlaygroundWeb(
+    Lib.buildClientOptions(iframe, {
+      siteTitle: opts.siteName ?? 'StanPress Beyond',
+      landingPage: '/wp-admin/post-new.php?post_type=page',
+      remoteUrl,
+      hasPersistedSite,
+    }),
+  );
+  // startPlaygroundWeb resolves with the client once connected; isReady()
+  // (3.1.71) settles when the blueprint has run and WP is navigable.
+  if (typeof raw?.isReady === 'function') await raw.isReady();
+  else if (raw?.onReady && typeof raw.onReady.then === 'function') await raw.onReady;
+  try {
+    // Marker value = the exact remoteUrl: OPFS is keyed by that origin,
+    // so a different origin must not claim a persisted site exists.
+    localStorage.setItem(LS_PLAYGROUND_PERSISTED, remoteUrl);
+  } catch {
+    /* private mode — next boot reinstalls, drafts in GitHub are safe */
+  }
   // Best-effort export: Playground clients expose runPHP; read the latest
   // page's content. If the shape differs, Import reports it honestly.
   const exportHtml =
@@ -852,6 +913,7 @@ export async function bootPlaygroundAdapter(
         }
       : undefined;
   return {
+    remoteUrl,
     exportHtml,
     dispose: typeof raw?.dispose === 'function' ? () => raw.dispose() : undefined,
   };

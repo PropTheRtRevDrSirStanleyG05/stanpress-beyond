@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  StanPress Beyond by STANBEYOND — master logo (original artwork).
+
+  A circular badge in the composition Stanley asked for (ring + centred
+  serif-ish letterform, evoking the familiar WordPress mark) but drawn
+  from scratch with an "S" for StanPress: navy disc (the existing icon
+  palette, #1B2A5E -> #080D22), white ring, an amber (#FFB020) arc
+  segment breaking the ring at upper right ("beyond"), and a white S
+  built from two arcs with flat terminals and serif slabs.
+
+  Geometry (viewBox 0 0 100 100), shared by scripts/gen-icons.py (SDF),
+  src/components/icons.tsx (BrandMark), and the WordPress overlay copy
+  at wordpress/overlay/wp-includes/images/stanpress-logo.svg — keep all
+  four in sync if the mark changes.
+  Copyright (C) 2026 Stanley Garland. GPL-2.0-or-later.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="StanPress Beyond">
+  <title>StanPress Beyond</title>
+  <defs>
+    <linearGradient id="stanpress-navy" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b2a5e"/>
+      <stop offset="1" stop-color="#080d22"/>
+    </linearGradient>
+  </defs>
+  <circle cx="50" cy="50" r="49" fill="url(#stanpress-navy)"/>
+  <circle cx="50" cy="50" r="41.5" fill="none" stroke="#f5f7fc" stroke-width="4.5"/>
+  <path d="M82.70 24.45 A41.5 41.5 0 0 1 88.48 65.55" fill="none" stroke="#ffb020" stroke-width="4.5" stroke-linecap="round"/>
+  <g fill="none" stroke="#f5f7fc" stroke-linecap="butt">
+    <path d="M58.32 23.62 A14.5 14.5 0 1 0 57.25 48.06" stroke-width="10.5"/>
+    <path d="M42.75 51.94 A14.5 14.5 0 1 1 41.68 76.38" stroke-width="10.5"/>
+    <path d="M54.59 28.94 L62.05 18.30" stroke-width="3.5"/>
+    <path d="M45.41 71.06 L37.95 81.70" stroke-width="3.5"/>
+  </g>
+</svg>

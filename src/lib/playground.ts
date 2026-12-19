@@ -55,6 +55,10 @@ export interface PlaygroundBootOptions {
 }
 
 export const PERMALINK_STRUCTURE = "/%postname%/";
+/** Fixed Playground scope: the site URL is <remote-origin>/scope:stanpress-beyond/
+ *  and OPFS persistence is keyed by origin+scope, so both must stay stable
+ *  across launches (see the deterministic loopback port in src-tauri). */
+export const PLAYGROUND_SCOPE = "stanpress-beyond";
 export const PINNED_PHP_VERSION = "8.5";
 export const PINNED_WP_VERSION = "7.2";
 
@@ -116,6 +120,7 @@ export interface PlaygroundMount {
 export interface PlaygroundClientOptions {
   iframe: unknown; // HTMLIFrameElement in the app; unknown keeps lib DOM-free-ish
   remoteUrl: string;
+  scope: string;
   blueprint: PlaygroundBlueprint;
   /** OPFS-backed persistence mount at /wordpress, when persist is on.
    *  (startPlaygroundWeb has no `storage` option in 3.1.71 — persistence
@@ -140,7 +145,11 @@ export function buildClientOptions(
   const persist = opts.persist !== false;
   return {
     iframe,
+    // Shipping builds MUST pass the bundled loopback remoteUrl (see
+    // libAdapter.bootPlaygroundAdapter); the public Playground origin is
+    // only a dev fallback and boots stock, unpatched WordPress online.
     remoteUrl: opts.remoteUrl ?? "https://playground.wordpress.net/remote.html",
+    scope: PLAYGROUND_SCOPE,
     blueprint: buildBlueprint(opts),
     ...(persist
       ? {

@@ -67,7 +67,11 @@ $parent_file = 'stanpress.php';
 require_once ABSPATH . 'wp-admin/admin-header.php';
 ?>
 <div class="wrap">
-	<h1><?php echo esc_html( $title ); ?></h1>
+	<h1>
+		<img src="<?php echo esc_url( StanPress::logo_url() ); ?>" alt="" width="40" height="40"
+			style="vertical-align: middle; margin-right: 8px;">
+		<?php echo esc_html( $title ); ?>
+	</h1>
 	<p>
 		<?php
 		printf(

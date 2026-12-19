@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Generate the StanPress Beyond app icons deterministically.
 
-Mark: a bold geometric "S" (StanPress) in white with an amber
-"beyond" chevron, on a dark navy rounded square (STANBEYOND-ish).
+Mark: the StanPress "S" badge (assets/logo.svg) — a navy disc with a
+white ring, an amber arc segment breaking the ring at upper right
+("beyond"), and a centred white serif-slabbed "S". The composition
+evokes the familiar circular WordPress badge with an S instead of a W;
+the artwork is original (authored arcs/segments, no copied paths).
 Rendered from signed-distance fields with analytic anti-aliasing, so
-every size is crisp and byte-for-byte reproducible.
+every size is crisp and byte-for-byte reproducible. Geometry matches
+assets/logo.svg (divide its 0-100 viewBox by 100) — keep them in sync.
 
 Pure standard library only (struct/zlib/math): CI runs this with a
 bare `python3 scripts/gen-icons.py` and no Pillow install step, so it
@@ -22,8 +26,8 @@ import zlib
 # ---------------------------------------------------------------- palette
 BG_TOP = (27, 42, 94)      # #1B2A5E deep navy, top-left
 BG_BOTTOM = (8, 13, 34)    # #080D22 near-black navy, bottom-right
-FG = (245, 247, 252)       # near-white S
-ACCENT = (255, 176, 32)    # #FFB020 amber chevron
+FG = (245, 247, 252)       # #F5F7FC near-white ring + S
+ACCENT = (255, 176, 32)    # #FFB020 amber ring arc
 
 
 def _clamp01(v):
@@ -68,35 +72,82 @@ def _segment_dist(x, y, ax, ay, bx, by, half_width):
     return math.hypot(x - (ax + t * vx), y - (ay + t * vy)) - half_width
 
 
-def _rounded_square_dist(x, y, half, radius):
-    qx = abs(x - 0.5) - (half - radius)
-    qy = abs(y - 0.5) - (half - radius)
-    outside = math.hypot(max(qx, 0.0), max(qy, 0.0))
-    inside = min(max(qx, qy), 0.0)
-    return outside + inside - radius
+def _serif_arc_dist(x, y, cx, cy, radius, half_width, start_deg, sweep_deg,
+                    serif_half_len, serif_half_width):
+    """Thick arc with a flat (butt) terminal + serif slab at start_deg.
+
+    The slab is a radial bar centred on the terminal, longer than the
+    stroke is wide, so it protrudes either side like a printed serif.
+    Only the start terminal gets one (the S's two outer terminals);
+    the inner ends of the bowls disappear into the S spine.
+    """
+    dx, dy = x - cx, y - cy
+    d_center = math.hypot(dx, dy)
+    ang = math.degrees(math.atan2(dy, dx))
+    if sweep_deg >= 0:
+        inside = (ang - start_deg) % 360.0 <= sweep_deg
+    else:
+        inside = (start_deg - ang) % 360.0 <= -sweep_deg
+    if inside:
+        d = abs(d_center - radius) - half_width
+    else:
+        # Butt cap: distance to the radial face segment at the nearer
+        # terminal (no round-cap bulge past the terminal angle).
+        d = None
+        for a_deg in (start_deg, start_deg + sweep_deg):
+            a = math.radians(a_deg)
+            ux, uy = math.cos(a), math.sin(a)
+            d_face = _segment_dist(
+                x, y,
+                cx + (radius - half_width) * ux,
+                cy + (radius - half_width) * uy,
+                cx + (radius + half_width) * ux,
+                cy + (radius + half_width) * uy,
+                0.0)
+            if d is None or d_face < d:
+                d = d_face
+    # Serif slab at the start terminal (union, wherever the point is).
+    a = math.radians(start_deg)
+    ux, uy = math.cos(a), math.sin(a)
+    d_slab = _segment_dist(
+        x, y,
+        cx + (radius - serif_half_len) * ux,
+        cy + (radius - serif_half_len) * uy,
+        cx + (radius + serif_half_len) * ux,
+        cy + (radius + serif_half_len) * uy,
+        serif_half_width)
+    return min(d, d_slab)
 
 
 def _s_dist(x, y):
-    """Bold geometric S: two thick arcs meeting at the centre.
+    """Serif-slabbed S: two thick arcs meeting at the centre.
 
-    Upper bowl centre (0.435, 0.355), lower bowl centre (0.435, 0.645),
+    Upper bowl centre (0.5, 0.355), lower bowl centre (0.5, 0.645),
     bowl radius 0.145, stroke 0.105. Each arc sweeps 245 degrees so
     the terminals tuck in like a printed S; the bowls overlap at the
-    middle, forming the S spine. Shifted left to leave room for the
-    chevron. (180-degree rotational symmetry between the two bowls.)
+    middle, forming the S spine. The upper arc's start terminal is the
+    S's top terminal; the lower arc is drawn from its bottom terminal
+    (125 degrees) sweeping the other way, so both outer terminals get
+    serif slabs. (180-degree rotational symmetry between the bowls.)
     """
     half_w = 0.0525
-    upper = _arc_dist(x, y, 0.435, 0.355, 0.145, half_w, -55.0, -245.0)
-    lower = _arc_dist(x, y, 0.435, 0.645, 0.145, half_w, -120.0, 245.0)
+    serif_len = 0.065        # slab half-length (protrudes past stroke)
+    serif_half_w = 0.0175    # slab half-thickness
+    upper = _serif_arc_dist(x, y, 0.5, 0.355, 0.145, half_w,
+                            -55.0, -245.0, serif_len, serif_half_w)
+    lower = _serif_arc_dist(x, y, 0.5, 0.645, 0.145, half_w,
+                            125.0, -245.0, serif_len, serif_half_w)
     return min(upper, lower)
 
 
-def _chevron_dist(x, y):
-    """Amber 'beyond' chevron (>) right of the S, round caps/joins."""
-    half_w = 0.037
-    d1 = _segment_dist(x, y, 0.685, 0.615, 0.82, 0.50, half_w)
-    d2 = _segment_dist(x, y, 0.82, 0.50, 0.685, 0.385, half_w)
-    return min(d1, d2)
+def _ring_dist(x, y):
+    """White badge ring: centre (0.5, 0.5), radius 0.415, stroke 0.045."""
+    return abs(math.hypot(x - 0.5, y - 0.5) - 0.415) - 0.0225
+
+
+def _accent_dist(x, y):
+    """Amber arc segment over the ring, upper right (-38 to +22 deg)."""
+    return _arc_dist(x, y, 0.5, 0.5, 0.415, 0.0225, -38.0, 60.0)
 
 
 def render_rgba(size):
@@ -108,9 +159,9 @@ def render_rgba(size):
         row = bytearray()
         for i in range(size):
             x = (i + 0.5) / size
-            # Tile (transparent outside the rounded square).
-            tile = _coverage(_rounded_square_dist(x, y, 0.5, 0.22), pixel)
-            if tile <= 0.0:
+            # Navy disc (transparent outside it).
+            disc = _coverage(math.hypot(x - 0.5, y - 0.5) - 0.49, pixel)
+            if disc <= 0.0:
                 row += b"\x00\x00\x00\x00"
                 continue
             # Diagonal navy gradient.
@@ -118,19 +169,19 @@ def render_rgba(size):
             r = BG_TOP[0] + (BG_BOTTOM[0] - BG_TOP[0]) * t
             g = BG_TOP[1] + (BG_BOTTOM[1] - BG_TOP[1]) * t
             b = BG_TOP[2] + (BG_BOTTOM[2] - BG_TOP[2]) * t
-            # Amber chevron, then white S on top.
-            cov = _coverage(_chevron_dist(x, y), pixel)
-            if cov > 0.0:
-                r += (ACCENT[0] - r) * cov
-                g += (ACCENT[1] - g) * cov
-                b += (ACCENT[2] - b) * cov
-            cov = _coverage(_s_dist(x, y), pixel)
+            # White ring + S, then the amber arc over the ring.
+            cov = _coverage(min(_ring_dist(x, y), _s_dist(x, y)), pixel)
             if cov > 0.0:
                 r += (FG[0] - r) * cov
                 g += (FG[1] - g) * cov
                 b += (FG[2] - b) * cov
+            cov = _coverage(_accent_dist(x, y), pixel)
+            if cov > 0.0:
+                r += (ACCENT[0] - r) * cov
+                g += (ACCENT[1] - g) * cov
+                b += (ACCENT[2] - b) * cov
             row += bytes((int(r + 0.5), int(g + 0.5), int(b + 0.5),
-                          int(tile * 255 + 0.5)))
+                          int(disc * 255 + 0.5)))
         rows.append(b"\x00" + bytes(row))
     return b"".join(rows)
 

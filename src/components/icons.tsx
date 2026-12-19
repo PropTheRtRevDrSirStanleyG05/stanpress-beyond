@@ -1,5 +1,5 @@
 /** Inline SVG icons (stroke style, currentColor). No emoji, no icon font. */
-import type { SVGProps } from 'react';
+import { useId, type SVGProps } from 'react';
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 
@@ -158,11 +158,43 @@ export function IconSend(props: IconProps) {
   );
 }
 
+/**
+ * StanPress "S" badge — inline copy of assets/logo.svg (navy disc,
+ * white ring + serif-slabbed S, amber arc segment). Keep geometry in
+ * sync with the master artwork / scripts/gen-icons.py.
+ */
 export function BrandMark(props: IconProps) {
+  const gradientId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   return (
-    <svg viewBox="0 0 64 64" width={props.size ?? 34} height={props.size ?? 34} aria-hidden="true" focusable="false">
-      <rect width="64" height="64" rx="14" fill="#11161d" stroke="#26303d" />
-      <path d="M18 44V20h7l14 17V20h7v24h-7L25 27v17z" fill="#5eead4" />
+    <svg
+      viewBox="0 0 100 100"
+      width={props.size ?? 34}
+      height={props.size ?? 34}
+      aria-hidden="true"
+      focusable="false"
+      className={props.className}
+    >
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#1b2a5e" />
+          <stop offset="1" stopColor="#080d22" />
+        </linearGradient>
+      </defs>
+      <circle cx="50" cy="50" r="49" fill={`url(#${gradientId})`} />
+      <circle cx="50" cy="50" r="41.5" fill="none" stroke="#f5f7fc" strokeWidth="4.5" />
+      <path
+        d="M82.70 24.45 A41.5 41.5 0 0 1 88.48 65.55"
+        fill="none"
+        stroke="#ffb020"
+        strokeWidth="4.5"
+        strokeLinecap="round"
+      />
+      <g fill="none" stroke="#f5f7fc" strokeLinecap="butt">
+        <path d="M58.32 23.62 A14.5 14.5 0 1 0 57.25 48.06" strokeWidth="10.5" />
+        <path d="M42.75 51.94 A14.5 14.5 0 1 1 41.68 76.38" strokeWidth="10.5" />
+        <path d="M54.59 28.94 L62.05 18.30" strokeWidth="3.5" />
+        <path d="M45.41 71.06 L37.95 81.70" strokeWidth="3.5" />
+      </g>
     </svg>
   );
 }
