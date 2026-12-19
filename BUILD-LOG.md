@@ -288,3 +288,37 @@
   browser persistence subject to localStorage quota (warned in UI);
   save-to-folder is Tauri-only (browser uses .zip download).
   No release/tag.
+- 2026-12-19 05:11 PST — Stanley: "Fix the caveat" (Android folder
+  picking / browser save-to-folder / localStorage quota). All three
+  fixed, no release/tag:
+  1. Android SAF: tauri-plugin-android-fs 31.0.1 + JS bindings
+     tauri-plugin-android-fs-api 31.0.1 (MIT OR Apache-2.0, latest
+     stable verified 2026-12-19, exact-matched pair; crate cfg-gated
+     to Android, plugin registered Android-only, least-privilege
+     capabilities/android.json — picker/persist/read/create/write,
+     no delete commands). Open local folder on Android =
+     ACTION_OPEN_DOCUMENT_TREE + persistable URI permission +
+     recursive DocumentsContract read; Save to folder writes back to
+     the site's remembered tree (permission re-checked, re-pick when
+     revoked/moved), overwrite confirmation lists exact files, never
+     deletes unrelated files. Logic in src/lib/androidSaf.ts behind
+     an injectable bridge (mock-tested). Desktop dialog/fs unchanged.
+     Real-device SAF interaction still needs Stanley's phone — NOT
+     device-verified.
+  2. Browser Save to folder: File System Access API
+     (showDirectoryPicker, readwrite permission flow, overwrite
+     confirmation) in src/lib/fileSystemAccess.ts; Firefox/Safari
+     fall back to Export .zip with a clear notice.
+  3. Browser persistence: IndexedDB store (hand-rolled, no new dep)
+     replaces the localStorage mirror for settings/sites/drafts/
+     local site files; legacy stanpress-beyond:* localStorage data
+     migrates in once and is removed; quota failures surface as a
+     plain-language error. Tauri plugin-store path unchanged.
+  Tests: vitest 150/150 (+12 caveat-fixes: SAF mock import/write/
+  decline/revoke/permission-error, FSA mock write/confirm/unsupported/
+  permission, fake-indexeddb persistence + migration), tsc clean,
+  vite build OK, cargo check OK. Headless QA
+  scripts/qa-caveat-fixes.mjs PASS: localSite record in IndexedDB,
+  nothing in localStorage, FSA-stubbed folder write, reload
+  persistence, no-picker zip fallback + notice, 0 page errors;
+  evidence qa/caveat-fixes/evidence.json.

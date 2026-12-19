@@ -63,3 +63,5 @@ qa/webview/*
 !qa/webview/README.md
 qa/local-site/*
 !qa/local-site/evidence.json
+qa/caveat-fixes/*
+!qa/caveat-fixes/evidence.json

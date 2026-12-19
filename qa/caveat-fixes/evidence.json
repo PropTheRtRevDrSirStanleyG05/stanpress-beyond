@@ -1,0 +1,21 @@
+{
+  "indexedDb": {
+    "keys": [
+      "localSite:site-d7472711-705a-4bfc-98aa-8407a6222ed0",
+      "settings",
+      "siteProfiles"
+    ],
+    "hasLocalSite": true,
+    "localStorageLocalSites": null,
+    "localStorageDrafts": null
+  },
+  "fsaWrites": {
+    "index.html": "<!DOCTYPE html><html lang=\"en\"><head><title>Fixture</title></head><body><h1>Local fixture site</h1></body></html>",
+    "style.css": "body{font-family:system-ui}"
+  },
+  "afterReloadHasSite": true,
+  "fallbackDownload": "fixture-site.zip",
+  "fallbackNotice": true,
+  "pageErrors": [],
+  "pass": true
+}

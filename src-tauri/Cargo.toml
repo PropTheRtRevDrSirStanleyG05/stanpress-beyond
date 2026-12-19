@@ -45,6 +45,13 @@ base64 = "=0.23.1"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 keyring = "=4.2.0"
 
+# Android Storage Access Framework folder import/export (document-tree
+# picker + persistable URI permissions). Community plugin, MIT OR
+# Apache-2.0, latest stable verified 2026-12-19; JS bindings
+# tauri-plugin-android-fs-api are pinned to the exact same version.
+[target.'cfg(target_os = "android")'.dependencies]
+tauri-plugin-android-fs = "=31.0.1"
+
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]

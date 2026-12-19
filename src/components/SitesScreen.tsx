@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { localAdapter, type LocalImportOutcome } from './libAdapter';
-import { errorMessage, isTauri } from './model';
+import { errorMessage, isAndroid, isTauri } from './model';
 import { formatWhen, shortSha, uid, type Screen, type UiRepo, type UiSite } from './model';
 import { IconCheck, IconPlus, IconTrash } from './icons';
 import { Banner, EmptyState, Field, SearchSelect, Spinner } from './ui';
@@ -63,7 +63,10 @@ export function SitesScreen({
     setImporting(total > 0 ? `${label} (${done}/${total})` : label);
 
   function openFolder() {
-    if (isTauri()) {
+    if (isTauri() && isAndroid()) {
+      // Android: Storage Access Framework document-tree picker.
+      void runImport('Opening folder picker…', () => localAdapter.importAndroidFolder(progress));
+    } else if (isTauri()) {
       void runImport('Opening folder picker…', () => localAdapter.importTauriFolder(progress));
     } else {
       folderInputRef.current?.click();

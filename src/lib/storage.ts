@@ -1,7 +1,9 @@
 // Persistence abstraction. GPLv2+.
 //
-// Non-secret data (settings, site profiles, drafts): Tauri plugin-store when
-// running in the desktop/Android shell, localStorage in browser QA.
+// Non-secret data (settings, site profiles, drafts, local site files):
+// Tauri plugin-store in the desktop/Android shell; IndexedDB in the
+// browser (localStorage's ~5 MB quota is far too small for site file
+// trees — legacy localStorage data is migrated into IndexedDB once).
 // Secrets (GitHub token, IA keys, AI API key): NEVER in localStorage or the
 // plain store — delegated to Tauri commands `secret_get` / `secret_set` /
 // `secret_delete` (Rust side: OS keyring / encrypted store). In browser QA
@@ -33,6 +35,132 @@ export class LocalStorageStore implements KeyValueStore {
     this.ls().setItem(this.prefix + key, JSON.stringify(value));
   }
   async delete(key: string): Promise<void> { this.ls().removeItem(this.prefix + key); }
+}
+
+/** Plain-language storage-full error (IndexedDB/localStorage quota). */
+export class StorageQuotaError extends Error {
+  readonly code = "storage_quota";
+  constructor() {
+    super(
+      "This device's storage for StanPress is full, so that could not be saved for next time. Export a .zip of your site to keep it, then remove old local sites you no longer need.",
+    );
+    this.name = "StorageQuotaError";
+  }
+}
+
+function isQuotaError(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    (err.name === "QuotaExceededError" || /quota/i.test(err.message))
+  );
+}
+
+/**
+ * IndexedDB backend (browser). Hand-rolled over the raw IDB API —
+ * the surface needed is three operations, so no dependency (the
+ * usual `idb` wrapper would be one more pin for ~40 lines saved).
+ * Values are stored structured-cloned, no JSON size ceiling beyond
+ * the origin quota (typically hundreds of MB+).
+ *
+ * On first use, legacy `stanpress-beyond:*` localStorage entries are
+ * migrated in (only where IndexedDB has no value yet) and the
+ * localStorage copies removed, freeing the old quota.
+ */
+export class IndexedDbStore implements KeyValueStore {
+  readonly backend = "indexedDB";
+  private dbPromise?: Promise<IDBDatabase>;
+  private migrated?: Promise<void>;
+  constructor(
+    private dbName = "stanpress-beyond",
+    private storeName = "kv",
+    private legacyPrefix = "stanpress-beyond:",
+  ) {}
+
+  private idb(): IDBFactory {
+    const factory = (globalThis as { indexedDB?: IDBFactory }).indexedDB;
+    if (!factory) throw new Error("IndexedDB unavailable in this environment.");
+    return factory;
+  }
+
+  private db(): Promise<IDBDatabase> {
+    this.dbPromise ??= new Promise((resolve, reject) => {
+      const request = this.idb().open(this.dbName, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(this.storeName)) {
+          request.result.createObjectStore(this.storeName);
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("IndexedDB open failed."));
+    });
+    return this.dbPromise;
+  }
+
+  private async tx<T>(
+    mode: IDBTransactionMode,
+    run: (store: IDBObjectStore) => IDBRequest<T>,
+  ): Promise<T> {
+    const db = await this.db();
+    return new Promise<T>((resolve, reject) => {
+      const request = run(db.transaction(this.storeName, mode).objectStore(this.storeName));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () =>
+        reject(isQuotaError(request.error) ? new StorageQuotaError() : request.error);
+    });
+  }
+
+  /** One-time legacy localStorage -> IndexedDB migration. */
+  private migrateLegacy(): Promise<void> {
+    this.migrated ??= (async () => {
+      let ls: Storage | undefined;
+      try {
+        ls = (globalThis as { localStorage?: Storage }).localStorage;
+      } catch {
+        return; // sandboxed — nothing to migrate
+      }
+      if (!ls) return;
+      const legacyKeys: string[] = [];
+      for (let i = 0; i < ls.length; i++) {
+        const key = ls.key(i);
+        if (key?.startsWith(this.legacyPrefix)) legacyKeys.push(key);
+      }
+      for (const fullKey of legacyKeys) {
+        const key = fullKey.slice(this.legacyPrefix.length);
+        try {
+          const existing = await this.tx("readonly", (s) => s.get(key));
+          if (existing === undefined) {
+            const raw = ls.getItem(fullKey);
+            if (raw !== null) {
+              let value: unknown;
+              try { value = JSON.parse(raw); } catch { value = raw; }
+              await this.tx("readwrite", (s) => s.put(value, key));
+            }
+          }
+          ls.removeItem(fullKey);
+        } catch {
+          /* keep the localStorage copy if migration of this key failed */
+        }
+      }
+    })();
+    return this.migrated;
+  }
+
+  async get<T>(key: string): Promise<T | undefined> {
+    await this.migrateLegacy();
+    return this.tx<T | undefined>("readonly", (s) => s.get(key) as IDBRequest<T | undefined>);
+  }
+  async set<T>(key: string, value: T): Promise<void> {
+    await this.migrateLegacy();
+    try {
+      await this.tx("readwrite", (s) => s.put(value, key));
+    } catch (err) {
+      throw isQuotaError(err) ? new StorageQuotaError() : err;
+    }
+  }
+  async delete(key: string): Promise<void> {
+    await this.migrateLegacy();
+    await this.tx("readwrite", (s) => s.delete(key));
+  }
 }
 
 export class MemoryStore implements KeyValueStore {
@@ -84,6 +212,9 @@ export function isTauri(): boolean {
 
 export function defaultStore(): KeyValueStore {
   if (isTauri()) return new TauriStore();
+  // Browser: IndexedDB (site trees outgrow localStorage quota fast);
+  // localStorage only where IndexedDB is unavailable.
+  if ((globalThis as { indexedDB?: IDBFactory }).indexedDB) return new IndexedDbStore();
   try {
     if ((globalThis as { localStorage?: Storage }).localStorage) return new LocalStorageStore();
   } catch { /* sandboxed iframe */ }
@@ -139,6 +270,11 @@ export function defaultSecretStore(invoke?: TauriInvoke): SecretStore {
 export class AppStorage {
   constructor(private kv: KeyValueStore = defaultStore()) {}
   get backend(): string { return this.kv.backend; }
+
+  /** Generic non-secret key/value (UI adapter state, SAF tree URIs). */
+  async getValue<T>(key: string): Promise<T | undefined> { return this.kv.get<T>(key); }
+  async setValue<T>(key: string, value: T): Promise<void> { await this.kv.set(key, value); }
+  async deleteValue(key: string): Promise<void> { await this.kv.delete(key); }
 
   async getSettings(): Promise<AppSettings> {
     return (await this.kv.get<AppSettings>("settings")) ?? {};
@@ -198,5 +334,30 @@ export class AppStorage {
   }
   async deleteDraft(siteId: string, path: string): Promise<void> {
     await this.kv.delete(`draft:${siteId}:${path}`);
+  }
+
+  /** Whole draft map for a site (path -> edited content), one record. */
+  async saveDraftMap(siteId: string, drafts: Record<string, string>): Promise<void> {
+    if (Object.keys(drafts).length === 0) await this.kv.delete(`draftMap:${siteId}`);
+    else await this.kv.set(`draftMap:${siteId}`, drafts);
+  }
+  async getDraftMap(siteId: string): Promise<Record<string, string> | undefined> {
+    return this.kv.get<Record<string, string>>(`draftMap:${siteId}`);
+  }
+
+  /** Android SAF tree URI a local site was opened from / saved to. */
+  async saveSafTreeUri(
+    siteId: string,
+    tree: { uri: string; documentTopTreeUri: string | null },
+  ): Promise<void> {
+    await this.kv.set(`safTree:${siteId}`, tree);
+  }
+  async getSafTreeUri(
+    siteId: string,
+  ): Promise<{ uri: string; documentTopTreeUri: string | null } | undefined> {
+    return this.kv.get(`safTree:${siteId}`);
+  }
+  async deleteSafTreeUri(siteId: string): Promise<void> {
+    await this.kv.delete(`safTree:${siteId}`);
   }
 }

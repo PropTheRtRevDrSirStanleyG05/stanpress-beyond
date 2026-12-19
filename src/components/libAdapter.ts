@@ -19,8 +19,8 @@
  *   bootPlayground(iframe, {siteTitle, …})
  *
  * Calls are still optional-chained / try-caught with fallbacks, and
- * storage mirrors to localStorage (secrets stripped), so the UI renders
- * and stays usable even if a lib piece is missing.
+ * storage goes through AppStorage (Tauri store / IndexedDB, secrets
+ * stripped), so the UI renders even if a lib piece is missing.
  */
 import * as LibModule from '../lib';
 // Static import so Vite bundles the Playground client into dist/.
@@ -207,9 +207,14 @@ function toMcpConfig(server: UiMcpServer): McpServerConfig {
 }
 
 /* ------------------------------------------------------------------ */
-/* Storage: AppStorage first, localStorage mirror (secrets stripped)   */
+/* Storage: AppStorage (Tauri store / IndexedDB), legacy LS migration */
 /* ------------------------------------------------------------------ */
 
+// Persistence lives in AppStorage: plugin-store in the Tauri app,
+// IndexedDB in the browser (site file trees outgrow localStorage's
+// quota). The old localStorage mirror keys below are read once as a
+// migration source (IndexedDbStore also migrates them automatically)
+// and then removed — nothing new is written to localStorage.
 const LS_SETTINGS = 'stanpress-beyond:settings';
 const LS_SITES = 'stanpress-beyond:sites';
 const LS_DRAFTS = 'stanpress-beyond:drafts';
@@ -224,11 +229,11 @@ function lsRead(key: string): Any {
   }
 }
 
-function lsWrite(key: string, value: unknown): void {
+function lsRemove(key: string): void {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.removeItem(key);
   } catch {
-    /* private mode / quota — UI keeps working in memory */
+    /* ignore */
   }
 }
 
@@ -253,9 +258,13 @@ export const storageAdapter = {
       const raw = await storage()?.getSettings?.();
       if (raw && Object.keys(raw).length > 0) settings = normaliseSettings(raw);
     } catch {
-      /* fall through to local copy */
+      /* fall through to legacy copy */
     }
-    settings ??= normaliseSettings(lsRead(LS_SETTINGS));
+    if (!settings) {
+      const legacy = lsRead(LS_SETTINGS);
+      settings = normaliseSettings(legacy);
+      if (legacy) lsRemove(LS_SETTINGS);
+    }
     // AI key lives in the secret store (Tauri), never in settings JSON.
     if (!settings.ai.apiKey) {
       try {
@@ -269,7 +278,6 @@ export const storageAdapter = {
   },
 
   async saveSettings(settings: UiSettings): Promise<void> {
-    lsWrite(LS_SETTINGS, { ...settings, ai: { ...settings.ai, apiKey: '' } });
     try {
       await storage()?.saveSettings?.({
         githubClientId: settings.githubClientId || undefined,
@@ -279,7 +287,7 @@ export const storageAdapter = {
         mcpServers: settings.mcpServers.map(toMcpConfig),
       });
     } catch {
-      /* local mirror already written */
+      /* settings are re-enterable; never block the UI on persistence */
     }
     try {
       const store = secretStore();
@@ -300,18 +308,33 @@ export const storageAdapter = {
         return sites;
       }
     } catch {
-      /* fall through */
+      /* fall through to legacy copy */
     }
-    const local = lsRead(LS_SITES);
-    const sites = Array.isArray(local)
-      ? local.map(normaliseSite).filter((s): s is UiSite => Boolean(s))
+    // Legacy: migrated adapter list in the kv store, or old LS mirror.
+    let legacy: Any;
+    try {
+      legacy = await storage()?.getValue?.('sites');
+    } catch {
+      /* ignore */
+    }
+    legacy ??= lsRead(LS_SITES);
+    const sites = Array.isArray(legacy)
+      ? legacy.map(normaliseSite).filter((s): s is UiSite => Boolean(s))
       : [];
     knownSiteIds = new Set(sites.map((s) => s.id));
+    if (sites.length > 0) {
+      await storageAdapter.saveSites(sites);
+      lsRemove(LS_SITES);
+      try {
+        await storage()?.deleteValue?.('sites');
+      } catch {
+        /* ignore */
+      }
+    }
     return sites;
   },
 
   async saveSites(sites: UiSite[]): Promise<void> {
-    lsWrite(LS_SITES, sites);
     const store = storage();
     if (!store) return;
     try {
@@ -322,16 +345,40 @@ export const storageAdapter = {
       }
       knownSiteIds = current;
     } catch {
-      /* local mirror already written */
+      /* site list is re-addable; local files persist separately */
     }
   },
 
   async loadDraft(siteId: string): Promise<Record<string, string>> {
-    const all = lsRead(LS_DRAFTS) ?? {};
-    const local: Record<string, string> = all[siteId] ?? {};
-    // Lib drafts are per-page PageDocs with no listing API; the local
-    // mirror holds the path index, lib copies win when present.
     const store = storage();
+    let local: Record<string, string> = {};
+    try {
+      local = (await store?.getDraftMap?.(siteId)) ?? {};
+    } catch {
+      /* fall through to legacy */
+    }
+    if (Object.keys(local).length === 0) {
+      let legacy: Any;
+      try {
+        legacy = await store?.getValue?.('drafts');
+      } catch {
+        /* ignore */
+      }
+      legacy ??= lsRead(LS_DRAFTS);
+      const legacyForSite = legacy?.[siteId];
+      if (legacyForSite && typeof legacyForSite === 'object') {
+        local = { ...legacyForSite };
+        // Migrate into the durable store, then drop the legacy copies.
+        try {
+          await store?.saveDraftMap?.(siteId, local);
+          await store?.deleteValue?.('drafts');
+        } catch {
+          /* keep legacy until a save succeeds */
+        }
+        lsRemove(LS_DRAFTS);
+      }
+    }
+    // Lib per-page PageDocs win when present (older saves).
     if (store?.getDraft) {
       for (const path of Object.keys(local)) {
         try {
@@ -346,51 +393,41 @@ export const storageAdapter = {
     return local;
   },
 
-  async saveDraft(siteId: string, files: Record<string, string>): Promise<void> {
-    const all = lsRead(LS_DRAFTS) ?? {};
-    const previous: Record<string, string> = all[siteId] ?? {};
-    if (Object.keys(files).length === 0) delete all[siteId];
-    else all[siteId] = files;
-    lsWrite(LS_DRAFTS, all);
+  /** Returns an error message when drafts could not be persisted. */
+  async saveDraft(siteId: string, files: Record<string, string>): Promise<string | null> {
     const store = storage();
-    if (!store?.saveDraft) return;
+    if (!store?.saveDraftMap) return 'Draft storage is unavailable in this build.';
+    let previous: Record<string, string> = {};
     try {
+      previous = (await store.getDraftMap?.(siteId)) ?? {};
+    } catch {
+      /* ignore */
+    }
+    try {
+      await store.saveDraftMap(siteId, files);
       for (const [path, content] of Object.entries(files)) {
-        await store.saveDraft(siteId, {
-          path,
-          title: path,
-          blocks: content,
-          dirty: true,
-        });
+        await store.saveDraft?.(siteId, { path, title: path, blocks: content, dirty: true });
       }
       for (const path of Object.keys(previous)) {
         if (!(path in files)) await store.deleteDraft?.(siteId, path);
       }
-    } catch {
-      /* local mirror already written */
+      return null;
+    } catch (err) {
+      return errorMessage(err);
     }
   },
 
-  /** Local (no-GitHub) site file tree. Returns false when neither store
-   *  could persist it (browser quota) so the UI can warn honestly. */
-  async saveLocalSite(siteId: string, files: UiFile[]): Promise<boolean> {
+  /** Local (no-GitHub) site file tree. Returns an error message when
+   *  it could not be persisted (e.g. storage quota) so the UI can
+   *  warn plainly; null means saved. */
+  async saveLocalSite(siteId: string, files: UiFile[]): Promise<string | null> {
     const serialised = files.map((f) => ({ path: f.path, content: f.content, base64: f.base64 }));
-    let persisted = false;
-    try {
-      const all = lsRead(LS_LOCAL_SITES) ?? {};
-      all[siteId] = serialised;
-      localStorage.setItem(LS_LOCAL_SITES, JSON.stringify(all));
-      persisted = true;
-    } catch {
-      /* quota — Tauri store below is the durable path in the app */
-    }
     try {
       await storage()?.saveLocalSiteFiles?.(siteId, serialised);
-      if (storage()) persisted = true;
-    } catch {
-      /* keep localStorage result */
+      return storage() ? null : 'Site storage is unavailable in this build.';
+    } catch (err) {
+      return errorMessage(err);
     }
-    return persisted;
   },
 
   async loadLocalSite(siteId: string): Promise<UiFile[] | null> {
@@ -398,25 +435,58 @@ export const storageAdapter = {
       const raw = await storage()?.getLocalSiteFiles?.(siteId);
       if (Array.isArray(raw) && raw.length > 0) return raw as UiFile[];
     } catch {
-      /* fall through */
+      /* fall through to legacy */
     }
-    const all = lsRead(LS_LOCAL_SITES) ?? {};
-    const files = all[siteId];
-    return Array.isArray(files) && files.length > 0 ? (files as UiFile[]) : null;
+    let legacy: Any;
+    try {
+      legacy = await storage()?.getValue?.('local-sites');
+    } catch {
+      /* ignore */
+    }
+    legacy ??= lsRead(LS_LOCAL_SITES);
+    const files = legacy?.[siteId];
+    if (Array.isArray(files) && files.length > 0) {
+      // Migrate into the durable store and drop the legacy copies.
+      try {
+        await storage()?.saveLocalSiteFiles?.(siteId, files);
+        await storage()?.deleteValue?.('local-sites');
+      } catch {
+        /* keep legacy until a save succeeds */
+      }
+      lsRemove(LS_LOCAL_SITES);
+      return files as UiFile[];
+    }
+    return null;
   },
 
   async deleteLocalSite(siteId: string): Promise<void> {
     try {
-      const all = lsRead(LS_LOCAL_SITES) ?? {};
-      delete all[siteId];
-      lsWrite(LS_LOCAL_SITES, all);
+      await storage()?.deleteLocalSiteFiles?.(siteId);
+      await storage()?.deleteSafTreeUri?.(siteId);
     } catch {
       /* ignore */
     }
+  },
+
+  /** Android SAF tree a local site came from / was saved to. */
+  async saveSafTree(
+    siteId: string,
+    tree: { uri: string; documentTopTreeUri: string | null },
+  ): Promise<void> {
     try {
-      await storage()?.deleteLocalSiteFiles?.(siteId);
+      await storage()?.saveSafTreeUri?.(siteId, tree);
     } catch {
-      /* ignore */
+      /* write-back will simply re-pick the folder */
+    }
+  },
+
+  async loadSafTree(
+    siteId: string,
+  ): Promise<{ uri: string; documentTopTreeUri: string | null } | null> {
+    try {
+      return (await storage()?.getSafTreeUri?.(siteId)) ?? null;
+    } catch {
+      return null;
     }
   },
 };
@@ -431,6 +501,8 @@ export interface LocalImportOutcome {
   files: UiFile[];
   notices: string[];
   totalBytes: number;
+  /** Android SAF tree URI, when imported from a picked folder. */
+  safTreeUri?: { uri: string; documentTopTreeUri: string | null };
 }
 
 type ProgressFn = (done: number, total: number, label: string) => void;
@@ -638,7 +710,108 @@ export const localAdapter = {
     }
     return { folder: picked, written };
   },
+
+  /**
+   * Android: Storage Access Framework folder import — system
+   * document-tree picker, persistable URI permission, recursive
+   * read. Null = cancelled.
+   */
+  async importAndroidFolder(onProgress?: ProgressFn): Promise<LocalImportOutcome | null> {
+    const bridge = await androidSafBridge();
+    const picked = await Lib.importSafFolder(bridge, onProgress);
+    if (!picked) return null;
+    const result = Lib.importEntries(picked.entries, { stripCommonRoot: false });
+    return {
+      name: picked.name,
+      source: `Folder: ${picked.name}`,
+      files: toUiFiles(result.files),
+      notices: result.notices,
+      totalBytes: result.totalBytes,
+      safTreeUri: picked.treeUri,
+    };
+  },
+
+  /**
+   * Android: write the export back into a SAF folder tree (the
+   * site's remembered folder when its permission is still valid,
+   * otherwise a fresh picker). Overwrites confirmed by caller via
+   * confirmOverwrite; never deletes other files. Null = cancelled.
+   */
+  async writeToFolderAndroid(
+    files: UiFile[],
+    opts: {
+      treeUri?: { uri: string; documentTopTreeUri: string | null } | null;
+      confirmOverwrite?: (paths: string[]) => boolean | Promise<boolean>;
+      onProgress?: ProgressFn;
+    } = {},
+  ): Promise<{
+    folder: string;
+    written: number;
+    overwritten: number;
+    treeUri: { uri: string; documentTopTreeUri: string | null };
+  } | null> {
+    const bridge = await androidSafBridge();
+    const result = await Lib.writeSafFolder(
+      bridge,
+      files.map((f) => ({ path: f.path, content: f.base64 ? undefined : f.content, base64: f.base64 })),
+      opts,
+    );
+    if (!result) return null;
+    return {
+      folder: result.folderName,
+      written: result.written,
+      overwritten: result.overwritten,
+      treeUri: result.treeUri,
+    };
+  },
+
+  /** Browser: File System Access API available for Save to folder? */
+  supportsBrowserFolderSave(): boolean {
+    return Boolean(Lib.supportsSaveToFolder?.());
+  },
+
+  /**
+   * Browser: pick a folder (showDirectoryPicker) and write the
+   * export into it. Throws with a plain notice where unsupported
+   * (Firefox/Safari) so the caller can fall back to Export .zip.
+   * Null = cancelled / overwrite declined.
+   */
+  async writeToFolderBrowser(
+    files: UiFile[],
+    opts: {
+      confirmOverwrite?: (paths: string[]) => boolean | Promise<boolean>;
+      onProgress?: ProgressFn;
+    } = {},
+  ): Promise<{ folder: string; written: number; overwritten: number } | null> {
+    return Lib.pickAndWriteToFolder(
+      files.map((f) => ({ path: f.path, content: f.base64 ? undefined : f.content, base64: f.base64 })),
+      opts,
+    );
+  },
 };
+
+/** Real tauri-plugin-android-fs bridge (Android Tauri build only). */
+async function androidSafBridge(): Promise<Any> {
+  const plugin = await import('tauri-plugin-android-fs-api');
+  return {
+    showOpenDirPicker: () => plugin.showOpenDirPicker(),
+    persistPickerUriPermission: (uri: Any) => plugin.persistPickerUriPermission(uri),
+    checkPersistedPickerUriPermission: (uri: Any, state: Any) =>
+      plugin.checkPersistedPickerUriPermission(uri, state),
+    readDir: async (uri: Any) =>
+      (await plugin.readDir(uri)).map((entry: Any) => ({
+        name: entry.name,
+        type: entry.type,
+        uri: entry.uri,
+        byteLength: entry.byteLength,
+      })),
+    readFile: (uri: Any) => plugin.readFile(uri),
+    writeFile: (uri: Any, data: Uint8Array) => plugin.writeFile(uri, data),
+    createNewFile: (base: Any, relativePath: string, mimeType: string | null) =>
+      plugin.createNewFile(base, relativePath, mimeType),
+    getName: (uri: Any) => plugin.getName(uri),
+  };
+}
 
 /* ------------------------------------------------------------------ */
 /* GitHub                                                              */

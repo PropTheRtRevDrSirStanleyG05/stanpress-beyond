@@ -78,7 +78,13 @@ Cargo, and GitHub Actions weekly.
   Gutenberg, then export a `.zip` or save back to a chosen folder.
   Binary assets (images, fonts, media) round-trip byte-identical;
   `.git`/`node_modules` are skipped and zip path traversal is rejected.
-  Local sites and drafts persist on-device across restarts.
+  Local sites and drafts persist on-device across restarts. On Android,
+  folder open/save uses the system Storage Access Framework picker
+  (persistable folder permission, write-back to the same folder); in
+  Chromium browsers, Save to folder uses the File System Access API
+  (other browsers fall back to Export .zip with a notice). Browser
+  persistence is IndexedDB, migrated automatically from older
+  localStorage data.
 - **GitHub login, natively** — OAuth **Device Flow** (enter a code at
   github.com; no client secret ships in the app) with a fine-grained
   **Personal Access Token (PAT)** fallback. See

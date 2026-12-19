@@ -20,6 +20,7 @@ import {
 import {
   DEFAULT_SETTINGS,
   errorMessage,
+  isAndroid,
   isHtmlPage,
   isTauri,
   shortSha,
@@ -188,12 +189,13 @@ export default function App() {
     }));
     const first = sortFiles(outcome.files).find((f) => isHtmlPage(f.path)) ?? outcome.files[0];
     setSelectedPath(first?.path ?? '');
-    const persisted = await storageAdapter.saveLocalSite(site.id, outcome.files);
+    const persistError = await storageAdapter.saveLocalSite(site.id, outcome.files);
+    if (outcome.safTreeUri) await storageAdapter.saveSafTree(site.id, outcome.safTreeUri);
     setScreen('editor');
     notify(
-      'success',
+      persistError ? 'error' : 'success',
       `Imported ${site.name} (${outcome.files.length} files) — no GitHub needed. Edit in Gutenberg, then export when ready.` +
-        (persisted ? '' : ' Warning: this browser could not save the site for next time (storage full); export a .zip to keep it.'),
+        (persistError ? ` Warning: ${persistError}` : ''),
     );
     for (const notice of outcome.notices) notify('info', notice);
   }
@@ -232,16 +234,42 @@ export default function App() {
       return;
     }
     const files = localAdapter.exportFileList(pulled.files, dirty);
-    const ok = window.confirm(
-      `Save ${files.length} file(s) into a folder you choose next?\n\nFiles with the same name in that folder will be overwritten. Other files in the folder are never deleted.`,
-    );
-    if (!ok) return;
+    const confirmOverwrite = (paths: string[]) =>
+      window.confirm(
+        `Overwrite ${paths.length} existing file(s) in that folder?\n\n${paths.slice(0, 10).join('\n')}${paths.length > 10 ? `\n…and ${paths.length - 10} more` : ''}\n\nOther files in the folder are never deleted.`,
+      );
     try {
-      if (!isTauri()) {
-        notify('info', 'Saving straight to a folder needs the StanPress app. In the browser, use Export .zip instead.');
+      if (isTauri() && isAndroid()) {
+        // Android: SAF tree — the site's remembered folder when its
+        // permission is still valid, otherwise the system picker.
+        const treeUri = await storageAdapter.loadSafTree(activeSite.id);
+        const result = await localAdapter.writeToFolderAndroid(files, { treeUri, confirmOverwrite });
+        if (result) {
+          await storageAdapter.saveSafTree(activeSite.id, result.treeUri);
+          notify('success', `Saved ${result.written} file(s) to ${result.folder}.`);
+        }
         return;
       }
-      const result = await localAdapter.writeToFolderTauri(files);
+      if (isTauri()) {
+        const ok = window.confirm(
+          `Save ${files.length} file(s) into a folder you choose next?\n\nFiles with the same name in that folder will be overwritten. Other files in the folder are never deleted.`,
+        );
+        if (!ok) return;
+        const result = await localAdapter.writeToFolderTauri(files);
+        if (result) notify('success', `Saved ${result.written} file(s) to ${result.folder}.`);
+        return;
+      }
+      // Browser: File System Access API where supported (Chromium);
+      // otherwise fall back to Export .zip with a clear notice.
+      if (!localAdapter.supportsBrowserFolderSave()) {
+        notify(
+          'info',
+          'This browser cannot save straight into a folder (that needs Chrome/Edge or the StanPress app), so Export .zip was used instead — the zip contains the same files.',
+        );
+        await exportActiveZip();
+        return;
+      }
+      const result = await localAdapter.writeToFolderBrowser(files, { confirmOverwrite });
       if (result) notify('success', `Saved ${result.written} file(s) to ${result.folder}.`);
     } catch (err) {
       notify('error', `Save to folder failed: ${errorMessage(err)}`);
@@ -328,7 +356,9 @@ export default function App() {
       const siteDirty = { ...(prev[activeSite.id] ?? {}) };
       if (original !== undefined && content === original) delete siteDirty[path];
       else siteDirty[path] = content;
-      void storageAdapter.saveDraft(activeSite.id, siteDirty);
+      void storageAdapter.saveDraft(activeSite.id, siteDirty).then((error) => {
+        if (error) notify('error', `Draft could not be saved for next time: ${error}`);
+      });
       return { ...prev, [activeSite.id]: siteDirty };
     });
   }
