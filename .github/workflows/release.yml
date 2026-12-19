@@ -1,0 +1,232 @@
+name: Release
+
+# Tag push (v*)  -> build everything and attach to a DRAFT GitHub release.
+# Manual dispatch -> build everything and upload workflow artifacts only
+#                    (no release is created).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows (NSIS + portable exe)
+            platform: windows-latest
+            args: --bundles nsis
+            # uploadPlainBinary ships the raw .exe next to the NSIS
+            # installer as the portable build. Tauri does not officially
+            # support a portable mode; this is a plain binary copy.
+            uploadPlainBinary: true
+          - label: Linux (deb + AppImage)
+            platform: ubuntu-latest
+            args: --bundles deb,appimage
+            uploadPlainBinary: false
+    runs-on: ${{ matrix.platform }}
+    steps:
+      # actions/checkout v7.0.1 (latest stable, verified 2026-12-18)
+      - uses: actions/checkout@v7
+      # actions/setup-node v7.2.0 (latest stable, verified 2026-12-18)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install Linux system dependencies (Tauri/WebKitGTK)
+        if: matrix.platform == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            patchelf \
+            xdg-utils
+      - name: Install latest stable Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version && cargo --version
+      # Swatinem/rust-cache v2.9.3 (latest stable, verified 2026-12-18)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install frontend dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+      - name: Assemble patched WordPress (bundled into the app)
+        run: node wordpress/scripts/assemble.mjs
+      - name: Generate placeholder icons if absent
+        run: python3 scripts/gen-icons.py
+      - name: Stage patched WordPress core into Tauri resources
+        shell: bash
+        run: |
+          mkdir -p src-tauri/resources/wordpress
+          cp -R wordpress/build/wordpress/. src-tauri/resources/wordpress/
+          test -f src-tauri/resources/wordpress/wp-includes/stanpress/class-stanpress.php
+      # tauri-apps/tauri-action v1 (latest stable major, verified 2026-12-18)
+      # On a tag push it creates/finds the draft release for that tag and
+      # uploads the bundles; on workflow_dispatch tagName/releaseName are
+      # empty, so it only builds, and the artifacts are uploaded below.
+      - name: Build with tauri-action
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.event_name == 'push' && github.ref_name || '' }}
+          releaseName: ${{ github.event_name == 'push' && format('StanPress Beyond {0}', github.ref_name) || '' }}
+          releaseBody: |
+            StanPress Beyond by STANBEYOND — edit static GitHub sites with
+            WordPress Playground/Gutenberg in a native Tauri app.
+
+            - Windows: NSIS installer (.exe) + portable .exe
+            - Linux: .deb + AppImage
+            - Android: .apk (see signing note in the README)
+
+            Licensed under GPLv2-or-later. Draft release — review before publishing.
+          releaseDraft: true
+          prerelease: false
+          uploadPlainBinary: ${{ matrix.uploadPlainBinary }}
+          args: ${{ matrix.args }}
+      # actions/upload-artifact v7.0.2 (latest stable, verified 2026-12-18)
+      - name: Upload desktop bundles as workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/*.exe
+          if-no-files-found: warn
+          retention-days: 30
+
+  android:
+    name: Android (APK)
+    runs-on: ubuntu-latest
+    # Runs after desktop so that, on a tag push, the draft release already
+    # exists and the APK can be attached to it.
+    needs: desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      # actions/setup-java v6.3.0 (latest stable, verified 2026-12-18)
+      # JDK 17 is the version the Android Gradle Plugin toolchain expects.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install Android SDK packages + NDK
+        shell: bash
+        run: |
+          # GitHub-hosted runners ship the Android command-line tools and
+          # ANDROID_HOME / ANDROID_SDK_ROOT pre-set.
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Install latest stable Rust + Android targets
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add \
+            aarch64-linux-android \
+            armv7-linux-androideabi \
+            i686-linux-android \
+            x86_64-linux-android
+          rustc --version && cargo --version
+          # Tauri's Android build drives cargo-ndk under the hood.
+          cargo install cargo-ndk --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install frontend dependencies
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+      - name: Assemble patched WordPress (bundled into the app)
+        run: node wordpress/scripts/assemble.mjs
+      - name: Generate placeholder icons if absent
+        run: python3 scripts/gen-icons.py
+      - name: Stage patched WordPress core into Tauri resources
+        shell: bash
+        run: |
+          mkdir -p src-tauri/resources/wordpress
+          cp -R wordpress/build/wordpress/. src-tauri/resources/wordpress/
+          test -f src-tauri/resources/wordpress/wp-includes/stanpress/class-stanpress.php
+      # Signing: a release APK that users can install/upgrade in place
+      # needs a real keystore. Provide these repository secrets to enable
+      # signed builds:
+      #   ANDROID_KEYSTORE_BASE64  - base64 of the .jks/.keystore file
+      #   ANDROID_KEYSTORE_PASSWORD
+      #   ANDROID_KEY_ALIAS
+      #   ANDROID_KEY_PASSWORD
+      # Without them this job still builds an UNSIGNED (or debug-signed,
+      # depending on the generated Gradle config) APK, which is fine for
+      # testing via adb but is NOT a distributable release build.
+      - name: Configure Android signing (if secrets are present)
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p src-tauri/gen/android
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > src-tauri/gen/android/keystore.jks
+            cat > src-tauri/gen/android/keystore.properties <<EOF
+          storeFile=keystore.jks
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+            echo "Android release signing configured."
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret — APK will be unsigned/debug-signed only. See docs/setup.md."
+          fi
+      - name: Initialise Android project (first run only)
+        shell: bash
+        run: |
+          if [ ! -d src-tauri/gen/android ]; then
+            npm run tauri -- android init
+          fi
+      - name: Build APK
+        shell: bash
+        run: npm run tauri -- android build --apk
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-apk
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Attach APK to draft release (tag pushes only)
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print0 |
+            xargs -0 gh release upload "${{ github.ref_name }}" --clobber

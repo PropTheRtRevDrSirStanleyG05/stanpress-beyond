@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  frontend:
+    name: Frontend (typecheck, tests, build)
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v7.0.1 (latest stable, verified 2026-12-18)
+      - uses: actions/checkout@v7
+      # actions/setup-node v7.2.0 (latest stable, verified 2026-12-18)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build frontend
+        run: npm run build
+      # actions/upload-artifact v7.0.2 (latest stable, verified 2026-12-18)
+      - name: Upload frontend build
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  rust:
+    name: Rust (cargo check + test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install frontend dependencies (Tauri build needs dist/)
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm run build
+      - name: Install Linux system dependencies (Tauri/WebKitGTK)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            patchelf \
+            xdg-utils
+      - name: Install latest stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version && cargo --version
+      # Swatinem/rust-cache v2.9.3 (latest stable, verified 2026-12-18)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: cargo check
+        working-directory: src-tauri
+        run: cargo check --all-targets
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test --all-targets
+      - name: Upload Rust test/build artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-target-debug
+          path: |
+            src-tauri/target/debug/stanpress-beyond*
+            src-tauri/target/debug/deps/*.d
+          if-no-files-found: ignore
+          retention-days: 7
+
+  wordpress-patchset:
+    name: WordPress core patchset (assemble + patch-apply check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+      # Downloads the pinned upstream WordPress release, applies the native
+      # core patchset (wordpress/patches/) to a pristine tree, and fails if
+      # any patch does not apply cleanly. This is the re-apply check that
+      # keeps the patchset honest across WordPress updates.
+      - name: Assemble patched WordPress and verify patches apply
+        run: node wordpress/scripts/assemble.mjs
+      - name: Generate placeholder icons if absent
+        run: python3 scripts/gen-icons.py
+      - name: Upload assembled WordPress tree
+        uses: actions/upload-artifact@v7
+        with:
+          name: wordpress-assembled
+          path: |
+            wordpress/build/
+            wordpress/dist/
+          if-no-files-found: ignore
+          retention-days: 14
