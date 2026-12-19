@@ -100,3 +100,15 @@ crates = `cargo info <crate>@<major>` (plain `cargo search`/`cargo info` returns
 10. **Actions majors**: checkout/setup-node/upload-artifact are Node-24-native majors
     (v7); old `@v4` snippets in most Tauri tutorials are stale. tauri-action is `@v1`,
     not `@v0`. setup-java v6.3.0 made the Java problem matcher opt-in.
+
+## StanPress AI plugin (2026-12-19)
+
+No new dependencies. The optional bundled plugin
+(`wordpress/plugins/stanpress-ai/`, inactive by default) is
+dependency-free web-standard JavaScript + PHP: BM25, HDC
+hypervectors, CfC and DEQ mechanisms ported from Synthexis KeimKern
+Studio (MIT, Stanley Garland; `pseudo_ai.rs` / `pseudo_brain.rs` /
+`gpu_pseudo.rs` CPU reference formulas). No WASM toolchain: compiling
+the full Synthexis crate (GPU/GGUF/native deps) to WASM is not
+feasible for a static page, so the portable subset is a faithful JS
+port (~29 KB engine, lazy-loaded with `defer`).

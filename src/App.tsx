@@ -206,7 +206,7 @@ export default function App() {
       return;
     }
     try {
-      const bytes = localAdapter.exportZipBytes(pulled.files, dirty);
+      const bytes = localAdapter.exportZipBytes(pulled.files, dirty, { ...activeSite.stanpressAi, siteName: activeSite.name });
       const filename = `${activeSite.name.replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '') || 'site'}.zip`;
       if (isTauri()) {
         const saved = await localAdapter.saveZipTauri(filename, bytes);
@@ -233,7 +233,7 @@ export default function App() {
       notify('info', 'Open a site in the Editor first, then export.');
       return;
     }
-    const files = localAdapter.exportFileList(pulled.files, dirty);
+    const files = localAdapter.exportFileList(pulled.files, dirty, { ...activeSite.stanpressAi, siteName: activeSite.name });
     const confirmOverwrite = (paths: string[]) =>
       window.confirm(
         `Overwrite ${paths.length} existing file(s) in that folder?\n\n${paths.slice(0, 10).join('\n')}${paths.length > 10 ? `\n…and ${paths.length - 10} more` : ''}\n\nOther files in the folder are never deleted.`,
@@ -402,7 +402,7 @@ export default function App() {
         notify('error', 'Remote moved since your pull. Pull latest before pushing.');
         return;
       }
-      const files = Object.entries(dirty).map(([path, content]) => ({ path, content }));
+      const files = localAdapter.aiPushFiles(pulled.files, dirty, { ...activeSite.stanpressAi, siteName: activeSite.name });
       const result = await githubAdapter.atomicPush(githubToken, activeSite, files, message, pulled);
 
       // Reflect the push locally: pushed content becomes the new base.
@@ -535,6 +535,15 @@ export default function App() {
               onExportFolder={() => void exportActiveFolder()}
               onNavigate={setScreen}
               notify={notify}
+              onToggleStanpressAi={(enabled) => {
+                if (!activeSite) return;
+                setSites((prev) => prev.map((s) => s.id === activeSite.id
+                  ? { ...s, stanpressAi: { ...s.stanpressAi, enabled } }
+                  : s));
+                notify('info', enabled
+                  ? 'StanPress AI on for this site: exports/pushes include the AI chat page, per-page chat box and knowledge pack. Activate the StanPress AI plugin in WordPress for editor autocorrect/autofill.'
+                  : 'StanPress AI off for this site: exports carry zero AI footprint.');
+              }}
             />
           ) : null}
 

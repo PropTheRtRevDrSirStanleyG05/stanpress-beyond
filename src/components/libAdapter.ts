@@ -108,6 +108,7 @@ export function toSiteProfile(site: UiSite): SiteProfile {
     repo: site.repo,
     branch: site.branch,
     localSource: site.localSource,
+    stanpressAi: site.stanpressAi,
   } as SiteProfile;
 }
 
@@ -130,6 +131,9 @@ function normaliseSite(raw: Any): UiSite | null {
     lastPulledAt: str(pick(raw, 'lastPulledAt', 'last_pulled_at', 'pulledAt')) || undefined,
     lastPushedAt: str(pick(raw, 'lastPushedAt', 'last_pushed_at', 'pushedAt')) || undefined,
     lastHeadSha: str(pick(raw, 'lastHeadSha', 'last_head_sha', 'headSha')) || undefined,
+    stanpressAi: raw.stanpressAi && typeof raw.stanpressAi === 'object'
+      ? { enabled: Boolean(raw.stanpressAi.enabled), chatPage: raw.stanpressAi.chatPage, widget: raw.stanpressAi.widget }
+      : undefined,
   };
 }
 
@@ -649,20 +653,34 @@ export const localAdapter = {
   },
 
   /** Export bytes for the current site + drafts. */
-  exportZipBytes(files: UiFile[], drafts: Record<string, string>): Uint8Array {
+  exportZipBytes(files: UiFile[], drafts: Record<string, string>, ai?: Any): Uint8Array {
+    const list = this.exportFileList(files, drafts, ai);
     return Lib.exportZip(
-      files.map((f) => ({ path: f.path, content: f.base64 ? undefined : f.content, base64: f.base64 })),
-      drafts,
+      list.map((f) => ({ path: f.path, content: f.base64 ? undefined : f.content, base64: f.base64 })),
+      {},
     ) as Uint8Array;
   },
 
-  exportFileList(files: UiFile[], drafts: Record<string, string>): UiFile[] {
-    return toUiFiles(
-      Lib.exportFiles(
-        files.map((f) => ({ path: f.path, content: f.base64 ? undefined : f.content, base64: f.base64 })),
-        drafts,
-      ) as Any[],
-    );
+  exportFileList(files: UiFile[], drafts: Record<string, string>, ai?: Any): UiFile[] {
+    const exported = Lib.exportFiles(
+      files.map((f) => ({ path: f.path, content: f.base64 ? undefined : f.content, base64: f.base64 })),
+      drafts,
+    ) as Any[];
+    // StanPress AI plugin export: knowledge pack + chat page + widget,
+    // only when enabled for the site; otherwise zero footprint.
+    const augmented = ai?.enabled
+      ? (Lib.augmentExportWithAi(exported, ai) as Any[])
+      : exported;
+    return toUiFiles(augmented);
+  },
+
+  /** Files a GitHub push must include: drafts + StanPress AI changes. */
+  aiPushFiles(files: UiFile[], drafts: Record<string, string>, ai?: Any): Array<{ path: string; content: string }> {
+    if (!ai?.enabled) return Object.entries(drafts).map(([path, content]) => ({ path, content }));
+    const base = new Map(files.map((f) => [f.path, f.content]));
+    return this.exportFileList(files, drafts, ai)
+      .filter((f) => f.content !== undefined && base.get(f.path) !== f.content)
+      .map((f) => ({ path: f.path, content: f.content as string }));
   },
 
   /** Tauri save-dialog zip export. Returns saved path or null (cancelled). */

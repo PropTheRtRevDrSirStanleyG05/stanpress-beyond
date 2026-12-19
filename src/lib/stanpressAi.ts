@@ -1,0 +1,229 @@
+// StanPress AI static-export integration. GPLv2+.
+//
+// When enabled for a site (the optional StanPress AI plugin activated in
+// WordPress + the per-site host toggle), export gains:
+//   stanpress-ai/stanpress-ai.js   client-side Chimera+Pseudo-AI engine
+//   stanpress-ai/knowledge.json    versioned knowledge pack: the entire
+//                                  website + knowledge-pack/ folder
+//   ai-chat.html                   standard AI Chat UI page (optional)
+//   widget <script> + body attr    tiny per-page chat box (optional)
+// Disabled = files returned unchanged (zero footprint).
+import engineSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai.js?raw";
+import type { LocalSiteFile } from "./localSite";
+
+export interface StanPressAiOptions {
+  enabled: boolean;
+  chatPage?: boolean;
+  widget?: boolean;
+  siteName?: string;
+}
+
+export interface KnowledgeChunk {
+  url: string;
+  title: string;
+  source: "site" | "knowledge-pack";
+  text: string;
+}
+
+export interface KnowledgeIndex {
+  version: 1;
+  generator: "stanpress-ai";
+  siteName: string;
+  builtAt: string | null;
+  chunks: KnowledgeChunk[];
+}
+
+export const KNOWLEDGE_PACK_DIR = "knowledge-pack/";
+export const AI_ASSET_DIR = "stanpress-ai/";
+export const AI_CHAT_PAGE = "ai-chat.html";
+
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<head[\s\S]*?<\/head>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<\/(p|div|section|article|li|h[1-6]|tr|blockquote|pre)>/gi, "\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n\s*\n+/g, "\n")
+    .trim();
+}
+
+function extractTitle(html: string, fallback: string): string {
+  const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) ?? html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  return m ? htmlToText(m[1]!) || fallback : fallback;
+}
+
+function packFileText(path: string, raw: string): string {
+  if (/\.json$/i.test(path)) {
+    try {
+      const data: unknown = JSON.parse(raw);
+      const parts: string[] = [];
+      const walk = (v: unknown): void => {
+        if (typeof v === "string") parts.push(v);
+        else if (Array.isArray(v)) v.forEach(walk);
+        else if (v && typeof v === "object") Object.values(v).forEach(walk);
+      };
+      walk(data);
+      return parts.join("\n");
+    } catch {
+      return "";
+    }
+  }
+  if (/\.html?$/i.test(path)) return htmlToText(raw);
+  return raw
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^[#>\-*+]+\s*/gm, "")
+    .trim();
+}
+
+export function chunkText(text: string, maxChars = 700): string[] {
+  const chunks: string[] = [];
+  let current = "";
+  const flush = () => {
+    if (current.trim()) chunks.push(current.trim());
+    current = "";
+  };
+  for (const para of text.split(/\n+/)) {
+    const sentences = para.trim().split(/(?<=[.!?])\s+/).filter(Boolean);
+    for (const sentence of sentences) {
+      if (current && current.length + sentence.length + 1 > maxChars) flush();
+      current += (current ? " " : "") + sentence.trim();
+      if (current.length >= maxChars) flush();
+    }
+  }
+  flush();
+  return chunks;
+}
+
+/**
+ * Knowledge pack from the entire website (every HTML/md/txt page) plus
+ * the dev-supplied knowledge-pack/ folder (md/txt/json/html).
+ */
+export function buildKnowledgeIndex(
+  files: LocalSiteFile[],
+  options: { siteName?: string; builtAt?: string | null } = {},
+): KnowledgeIndex {
+  const chunks: KnowledgeChunk[] = [];
+  for (const file of files) {
+    if (file.content === undefined) continue;
+    if (file.path.startsWith(AI_ASSET_DIR) || file.path === AI_CHAT_PAGE) continue;
+    const inPack = file.path.startsWith(KNOWLEDGE_PACK_DIR);
+    let title: string;
+    let text: string;
+    if (inPack) {
+      if (!/\.(md|txt|json|html?)$/i.test(file.path)) continue;
+      title = file.path.split("/").pop() ?? file.path;
+      text = packFileText(file.path, file.content);
+    } else if (/\.html?$/i.test(file.path)) {
+      title = extractTitle(file.content, file.path);
+      text = htmlToText(file.content);
+    } else if (/\.(md|txt)$/i.test(file.path)) {
+      title = file.path.split("/").pop() ?? file.path;
+      text = packFileText(file.path, file.content);
+    } else {
+      continue;
+    }
+    for (const chunk of chunkText(text)) {
+      chunks.push({
+        url: file.path,
+        title,
+        source: inPack ? "knowledge-pack" : "site",
+        text: chunk,
+      });
+    }
+  }
+  return {
+    version: 1,
+    generator: "stanpress-ai",
+    siteName: options.siteName ?? "",
+    builtAt: options.builtAt ?? null,
+    chunks,
+  };
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function aiChatPageHtml(siteName: string): string {
+  const name = escapeHtml(siteName || "this website");
+  return [
+    "<!DOCTYPE html>",
+    '<html lang="en">',
+    "<head>",
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>Ask AI — ${name}</title>`,
+    "</head>",
+    "<body>",
+    `<h1>Ask AI about ${name}</h1>`,
+    "<p>Answers come from this website's own knowledge pack and run entirely in your browser.</p>",
+    "<div data-stanpress-ai-chat></div>",
+    '<script src="stanpress-ai/stanpress-ai.js" defer></script>',
+    "</body>",
+    "</html>",
+    "",
+  ].join("\n");
+}
+
+/** Relative prefix from a page path back to the site root. */
+function rootPrefix(path: string): string {
+  const depth = path.split("/").length - 1;
+  return "../".repeat(depth);
+}
+
+export function injectWidget(html: string, pagePath: string): string {
+  if (html.includes("stanpress-ai/stanpress-ai.js")) return html;
+  const prefix = rootPrefix(pagePath);
+  let out = html.replace(/<body([^>]*)>/i, (m, attrs: string) =>
+    attrs.includes("data-stanpress-ai-widget") ? m : `<body${attrs} data-stanpress-ai-widget>`);
+  const tag = `<script src="${prefix}stanpress-ai/stanpress-ai.js" defer></script>`;
+  out = out.includes("</body>") ? out.replace("</body>", `${tag}\n</body>`) : `${out}\n${tag}\n`;
+  return out;
+}
+
+/**
+ * Apply StanPress AI to an export file list. Disabled (plugin inactive /
+ * toggle off) returns the input unchanged — zero footprint.
+ */
+export function augmentExportWithAi(
+  files: LocalSiteFile[],
+  options: StanPressAiOptions,
+): LocalSiteFile[] {
+  if (!options.enabled) return files;
+  const chatPage = options.chatPage !== false;
+  const widget = options.widget !== false;
+  const index = buildKnowledgeIndex(files, { siteName: options.siteName ?? "" });
+  const byPath = new Map(files.map((f) => [f.path, { ...f }]));
+  byPath.set(`${AI_ASSET_DIR}stanpress-ai.js`, {
+    path: `${AI_ASSET_DIR}stanpress-ai.js`,
+    content: engineSource,
+  });
+  byPath.set(`${AI_ASSET_DIR}knowledge.json`, {
+    path: `${AI_ASSET_DIR}knowledge.json`,
+    content: `${JSON.stringify(index)}\n`,
+  });
+  if (chatPage) {
+    byPath.set(AI_CHAT_PAGE, { path: AI_CHAT_PAGE, content: aiChatPageHtml(options.siteName ?? "") });
+  }
+  if (widget) {
+    for (const file of byPath.values()) {
+      if (file.content !== undefined && /\.html?$/i.test(file.path) && file.path !== AI_CHAT_PAGE) {
+        file.content = injectWidget(file.content, file.path);
+      }
+    }
+  }
+  return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+}
+
+export const stanpressAiEngineBytes = (): number =>
+  new TextEncoder().encode(engineSource).length;

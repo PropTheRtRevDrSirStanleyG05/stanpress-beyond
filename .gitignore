@@ -68,3 +68,5 @@ qa/caveat-fixes/*
 qa/.ia-media-bundle/
 qa/ia-media/*
 !qa/ia-media/evidence.json
+qa/stanpress-ai/*
+!qa/stanpress-ai/evidence.json

@@ -10,5 +10,6 @@ export * from "./storage";
 export * from "./playground";
 export * from "./hub";
 export * from "./localSite";
+export * from "./stanpressAi";
 export * from "./androidSaf";
 export * from "./fileSystemAccess";

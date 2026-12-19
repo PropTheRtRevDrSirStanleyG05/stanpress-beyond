@@ -1,0 +1,16 @@
+{
+  "pass": true,
+  "sizes": {
+    "engineBytes": 28974,
+    "knowledgeBytes": 712,
+    "chunks": 3
+  },
+  "checks": {
+    "chatAnswer": true,
+    "chatCitation": true,
+    "knowledgePackAnswer": true,
+    "honestDecline": true,
+    "widgetSummarize": true
+  },
+  "pageErrors": []
+}

@@ -450,3 +450,36 @@
   pre-existing no-id hotlink images follows core behaviour
   (selection is id-based there). Real IA account round-trip
   still needs Stanley.
+
+- 2026-12-19 ~07:00 PST — D2: StanPress AI optional bundled plugin
+  (Stanley-ordered; core stays native, plugin inactive by default).
+  Audit: Synthexis KeimKern Studio is 138 Rust files (GPU/GGUF/native);
+  compiling the full crate to WASM for a static page is not feasible,
+  so the portable Chimera+Pseudo-AI mechanisms were ported faithfully
+  to dependency-free web-standard JS (~29 KB engine, defer/lazy):
+  BM25 (pseudo_ai.rs k1=1.5 b=0.75, same idf), HDC hypervectors/
+  bundle/cosine (DIM=32), CfC + DEQ CPU-reference formulas
+  (pseudo_brain.rs/gpu_pseudo.rs) as answer rerank bottleneck,
+  grammar_fix + Damerau-Levenshtein. Honest subset, not full stack.
+  Plugin (wordpress/plugins/stanpress-ai/, assembler bundles into
+  wp-content/plugins, markers): settings page, [stanpress_ai_chat]
+  shortcode + stanpress/ai-chat block, per-page widget, Gutenberg
+  sidebar autocorrect/autofill/suggestions (accept/dismiss only),
+  knowledge index from all pages/posts + wp-content/
+  stanpress-knowledge-pack/ (md/txt/json/html), REST status/knowledge.
+  Host export (src/lib/stanpressAi.ts + per-site Editor toggle):
+  whole-website + knowledge-pack/ folder -> versioned
+  stanpress-ai/knowledge.json, ai-chat.html, widget injection;
+  local zip/folder + GitHub push (changed files only); off = zero
+  footprint. Tests: vitest stanpress-ai 14/14 (index, grounded QA +
+  citations, honest decline, BM25, HDC/CfC/DEQ, summarize,
+  autocorrect, autofill, meta, export toggles); full suite 193/193;
+  tsc + vite build clean; assembler 27/27 markers with plugin files.
+  Live QA scripts/qa-stanpress-ai.mjs PASS (headless Chromium,
+  fixture static export): chat answer + citation, knowledge-pack
+  answer, honest decline, widget summarize, 0 page errors;
+  screenshots qa/stanpress-ai/*.png, evidence.json (engine 28,974 B,
+  fixture knowledge 712 B / 3 chunks). Limitations: plugin PHP not
+  php -l (no PHP binary; assembler + structure only — activation in
+  Playground not yet QA-exercised), answers extractive by design,
+  PDF knowledge files need text conversion first.
