@@ -1,6 +1,6 @@
 # StanPress Beyond — first-release checklist (prep only, no tag yet)
 
-Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import/export done. Release artifacts run #7 SUCCESS (all four: .EXE/.APK/.Deb/AppImage). **Do not tag/release until Stanley says gaps are ironed out.**
+Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import/export done. Release artifacts run #7 SUCCESS (all four: .EXE/.APK/.Deb/AppImage). Android keystore secrets set 2026-12-19; run #8 (50550184637) desktop/bundle SUCCESS, Android Build APK FAILED after signing configure succeeded — signed-in log check needed. **Do not tag/release until Stanley says gaps are ironed out.**
 
 ## Version proposal
 - App: **0.1.0** (already consistent: package.json, tauri.conf.json, Cargo.toml, core VERSION). Plugin Orion-Synthexis: 0.4.1.
@@ -26,7 +26,8 @@ Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import
 | Shared | Playground bundle | — |
 
 ## Signing / distribution gaps (Stanley)
-- [ ] Android release keystore: create, back up offline, add `ANDROID_KEYSTORE_*` secrets. Never commit keystore.
+- [x] Android release keystore: created 2026-12-19, `ANDROID_KEYSTORE_*` secrets set. Stanley: back up keystore+passwords offline. Never commit keystore.
+- [ ] Fix run #8 Android Build APK failure (signing configure OK; Gradle error in signed-in logs), re-run artifacts, confirm signed APK.
 - [ ] Windows code-signing decision (cert vs documented SmartScreen warning).
 - [ ] Checksums/SBOM/provenance with release assets; Tauri updater decision (none configured — say so in notes).
 - [ ] GPL source-offer/license bundle check for WP/Playground/PHP-WASM components.

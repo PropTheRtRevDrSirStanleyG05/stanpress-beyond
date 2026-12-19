@@ -587,3 +587,13 @@
   GitHub 100 MB/file remains a push-time platform limit only (IA
   hotlink suggested). Synthetic test: 6,003 files + 201 MB file
   import/export round-trip, main.min.css byte-identical.
+
+- 2026-12-19 — Android signing keystore created (RSA 4096, alias
+  stanpress-beyond) and ANDROID_KEYSTORE_* secrets set in GitHub.
+  Release run #8 (50550184637, commit 6785079, artifacts only):
+  Stage bundle, Linux (.Deb+AppImage, 327,538,984 B) and Windows
+  NSIS (.EXE, 90,859,082 B) SUCCESS; Android FAILED at "Build APK"
+  (step 14) after "Configure Android signing" succeeded — no
+  debug-APK warning, so secrets were picked up; exact Gradle error
+  needs signed-in log view (API logs 403 unauthenticated). No
+  android-apk artifact. No tag/release.
