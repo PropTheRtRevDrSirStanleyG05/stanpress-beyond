@@ -251,3 +251,14 @@
   button + maximized CSS verified in dist bundle. Headless true-
   fullscreen not exercised (no display); logic unit-tested with
   fakes, device check still worthwhile. No release/tag.
+
+- 2026-12-19 02:39 PST — Release artifacts run #5 SUCCESS (all jobs,
+  commit 0f6f2a4, bundle staged once on Ubuntu shared via artifact;
+  no tag/release): Stage Playground bundle 10:20:16–10:25:13Z,
+  Linux deb+AppImage 10:25:20–10:31:00Z, Windows NSIS
+  10:25:15–10:34:20Z, Android APK 10:34:25–10:39:17Z (all UTC).
+  Artifacts: desktop-windows-latest 89,171,258 B, desktop-ubuntu-
+  latest 324,902,702 B, android-apk 349,724,948 B (debug/unsigned),
+  playground-bundle 118,107,861 B. Run 50475555553. Windows staging
+  failure and Android duplicate-asset failure from run #4 both fixed
+  by shared-bundle restructure + wp-cli.phar.gz dedupe.
