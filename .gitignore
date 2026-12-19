@@ -65,3 +65,6 @@ qa/local-site/*
 !qa/local-site/evidence.json
 qa/caveat-fixes/*
 !qa/caveat-fixes/evidence.json
+qa/.ia-media-bundle/
+qa/ia-media/*
+!qa/ia-media/evidence.json

@@ -3,6 +3,7 @@ export * from "./types";
 export * from "./github";
 export * from "./transform";
 export * from "./ia";
+export * from "./iaBrowse";
 export * from "./ai";
 export * from "./mcp";
 export * from "./storage";

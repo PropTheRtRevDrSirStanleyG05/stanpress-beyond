@@ -176,25 +176,45 @@
 			if ( ! mediaUrl ) {
 				return;
 			}
-			run(
-				__( 'Media inserted.', 'stanpress' ),
-				api( '/media/insert', {
-					method: 'POST',
-					data: { url: mediaUrl, source: 'internet-archive' },
-				} ).then( function ( inserted ) {
-					if ( wp.blocks && wp.data ) {
-						var block = wp.blocks.createBlock( 'core/image', {
-							id: inserted.attachment_id,
-							url: inserted.url,
-							sizeSlug: 'full',
-							linkDestination: 'none',
-						} );
-						wp.data.dispatch( 'core/block-editor' ).insertBlocks( block );
-					}
-					setMediaUrl( '' );
-					return inserted;
-				} )
-			).catch( function () {} );
+			// Direct hotlink block, no media-library import: the file stays
+			// wherever the URL points (archive.org for IA media).
+			var filename = mediaUrl.split( '/' ).pop().split( '?' )[ 0 ];
+			var ext = ( filename.split( '.' ).pop() || '' ).toLowerCase();
+			var block = null;
+			if ( wp.blocks ) {
+				if ( [ 'jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg' ].indexOf( ext ) !== -1 ) {
+					block = wp.blocks.createBlock( 'core/image', {
+						url: mediaUrl,
+						alt: '',
+						sizeSlug: 'full',
+						linkDestination: 'none',
+					} );
+				} else if ( [ 'mp4', 'webm', 'ogv', 'mov', 'm4v' ].indexOf( ext ) !== -1 ) {
+					block = wp.blocks.createBlock( 'core/video', { src: mediaUrl } );
+				} else if ( [ 'mp3', 'ogg', 'oga', 'wav', 'flac', 'm4a', 'opus' ].indexOf( ext ) !== -1 ) {
+					block = wp.blocks.createBlock( 'core/audio', { src: mediaUrl } );
+				} else if ( ext === 'pdf' ) {
+					block = wp.blocks.createBlock( 'core/file', {
+						href: mediaUrl,
+						fileName: decodeURIComponent( filename ),
+						textLinkHref: mediaUrl,
+					} );
+				} else {
+					var link = document.createElement( 'a' );
+					link.href = mediaUrl;
+					link.textContent = decodeURIComponent( filename ) || mediaUrl;
+					block = wp.blocks.createBlock( 'core/paragraph', {
+						content: link.outerHTML,
+					} );
+				}
+			}
+			if ( block && wp.data ) {
+				wp.data.dispatch( 'core/block-editor' ).insertBlocks( block );
+				setMediaUrl( '' );
+				setStatus( __( 'Media inserted as a hotlink.', 'stanpress' ) );
+			} else {
+				setStatus( __( 'Could not insert that media here.', 'stanpress' ) );
+			}
 		}
 
 		var profile = config.siteProfile || {};
@@ -251,12 +271,33 @@
 					value: mediaUrl,
 					onChange: setMediaUrl,
 					placeholder: 'https://archive.org/download/…',
-					help: __( 'Registers the file in the media library and inserts it as an image block hotlinking the archive.', 'stanpress' ),
+					help: __( 'Inserts the file as a hotlink block. Nothing is imported into the media library.', 'stanpress' ),
 				} ),
 				el(
 					Button,
 					{ variant: 'secondary', onClick: insertRemoteMedia, disabled: busy || ! mediaUrl },
 					__( 'Insert media', 'stanpress' )
+				),
+				' ',
+				el(
+					Button,
+					{
+						variant: 'primary',
+						disabled: busy,
+						onClick: function () {
+							if ( window.StanPressIaMedia && window.StanPressIaMedia.open ) {
+								window.StanPressIaMedia.open();
+							} else {
+								setStatus( __( 'Internet Archive browser is not loaded in this editor yet — open the media browser from an image block instead.', 'stanpress' ) );
+							}
+						},
+					},
+					__( 'Browse Internet Archive', 'stanpress' )
+				),
+				el(
+					'p',
+					null,
+					__( 'Browse or upload to your Internet Archive account and hotlink it here. Local media stays in the media browser Upload files / Media Library tabs.', 'stanpress' )
 				)
 			),
 			el(

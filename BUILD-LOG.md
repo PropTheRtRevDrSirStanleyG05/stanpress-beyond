@@ -340,3 +340,55 @@
   device APK-install path exists (Pixel 7 Pro commands checked — none
   install apps), so install is manual. Real-device SAF interaction
   still NOT verified until Stanley runs the doc. No release/tag.
+- 2026-12-19 06:01 PST — Stanley: "The WordPress media browser should
+  also be able to hook into your Internet Archive Account so you can
+  easily hotlink already uploaded media without reuploading it";
+  06:05 clarification: local media tabs must remain (IA tab additive),
+  and upload-new-to-IA with automatic hotlink insert must work from
+  the media browser too. Implemented core-native, no release/tag:
+  1. WP overlay wp-includes/js/stanpress/ia-media-browser.js enqueued
+     from core on wp_enqueue_media (Gutenberg image/video/audio/
+     gallery/featured, classic Add Media, wp-admin media). Wraps
+     MediaFrame.Select browseRouter/bindHandlers — additive
+     "Internet Archive" router tab; Upload files / Media Library
+     untouched. Gutenberg sidebar gains "Browse Internet Archive";
+     sidebar URL insert is now a direct hotlink block (no attachment).
+  2. Host bridge (src/lib/iaBrowse.ts + EditorScreen listener):
+     postMessage {source:'stanpress-ia-media'}, origin-allowlisted to
+     the Playground loopback 127.0.0.1:5400 (+ booted remote origin in
+     dev). Host makes all IA requests with stored xauth S3 keys; WP
+     receives metadata + public download URLs only — keys never enter
+     WP page/JS/logs/export. Signed-out tab: plain sign-in state +
+     button opening host Media screen.
+  3. Browse own uploads: advancedsearch uploader:"<email>" (titles,
+     search, pagination 24/page); manual-keys-only fallback lists S3
+     buckets. Item view lists files (image/video/audio/pdf/other,
+     format+size, previews), IA bookkeeping hidden with count.
+     CORS verified live 2026-12-19: advancedsearch/metadata send
+     Access-Control-Allow-Origin: * — host-proxy kept anyway for
+     credential custody.
+  4. Insert hotlink only, no upload/import: single-media frames get a
+     selection model with no attachment id -> core/image|video|audio
+     (pdf core/file, other link paragraph) with archive.org/download
+     URL + alt from IA metadata; Copy URL action. Featured-image /
+     gallery are attachment-ID flows in core, so those register a
+     remote-reference attachment (file stays on archive.org).
+  5. Upload new from IA tab: choose/drop file -> bytes cross bridge
+     to host -> suggestIdentifier + iaUpload S3 PUT -> automatic
+     hotlink insert; optional "Also keep a local copy in the Media
+     Library" toggle (default off). Host Media screen upload+hotlink
+     flow unchanged and covered by existing ia tests.
+  Tests: vitest 177/177 (+27 ia-browse: uploader query, search/bucket
+  parsing, file filtering/hotlink encoding, insert descriptors,
+  bridge signed-out/error/no-key-leak, upload-file PUT), tsc clean,
+  vite build OK, assembler 16/16 markers (overlay now 10 files).
+  Live QA scripts/qa-ia-media.mjs PASS (mocked GitHub + archive.org,
+  no real credentials): bundled Playground boot with re-baked overlay,
+  modal shows Upload files + Media Library + Internet Archive tabs
+  together, signed-out state, host xauth sign-in, items/files listed,
+  hotlink core/image inserted with no attachment id, upload-new file
+  PUT to S3 mock and auto-inserted as hotlink. Screenshots
+  qa/ia-media/*.png, evidence qa/ia-media/evidence.json.
+  Limitations: real IA account round-trip still needs Stanley;
+  featured/gallery remote-reference exception as above; classic-editor
+  insert path implemented but QA exercised Gutenberg.

@@ -495,6 +495,13 @@ export async function assemble(args) {
     ['wp-includes/stanpress/rest-routes.php', 'register_rest_route'],
     ['wp-admin/stanpress.php', 'StanPress Beyond'],
     ['wp-includes/js/stanpress/editor-sidebar.js', 'registerPlugin'],
+    ['wp-includes/js/stanpress/editor-sidebar.js', 'Browse Internet Archive'],
+    ['wp-includes/stanpress/class-stanpress.php', 'wp_enqueue_media'],
+    ['wp-includes/stanpress/class-stanpress.php', 'stanpress-ia-media-browser'],
+    ['wp-includes/js/stanpress/ia-media-browser.js', 'Internet Archive'],
+    ['wp-includes/js/stanpress/ia-media-browser.js', 'stanpress-ia-media'],
+    ['wp-includes/js/stanpress/ia-media-browser.js', 'browseRouter'],
+    ['wp-includes/js/stanpress/ia-media-browser.js', 'upload-file'],
   ];
   for (const [rel, needle] of checks) {
     const text = await fs.readFile(path.join(out, ...rel.split('/')), 'utf8');

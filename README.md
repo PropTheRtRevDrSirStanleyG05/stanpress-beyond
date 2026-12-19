@@ -96,7 +96,14 @@ Cargo, and GitHub Actions weekly.
   WordPress Playground, on the patched core described above.
 - **Internet Archive media** — log in with IA **xauth** (your
   archive.org account), upload media to your own IA item, and hotlink
-  it into posts/pages instead of bloating the git repo.
+  it into posts/pages instead of bloating the git repo. The WordPress
+  media browser gains an additive **Internet Archive** tab next to the
+  local Upload files / Media Library tabs: browse/search your already
+  uploaded items and hotlink a file without reuploading or importing
+  it into WordPress, or upload a new file from the tab and have the
+  hotlink inserted automatically (optional local-copy toggle). The
+  host app holds the IA keys and makes the archive.org requests; keys
+  never enter the WordPress page.
 - **BYOK AI** — bring your own key/endpoint: LM Studio, Ollama,
   OpenRouter, Gemini, or any OpenAI-compatible endpoint. Your keys stay
   on your device; no AI is bundled or proxied.

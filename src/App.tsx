@@ -528,6 +528,8 @@ export default function App() {
               pulling={pulling}
               conflict={conflict}
               githubConnected={Boolean(githubUser)}
+              iaSession={iaSession}
+              iaEmail={settings.iaEmail}
               onOpenPush={() => void openPush()}
               onExportZip={() => void exportActiveZip()}
               onExportFolder={() => void exportActiveFolder()}

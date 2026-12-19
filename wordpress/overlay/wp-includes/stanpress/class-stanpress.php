@@ -86,6 +86,7 @@ class StanPress {
 		add_action( 'init', array( __CLASS__, 'register_meta' ) );
 		add_action( 'init', array( __CLASS__, 'maybe_auto_admin' ), 1 );
 		add_action( 'enqueue_block_editor_assets', array( __CLASS__, 'enqueue_editor_assets' ) );
+		add_action( 'wp_enqueue_media', array( __CLASS__, 'enqueue_ia_media_browser' ) );
 		add_action( 'wp_enqueue_scripts', array( __CLASS__, 'enqueue_frontend_injection' ) );
 		add_action( 'wp_footer', array( __CLASS__, 'print_footer_injection' ) );
 		add_filter( 'user_has_cap', array( __CLASS__, 'grant_unfiltered_html' ), 10, 3 );
@@ -459,6 +460,40 @@ class StanPress {
 			wp_enqueue_style( 'stanpress-injection' );
 			wp_add_inline_style( 'stanpress-injection', $injection['css'] );
 		}
+	}
+
+	/**
+	 * Enqueue the Internet Archive media-browser tab from core.
+	 *
+	 * Hooked on wp_enqueue_media, which core fires wherever the media
+	 * modal is loaded (block editor, classic Add Media, wp-admin media
+	 * screens, site editor). The script adds an additive "Internet
+	 * Archive" router tab next to Upload files / Media Library — local
+	 * media tabs are untouched. It talks to the StanPress host over
+	 * postMessage; the host owns the IA session/keys and replies with
+	 * metadata + public hotlink URLs only (see ia-media-browser.js).
+	 */
+	public static function enqueue_ia_media_browser() {
+		if ( wp_script_is( 'stanpress-ia-media-browser', 'enqueued' ) ) {
+			return;
+		}
+		wp_enqueue_script(
+			'stanpress-ia-media-browser',
+			includes_url( 'js/stanpress/ia-media-browser.js' ),
+			array( 'media-views', 'wp-api-fetch', 'wp-i18n' ),
+			self::VERSION,
+			true
+		);
+		wp_add_inline_script(
+			'stanpress-ia-media-browser',
+			'window.StanPressIaConfig = ' . wp_json_encode(
+				array(
+					'version'       => self::VERSION,
+					'restNamespace' => self::REST_NAMESPACE,
+				)
+			) . ';',
+			'before'
+		);
 	}
 
 	/**

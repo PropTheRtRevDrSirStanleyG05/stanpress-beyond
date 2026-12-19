@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { bootPlaygroundAdapter, sortFiles, transformAdapter, type PlaygroundHandle } from './libAdapter';
+import {
+  bootPlaygroundAdapter,
+  sortFiles,
+  transformAdapter,
+  type IaSession,
+  type PlaygroundHandle,
+} from './libAdapter';
+import {
+  handleIaBridgeRequest,
+  isAllowedIaBridgeOrigin,
+  isIaBridgeRequest,
+} from '../lib/iaBrowse';
 import {
   errorMessage,
   isHtmlPage,
@@ -32,6 +43,8 @@ export function EditorScreen({
   pulling,
   conflict,
   githubConnected,
+  iaSession,
+  iaEmail,
   onOpenPush,
   onExportZip,
   onExportFolder,
@@ -48,6 +61,9 @@ export function EditorScreen({
   pulling: boolean;
   conflict: string | null;
   githubConnected: boolean;
+  /** IA account signed in host-side; keys never cross into WordPress. */
+  iaSession: IaSession | null;
+  iaEmail: string;
   onOpenPush: () => void;
   onExportZip: () => void;
   onExportFolder: () => void;
@@ -98,6 +114,46 @@ export function EditorScreen({
       document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
     };
   }, []);
+
+  // Internet Archive media-browser bridge: the WP media modal's
+  // "Internet Archive" tab (core overlay JS) asks the host to list the
+  // signed-in account's uploads/files. The host makes the IA requests
+  // with the stored keys and replies with metadata + public hotlink
+  // URLs only — keys never enter the WordPress page. Only the bundled
+  // Playground loopback origin (or the booted remote's origin in dev)
+  // may talk to this bridge.
+  const iaAccountRef = useRef({ iaSession, iaEmail });
+  iaAccountRef.current = { iaSession, iaEmail };
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      if (!isIaBridgeRequest(event.data)) return;
+      const extraOrigins: string[] = [];
+      const remoteUrl = handleRef.current?.remoteUrl;
+      if (remoteUrl) {
+        try {
+          extraOrigins.push(new URL(remoteUrl).origin);
+        } catch {
+          /* ignore malformed remote URL */
+        }
+      }
+      if (!isAllowedIaBridgeOrigin(event.origin, extraOrigins)) return;
+      const { iaSession: session, iaEmail: email } = iaAccountRef.current;
+      void handleIaBridgeRequest(
+        event.data,
+        // Signed in means a live host session; a remembered email alone
+        // (after Disconnect) must show the sign-in state in the tab.
+        session
+          ? { keys: session.keys, email: email || session.email, screenname: session.keys.screenname }
+          : null,
+        { onOpenMediaScreen: () => onNavigate('media') },
+      ).then((response) => {
+        const target = event.source as Window | null;
+        target?.postMessage(response, event.origin);
+      });
+    }
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [onNavigate]);
 
   // Leaving the Gutenberg tab ends maximized mode (true fullscreen is
   // exited by the browser when its element unmounts).

@@ -1,0 +1,53 @@
+{
+  "pass": true,
+  "checks": {
+    "bundlePatched": true,
+    "gutenbergBooted": true,
+    "localTabsPresent": true,
+    "iaTabPresent": true,
+    "signedOutState": true,
+    "iaSignedInHost": true,
+    "itemsListed": true,
+    "uploadNewSection": true,
+    "filesListed": true,
+    "hotlinkInserted": true,
+    "noAttachmentId": true,
+    "uploadNewInserted": true,
+    "s3PutSeen": true
+  },
+  "iaRequests": [
+    "POST https://archive.org/services/xauthn/?op=login",
+    "GET https://archive.org/advancedsearch.php?q=uploader%3A%22qa%40example.com%22&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=mediatype&fl%5B%5D=publicdate&fl%5B%5D=creator&sort%5B%5D=publicdate+desc&rows=24&page=1&output=json",
+    "GET https://archive.org/advancedsearch.php?q=uploader%3A%22qa%40example.com%22&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=mediatype&fl%5B%5D=publicdate&fl%5B%5D=creator&sort%5B%5D=publicdate+desc&rows=24&page=1&output=json",
+    "GET https://archive.org/services/img/qa-beach-day",
+    "GET https://archive.org/services/img/qa-clip",
+    "GET https://archive.org/metadata/qa-beach-day",
+    "GET https://archive.org/download/qa-beach-day/beach%20photo.jpg",
+    "GET https://archive.org/download/qa-beach-day/beach%20photo.jpg",
+    "GET https://archive.org/download/qa-beach-day/beach%20photo.jpg",
+    "GET https://archive.org/advancedsearch.php?q=uploader%3A%22qa%40example.com%22&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=mediatype&fl%5B%5D=publicdate&fl%5B%5D=creator&sort%5B%5D=publicdate+desc&rows=24&page=1&output=json",
+    "GET https://archive.org/services/img/qa-beach-day",
+    "GET https://archive.org/services/img/qa-clip",
+    "GET https://archive.org/advancedsearch.php?q=uploader%3A%22qa%40example.com%22&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=mediatype&fl%5B%5D=publicdate&fl%5B%5D=creator&sort%5B%5D=publicdate+desc&rows=24&page=1&output=json",
+    "GET https://archive.org/services/img/qa-beach-day",
+    "GET https://archive.org/services/img/qa-clip",
+    "GET https://archive.org/services/img/qa-beach-day",
+    "GET https://archive.org/services/img/qa-clip",
+    "GET https://archive.org/metadata/brand-new-photo",
+    "PUT https://s3.us.archive.org/brand-new-photo/brand%20new%20photo.jpg",
+    "GET https://archive.org/download/brand-new-photo/brand%20new%20photo.jpg",
+    "GET https://archive.org/download/brand-new-photo/brand%20new%20photo.jpg"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [
+    "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector",
+    "Permissions policy violation: unload is not allowed in this document.",
+    "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector",
+    "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector",
+    "Permissions policy violation: unload is not allowed in this document.",
+    "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "error": null,
+  "finishedAt": "2026-12-19T14:16:55.777Z"
+}
