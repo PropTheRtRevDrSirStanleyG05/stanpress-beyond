@@ -76,14 +76,26 @@ jobs:
         if: matrix.platform == 'windows-latest'
         shell: bash
         run: python scripts/gen-icons.py
-      - name: Stage patched WordPress core + Playground client into Tauri resources
+      # Self-hosted Playground bundle, staged into
+      # src-tauri/resources/playground/: built from the pinned Playground
+      # v3.1.71 source, trimmed to PHP 8.5 / WP 7.2 only, with the patched
+      # WP core (assembled above; the stage script accepts that existing
+      # build) baked in. The @wp-playground/client npm package is only
+      # the client API, not the runtime, so it is no longer staged, and
+      # the patched core no longer ships as a separate wordpress/
+      # resource tree. This adds significant build time (a full
+      # Playground website build) to every release job.
+      # No actions/cache step for .cache/playground-src (or the
+      # Playground source tree's node_modules): no latest-stable cache
+      # action version is used anywhere in this repo yet, and action
+      # versions are not invented here — add caching once a verified
+      # version is pinned.
+      - name: Stage self-hosted Playground bundle (patched WP core baked in)
         shell: bash
         run: |
-          mkdir -p src-tauri/resources/wordpress src-tauri/resources/playground/client
-          cp -R wordpress/build/wordpress/. src-tauri/resources/wordpress/
-          cp -R node_modules/@wp-playground/client/. src-tauri/resources/playground/client/
-          test -f src-tauri/resources/wordpress/wp-includes/stanpress/class-stanpress.php
-          test -f src-tauri/resources/playground/client/package.json
+          node scripts/stage-playground.mjs
+          test -f src-tauri/resources/playground/remote.html
+          test -f src-tauri/resources/playground/stanpress-bundle.json
       # tauri-apps/tauri-action v1 (latest stable major, verified 2026-12-18)
       # On a tag push it creates/finds the draft release for that tag and
       # uploads the bundles; on workflow_dispatch tagName/releaseName are
@@ -177,14 +189,26 @@ jobs:
         run: node wordpress/scripts/assemble.mjs
       - name: Generate app icons
         run: python3 scripts/gen-icons.py
-      - name: Stage patched WordPress core + Playground client into Tauri resources
+      # Self-hosted Playground bundle, staged into
+      # src-tauri/resources/playground/: built from the pinned Playground
+      # v3.1.71 source, trimmed to PHP 8.5 / WP 7.2 only, with the patched
+      # WP core (assembled above; the stage script accepts that existing
+      # build) baked in. The @wp-playground/client npm package is only
+      # the client API, not the runtime, so it is no longer staged, and
+      # the patched core no longer ships as a separate wordpress/
+      # resource tree. This adds significant build time (a full
+      # Playground website build) to every release job.
+      # No actions/cache step for .cache/playground-src (or the
+      # Playground source tree's node_modules): no latest-stable cache
+      # action version is used anywhere in this repo yet, and action
+      # versions are not invented here — add caching once a verified
+      # version is pinned.
+      - name: Stage self-hosted Playground bundle (patched WP core baked in)
         shell: bash
         run: |
-          mkdir -p src-tauri/resources/wordpress src-tauri/resources/playground/client
-          cp -R wordpress/build/wordpress/. src-tauri/resources/wordpress/
-          cp -R node_modules/@wp-playground/client/. src-tauri/resources/playground/client/
-          test -f src-tauri/resources/wordpress/wp-includes/stanpress/class-stanpress.php
-          test -f src-tauri/resources/playground/client/package.json
+          node scripts/stage-playground.mjs
+          test -f src-tauri/resources/playground/remote.html
+          test -f src-tauri/resources/playground/stanpress-bundle.json
       - name: Initialise Android project (first run only)
         shell: bash
         run: |

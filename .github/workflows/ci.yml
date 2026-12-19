@@ -119,6 +119,13 @@ jobs:
       # keeps the patchset honest across WordPress updates.
       - name: Assemble patched WordPress and verify patches apply
         run: node wordpress/scripts/assemble.mjs
+      # Lightweight check only: validates the stage-playground script's
+      # pins/inputs (pinned Playground v3.1.71 source, PHP 8.5 / WP 7.2
+      # trim, patched core) without building the full self-hosted
+      # Playground bundle — that website build is heavy and runs in
+      # release.yml instead.
+      - name: Validate Playground staging script (pins/inputs, no build)
+        run: node scripts/stage-playground.mjs --check
       - name: Generate app icons
         run: python3 scripts/gen-icons.py
       - name: Upload assembled WordPress tree
