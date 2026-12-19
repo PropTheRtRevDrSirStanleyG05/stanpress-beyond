@@ -18,22 +18,30 @@ Device Flow is built for apps that can't keep a client secret (desktop
 and mobile apps): you approve sign-in in your browser with a short
 code, and no secret ever ships inside the app.
 
-**One-time setup by the maintainer (creating the OAuth App):**
+**Already registered — no setup needed.** The official **StanPress
+Beyond** GitHub OAuth App is registered with Device Flow enabled, and
+its public Client ID (`Ov23liNmhEnKEPlZhkzi`) is built into the app as
+the default. A client ID is a public identifier, not a secret, and
+Device Flow uses no client secret — so there is nothing to configure
+and no secret shipped in the app. Just sign in (below).
+
+**Advanced / self-hosters — use your own OAuth App instead:** if you
+fork or self-host StanPress Beyond and want sign-ins to run under your
+own app (your name on the GitHub authorization screen, your own
+revocation/rate-limit surface), register one and paste its Client ID
+over the built-in default in the GitHub screen's **OAuth App client
+ID** field (clearing the field restores the built-in default):
 
 1. Go to <https://github.com/settings/developers>.
 2. Click **OAuth Apps → New OAuth App**.
 3. Fill in:
-   - **Application name:** `StanPress Beyond`
-   - **Homepage URL:** the repository URL
-     (`https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond`)
+   - **Application name:** e.g. `StanPress Beyond (your fork)`
+   - **Homepage URL:** your repository URL
    - **Authorization callback URL:** not used by Device Flow; enter the
      homepage URL again (GitHub requires a value).
 4. Click **Register application**.
 5. On the app's settings page, tick **Enable Device Flow** and save.
-6. Copy the **Client ID**. It is a *public* identifier — safe to ship
-   in the app. Put it in the app config (the `githubClientId` /
-   equivalent setting the coordinator finalizes; e.g. a build-time
-   `VITE_GITHUB_CLIENT_ID` or the in-app settings field).
+6. Copy the **Client ID** into the app field above.
 7. **Do not** generate or ship a client secret. Device Flow doesn't use
    one, and a secret embedded in a distributed app is not secret.
 

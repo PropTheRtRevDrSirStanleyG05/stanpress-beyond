@@ -261,3 +261,91 @@ Source: https://docs.github.com/en/rest/guides/using-the-rest-api-to-interact-wi
   and record a locally computed SHA-256 of the zip in the patchset lockfile
   (wordpress.org does not publish a single zip SHA-256 — **UNVERIFIED**; MD5
   per-file API is the documented source).
+
+## 5. Round 2 addendum — LIVE boot of patched core + hub install (2026-12-18)
+
+Route 1 from the task list worked; no fallback needed. Evidence:
+`qa/evidence/results.json`, `qa/evidence/browser-checks.json`,
+screenshots `qa/editor.png`, `qa/editor-stanpress-sidebar.png`,
+`qa/wp-admin-stanpress.png`, `qa/wp-admin-plugins-hub.png`.
+Reproduce: `node scripts/qa-boot.mjs --fresh --hub` (16/16 checks) and
+`node scripts/qa-screenshots.mjs` (6/6 browser checks). QA tooling
+(@wp-playground/cli 3.1.71 + playwright-core/Chromium) lives in
+`qa/tools/` (gitignored); the booted tree is a copy of
+`wordpress/build/wordpress` at `qa/site/wordpress` (gitignored).
+
+### What booted
+
+```
+wp-playground-cli server --port=9417 --php=8.5 --wp=7.2 \
+  --mount-before-install=<patched-tree>:/wordpress \
+  --wordpress-install-mode=install-from-existing-files-if-needed \
+  --login --define-bool STANPRESS_AUTO_ADMIN true \
+  --blueprint=qa/blueprint.json --workers=2
+```
+
+Fresh install serving HTTP after ~30 s (10–14 s on an installed site).
+Blueprint: `login`, `setSiteOptions`, `runPHP` permalink flush, plus
+the hub `installPlugin` step. Verified live at http://127.0.0.1:9417:
+
+- **(a) Gutenberg** `/wp-admin/post-new.php?post_type=page` renders the
+  block editor (headless Chromium screenshot; pattern-chooser modal on
+  first open).
+- **(b) StanPress sidebar** toggle present in the editor header; panel
+  opens with Static site / Media (Internet Archive) / Site CSS-JS
+  sections. Script `stanpress-editor-sidebar` + `StanPressConfig`
+  enqueued in editor HTML; JS served from
+  `/wp-includes/js/stanpress/editor-sidebar.js`.
+- **(c) REST** `GET /wp-json/stanpress/v1/health` →
+  `{"stanpress_version":"0.1.0","wordpress_version":"7.2","php_version":"8.5.13","rest_namespace":"stanpress/v1",...}`;
+  namespace listed in REST index; `/pages` and `/site-profile` respond.
+  Cookie auth **without** `X-WP-Nonce` → `401 rest_forbidden` (core
+  resets the user; the host app must harvest `wpApiSettings.nonce` from
+  the editor page, like wp-api-fetch). No public routes.
+- **(d) wp-admin** native StanPress screen renders (menu item under
+  Dashboard, patch 0002; profile/injection/pages/outbox sections).
+- **(e) Hub install**: real wordpress.org plugin **Disable Comments
+  2.9.3** fetched from
+  `https://downloads.wordpress.org/plugin/disable-comments.2.9.3.zip`
+  via the exact `installPlugin` step shape `src/lib/hub.ts` builds;
+  `/wp/v2/plugins` reports `status:"active"`, files on disk under
+  `wp-content/plugins/disable-comments`, listed in wp-admin Plugins.
+
+### Bugs found in round-1 code (fixed in `src/lib/playground.ts`)
+
+1. Blueprint steps `installSqliteIntegration` and `installWordPress`
+   **do not exist** in @wp-playground/blueprints 3.1.71 (schema-checked:
+   install + SQLite are runtime concerns via `wordpressInstallMode`).
+   Removed; blueprint now schema-validates
+   (`validateBlueprintDeclaration` passes for default + patched-zip).
+2. `phpExtensionBundles: ["kitchen-sink"]` is deprecated/no-op in
+   3.1.71. Removed.
+3. `buildClientOptions` emitted `storage: "opfs"`, which
+   `startPlaygroundWeb` does not accept in 3.1.71 — persistence would
+   have silently not happened. Now emits an OPFS `mounts` descriptor at
+   `/wordpress` + `wordpressInstallMode`, with a `hasPersistedSite`
+   flag flipping sync direction/install mode for later launches.
+4. `STANPRESS_AUTO_ADMIN` was never defined by the app blueprint.
+   Now defined via `defineWpConfigConsts` step.
+5. Version defaults were `latest`/`latest`; pinned to PHP 8.5 /
+   WP 7.2 (the patchset's upstream + proven runtime) so stock core
+   cannot drift ahead of the patched tree.
+
+### Notes / blockers
+
+- The browser self-hosted bundle route (shipping mechanism) is still
+  unbuilt; what is proven is the same patched tree + blueprint in
+  Playground's Node runtime and in headless Chromium against it. The
+  Tauri WebView origin/service-worker spike (section 1, item 4) remains
+  open.
+- `wordPressZip?: File` exists on the worker-internal
+  `WorkerBootOptions` in client 3.1.71 but is **not** exposed on
+  `StartPlaygroundOptions`; the round-1 "no custom-zip option" finding
+  stands for the public client API.
+- Sandbox quirks: `/tmp` is a 512 MB tmpfs (npm installs ENOSPC there —
+  QA tooling must live under the workspace); external requests from
+  headless Chromium (gravatar, s.w.org) fail via proxy tunnel —
+  environment noise, zero page errors and zero same-origin failures.
+- `--workers=2` works but Playground recommends ≥6; one navigation
+  timeout was seen under editor load. Keep worker count in mind for
+  the desktop runtime.

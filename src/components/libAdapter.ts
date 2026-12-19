@@ -155,7 +155,8 @@ function normaliseSettings(raw: Any): UiSettings {
   const aiRaw = pick(raw, 'ai', 'aiConfig') ?? {};
   const serversRaw: Any[] = Array.isArray(pick(raw, 'mcpServers', 'mcp')) ? pick(raw, 'mcpServers', 'mcp') : [];
   return {
-    githubClientId: str(pick(raw, 'githubClientId', 'clientId')),
+    // Blank/absent saved value means the built-in default OAuth App.
+    githubClientId: str(pick(raw, 'githubClientId', 'clientId')) || DEFAULT_SETTINGS.githubClientId,
     iaEmail: str(pick(raw, 'iaEmail')),
     ai: {
       provider: str(pick(aiRaw, 'provider') ?? pick(raw, 'aiProvider'), base.ai.provider),
@@ -381,13 +382,12 @@ const MAX_PULL_FILE_BYTES = 2_000_000;
 
 export const githubAdapter = {
   async startDeviceFlow(clientId: string): Promise<DeviceFlowStart> {
-    if (!clientId.trim()) {
-      throw new Error('Add your GitHub OAuth App client ID first (GitHub screen) — StanPress ships without one.');
-    }
+    // Blank field = built-in StanPress Beyond OAuth App (public client ID).
+    const effectiveClientId = clientId.trim() || DEFAULT_SETTINGS.githubClientId;
     const client = ghClient('');
     const raw =
-      (await client?.requestDeviceCode?.(clientId.trim())) ??
-      (await client?.startDeviceFlow?.(clientId.trim()));
+      (await client?.requestDeviceCode?.(effectiveClientId)) ??
+      (await client?.startDeviceFlow?.(effectiveClientId));
     if (!raw) throw notReady('GitHub Device Flow');
     const userCode = str(pick(raw, 'userCode', 'user_code'));
     if (!userCode) {
@@ -403,12 +403,13 @@ export const githubAdapter = {
   },
 
   async pollDeviceFlow(clientId: string, deviceCode: string): Promise<DevicePollResult> {
+    const effectiveClientId = clientId.trim() || DEFAULT_SETTINGS.githubClientId;
     const client = ghClient('');
     let raw: Any;
     try {
       raw =
-        (await client?.pollDeviceTokenOnce?.(clientId, deviceCode)) ??
-        (await client?.pollDeviceFlow?.(clientId, deviceCode));
+        (await client?.pollDeviceTokenOnce?.(effectiveClientId, deviceCode)) ??
+        (await client?.pollDeviceFlow?.(effectiveClientId, deviceCode));
     } catch (err) {
       const msg = errorMessage(err);
       if (/authorization_pending/i.test(msg)) return { status: 'pending' };

@@ -8,6 +8,10 @@
  * live in `../lib` and are imported by the adapter.
  */
 
+import { DEFAULT_GITHUB_CLIENT_ID } from '../lib/github';
+
+export { DEFAULT_GITHUB_CLIENT_ID };
+
 export type Screen = 'editor' | 'sites' | 'github' | 'media' | 'ai' | 'settings';
 
 export interface UiSite {
@@ -146,7 +150,7 @@ export const AI_PRESETS: ReadonlyArray<{ id: string; label: string; endpoint: st
 ];
 
 export const DEFAULT_SETTINGS: UiSettings = {
-  githubClientId: '',
+  githubClientId: DEFAULT_GITHUB_CLIENT_ID,
   ai: { provider: 'lmstudio', endpoint: 'http://localhost:1234/v1', model: '', apiKey: '' },
   mcpServers: [],
   iaEmail: '',

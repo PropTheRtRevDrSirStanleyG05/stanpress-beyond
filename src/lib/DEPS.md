@@ -50,5 +50,8 @@ the app shell or dev-only. No React in lib.
 - Tauri commands `mcp_stdio_request {server, payload} -> string` (JSON-RPC
   response line), `mcp_stdio_notify {server, payload}`,
   `mcp_stdio_close {server}` — desktop only.
-- A GitHub OAuth App `client_id` supplied via settings
-  (`AppSettings.githubClientId`); lib never hardcodes one.
+- A GitHub OAuth App `client_id`: the built-in public default
+  `DEFAULT_GITHUB_CLIENT_ID` (registered "StanPress Beyond" app, Device
+  Flow, no secret), overridable via settings
+  (`AppSettings.githubClientId`; blank = built-in default).
+  `resolveGithubClientId()` in `github.ts` applies the override rule.

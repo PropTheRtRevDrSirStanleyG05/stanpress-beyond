@@ -106,6 +106,19 @@ export function buildPushPlan(args: {
 }
 
 // ------------------------------------------------------------- device flow
+/** Public Client ID of the registered "StanPress Beyond" GitHub OAuth App
+ * (Device Flow enabled). A client_id is a public identifier, not a secret:
+ * Device Flow uses no client secret, so this is safe to ship built in.
+ * Users/self-hosters may override it in Settings (Advanced) with the
+ * client ID of their own OAuth App; an empty override means "use this". */
+export const DEFAULT_GITHUB_CLIENT_ID = "Ov23liNmhEnKEPlZhkzi";
+
+/** Effective OAuth client_id: the user's override when non-blank, else the
+ * built-in StanPress Beyond default. */
+export function resolveGithubClientId(override?: string | null): string {
+  const trimmed = override?.trim();
+  return trimmed ? trimmed : DEFAULT_GITHUB_CLIENT_ID;
+}
 export interface DeviceCodeResponse {
   deviceCode: string; userCode: string; verificationUri: string;
   expiresIn: number; interval: number;
@@ -159,8 +172,9 @@ export class GitHubClient {
     return json as T;
   }
 
-  // ---- OAuth Device Flow. client_id comes from user/app config; this
-  // library never hardcodes or invents one.
+  // ---- OAuth Device Flow. Callers pass resolveGithubClientId(settings)
+  // (user override or the built-in public default above); an explicitly
+  // empty client_id is still refused rather than silently substituted.
   async requestDeviceCode(clientId: string, scope = "repo"): Promise<DeviceCodeResponse> {
     if (!clientId) throw new GitHubError("A GitHub OAuth client_id must be configured first.", undefined, "no_client_id");
     const res = await this.fetchFn(`${this.oauthBase}/login/device/code`, {

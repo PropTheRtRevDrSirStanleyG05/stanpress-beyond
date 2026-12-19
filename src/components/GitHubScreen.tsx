@@ -159,7 +159,7 @@ export function GitHubScreen({
           <Field
             label="OAuth App client ID"
             htmlFor="github-client-id"
-            hint="StanPress ships without a client ID. Register your own GitHub OAuth App (Settings → Developer settings → OAuth Apps), enable Device Flow on it, and paste its client ID here. It is stored only on this device."
+            hint="Pre-filled with the built-in StanPress Beyond OAuth App client ID (a public identifier — Device Flow uses no secret). Advanced/self-hosters: paste your own OAuth App client ID to override it, or clear the field to fall back to the built-in default. Stored only on this device."
           >
             <input
               id="github-client-id"
@@ -211,15 +211,15 @@ export function GitHubScreen({
               type="button"
               className="btn btn-primary"
               onClick={() => void startDeviceFlow()}
-              disabled={flowState === 'starting' || !clientId.trim()}
-              title={!clientId.trim() ? 'Add your OAuth App client ID first' : undefined}
+              disabled={flowState === 'starting'}
+              title={!clientId.trim() ? 'Uses the built-in StanPress Beyond OAuth App' : undefined}
             >
               <IconGitHub size={17} />
               {flowState === 'starting' ? 'Starting…' : user ? 'Sign in again' : 'Sign in with GitHub'}
             </button>
           )}
           {!clientId.trim() ? (
-            <p className="field-hint">Add a client ID above to enable Device Flow, or use a personal access token.</p>
+            <p className="field-hint">Field cleared — Device Flow will use the built-in StanPress Beyond OAuth App.</p>
           ) : null}
         </div>
 

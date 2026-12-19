@@ -27,3 +27,15 @@ in wp-admin → Themes / Plugins.
 Installs land in the local instance only. Static export preserves
 theme/plugin asset paths (`wp-content/themes/...`,
 `wp-content/plugins/...`, `wp-includes/...`) in the pushed HTML.
+
+## Live verification (2026-12-18)
+
+Proven end-to-end in Playground's Node runtime with the patched core
+(`node scripts/qa-boot.mjs --fresh --hub`, evidence in `qa/evidence/`):
+the hub API lookup for **Disable Comments** returned version 2.9.3 and
+`https://downloads.wordpress.org/plugin/disable-comments.2.9.3.zip`;
+the `installPlugin` blueprint step built by `hubInstallBlueprintStep`
+installed and activated it in the local instance
+(`/wp/v2/plugins` → `status:"active"`, listed in wp-admin → Plugins,
+screenshot `qa/wp-admin-plugins-hub.png`). Networking was enabled in
+the blueprint (`features.networking`), as hub installs require.

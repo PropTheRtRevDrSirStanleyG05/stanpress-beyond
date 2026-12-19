@@ -1,0 +1,38 @@
+Copying patched tree -> /home/hatch/workspace/stanpress-beyond/qa/site/wordpress
+Hub item: {
+  slug: 'disable-comments',
+  name: 'Disable Comments &#8211; Remove Comments &amp; Stop Spam [Multi-Site Support]',
+  version: '2.9.3',
+  downloadLink: 'https://downloads.wordpress.org/plugin/disable-comments.2.9.3.zip'
+}
+Booting: /home/hatch/workspace/stanpress-beyond/qa/tools/node_modules/.bin/wp-playground-cli server --port=9417 --php=8.5 --wp=7.2 --mount-before-install=/home/hatch/workspace/stanpress-beyond/qa/site/wordpress:/wordpress --wordpress-install-mode=install-from-existing-files-if-needed --login --define-bool STANPRESS_AUTO_ADMIN true --blueprint=/home/hatch/workspace/stanpress-beyond/qa/blueprint.json --workers=2
+[playground] 
+WordPress Playground CLI
+
+[playground] PHP 8.5  WordPress 7.2
+Extensions intl, redis, memcached
+Mount /home/hatch/workspace/stanpress-beyond/qa/site/wordpress → /wordpress
+Blueprint /home/hatch/workspace/stanpress-beyond/qa/blueprint.json
+
+[playground] Worker count (2) is below the recommended threshold (6). Running fewer than 6 workers may increase the likelihood of deadlock due to workers blocking on file locks.
+PASS  boot — Playground serving patched core at http://127.0.0.1:9417 after 30216ms
+[playground] 
+Ready! WordPress is running on http://127.0.0.1:9417 (2 workers)
+
+PASS  rest-nonce-harvested — wpApiSettings nonce in editor HTML: yes
+PASS  rest-health-no-nonce-refused — HTTP 401 {"code":"rest_forbidden","message":"Sorry, you are not allowed to do that.","data":{"status":401}}
+PASS  rest-health — HTTP 200 {"stanpress_version":"0.1.0","wordpress_version":"7.2","php_version":"8.5.13","rest_namespace":"stanpress\/v1","site_url":"http:\/\/127.0.0.1:9417"}
+PASS  rest-health-pretty-permalink — HTTP 200 {"stanpress_version":"0.1.0","wordpress_version":"7.2","php_version":"8.5.13","rest_namespace":"stanpress\/v1","site_url":"http:\/\/127.0.0.1:9417"}
+PASS  rest-index-namespace — namespaces include stanpress/v1: true (6 total)
+PASS  rest-pages — HTTP 200 [{"id":3,"title":"Privacy Policy","slug":"privacy-policy","status":"draft","path":"privacy-policy.html","source_sha":"","modified":"2026-12-19 04:02:47","edit_url":"http:\/\/127.0.0.1:9417\/wp-admin\/
+PASS  rest-site-profile — HTTP 200 {"repo_owner":"","repo_name":"","branch":"main","publish_dir":"","site_title":"","site_url":"","ia_identifier":""}
+PASS  gutenberg-editor — HTTP 200, 591542 bytes, markers: block-editor, wp-edit-post, is-fullscreen-mode
+PASS  stanpress-sidebar-enqueued — sidebar script handle + StanPressConfig in editor HTML: true/true
+PASS  stanpress-sidebar-js-served — HTTP 200, 8521 bytes, registers 'stanpress-sidebar'
+PASS  wp-admin-stanpress-screen — HTTP 200, 65892 bytes
+PASS  wp-admin-stanpress-menu — admin menu links stanpress.php (patch 0002)
+PASS  frontend-home — HTTP 200, 94141 bytes, title: StanPress Beyond
+PASS  hub-plugin-installed-active — disable-comments/disable-comments v2.9.3 status=active
+PASS  hub-plugin-on-disk — qa/site/wordpress/wp-content/plugins/disable-comments exists: true
+
+16/16 checks passed. Evidence: qa/evidence/

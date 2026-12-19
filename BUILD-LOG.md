@@ -21,3 +21,44 @@
 - 2026-12-18 ~19:35 PST — Tauri shell (src-tauri/) done: tauri 2.13.1 + plugins (opener 2.7.3, dialog 2.9.0, fs 2.8.0, http 2.10.0, store 2.5.1, os 2.4.0, shell 2.6.0, process 2.4.0), all deps exact-pinned latest stable. Commands: secret_get/set/delete (OS keyring desktop, app-data 0600 file on Android/fallback), ia_upload_file (streamed PUT s3.us.archive.org, LOW auth, auto-make-bucket, progress events) + ia_sanitize_identifier, mcp_stdio_start/send/stop AND mcp_stdio_request/notify/close (src/lib contract, keyed by server.id, killed on exit), playground_server_start/stop/status (127.0.0.1 ephemeral, COOP/COEP, traversal+symlink guard, ranges), open_external, app_info, pick_file(s). cargo test 24/24 pass (default + --no-default-features), cargo check --all-targets clean. Resources point at src-tauri/resources/{wordpress,playground}/ placeholders because tauri-build fails on missing ../wordpress/build|../playground — CI MUST copy real assets in before bundling (see src-tauri/NOTES.md). Icons are generated placeholders. Contract documented in src-tauri/NOTES.md.
 - 2026-12-18 19:37 PST — Integration: npm install (87 pkgs; EBADENGINE npm>=11.16 warning from @wp-playground/client, node 24.22.1 OK), 51/51 vitest pass (5 files incl. hub 4), tsc --noEmit clean after noUncheckedIndexedAccess fixes + vite-env.d.ts, vite build OK (dist JS 328.8 kB / CSS 17.6 kB), cargo test 24/24 re-verified by coordinator. Release workflow now stages assembled patched core into src-tauri/resources/wordpress before tauri-action. Repo: 88 source files, 2.4 MB excl. node_modules/builds/target.
 - 2026-12-18 19:38 PST — Local git repo initialized, 82 tracked files committed (icons are binary: connector snapshot push is UTF-8-only, so scripts/gen-icons.py regenerates them in CI if absent). GitHub repo creation still blocked on web-UI creation + Muse App selection (connector 403).
+
+## Round 2 — gap ironing (2026-12-18 evening PST, no release/tag)
+
+- Pushed to main: cb10848 (75 files) + workflows 02e2196. CI run #1
+  (50439286537): Frontend PASS (15s), WP patchset PASS (22s), Rust FAIL
+  (2m40s, exit 101). Root cause reproduced locally: icons are binary and
+  absent from the repo, tauri::generate_context! panics without
+  icons/32x32.png. Fix: CI rust job now runs scripts/gen-icons.py first
+  (workflow file change — needs web-UI upload, connector has no
+  workflows permission).
+- OAuth: Client ID Ov23liNmhEnKEPlZhkzi wired as built-in default
+  (overridable). Live device-code request to github.com/login/device/code
+  returned 200 + user code (expires 20:02 PST), one poll =
+  authorization_pending; authorization NOT completed (Stanley's step).
+- LICENSE: full verbatim GPLv2 text (369 lines) under the
+  GPLv2-or-later + Copyright (C) 2026 Stanley Garland header.
+- Icons: real mark (white S + amber chevron, navy rounded square),
+  scripts/gen-icons.py rewritten pure-stdlib SDF renderer, deterministic;
+  all sizes + multi-size .ico regenerated.
+- LIVE Playground boot VERIFIED: patched WP 7.2 in @wp-playground/cli
+  3.1.71 (PHP 8.5.13), 16/16 HTTP checks + 6/6 headless-Chromium checks.
+  Gutenberg loads, StanPress sidebar present, stanpress/v1/health OK,
+  native wp-admin screen renders. Screenshots + evidence in qa/.
+  Playground.ts blueprint bugs fixed (nonexistent steps removed, OPFS
+  mounts, STANPRESS_AUTO_ADMIN, pinned PHP 8.5/WP 7.2).
+- LIVE hub install VERIFIED: Disable Comments 2.9.3 from
+  downloads.wordpress.org via hub.ts installPlugin step; status active.
+- Release workflow audit fixes (local, pending web-UI upload): Android
+  init before signing, correct keystore.properties format + absolute
+  storeFile, scripts/patch-android-signing.py patches generated gradle,
+  debug APK fallback when no signing secrets (unsigned release APK
+  won't install), Playground client staged into resources, Windows
+  python icon step, plain-binary portable exe dropped (ships without
+  resources), cache keys, cargo --locked.
+- Battery after changes: tsc clean, vitest 52/52, vite build OK,
+  cargo test 24/24, patchset assemble + 7/7 markers OK.
+- Remaining: workflow files upload via web UI + CI re-run green +
+  release workflow_dispatch artifacts-only proof (.exe/.apk/.deb/
+  AppImage, NO tag/release); GitHub/IA round-trips need Stanley's
+  authorization (docs/round-trip.md); Android signing secrets;
+  Tauri WebView Playground service-worker/OPFS spike.

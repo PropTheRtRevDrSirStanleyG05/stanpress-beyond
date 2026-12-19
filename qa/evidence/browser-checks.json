@@ -1,0 +1,57 @@
+{
+  "results": [
+    {
+      "name": "browser-editor-loaded",
+      "ok": true,
+      "detail": "editor UI present at http://127.0.0.1:9417/wp-admin/post-new.php?post_type=page"
+    },
+    {
+      "name": "browser-sidebar-button",
+      "ok": true,
+      "detail": "StanPress Beyond sidebar toggle button in editor header"
+    },
+    {
+      "name": "browser-sidebar-panel",
+      "ok": true,
+      "detail": "sidebar panel text includes 'Static site': true"
+    },
+    {
+      "name": "browser-admin-stanpress",
+      "ok": true,
+      "detail": "wp-admin/stanpress.php renders native screen"
+    },
+    {
+      "name": "browser-hub-plugin-listed",
+      "ok": true,
+      "detail": "Disable Comments (hub install) listed in wp-admin Plugins"
+    },
+    {
+      "name": "browser-console-errors",
+      "ok": true,
+      "detail": "pageErrors=0 localFailed=0 externalFailed=16 [https://secure.gravatar.com/avatar/8c9689fb60bd7c4c56112540c064fea2dea8e61c4e527dd53f7adfea094b490b?s=28&d=mm&r=g (net::ERR_TUNNEL_CONNECTION_FAILED) | blob:http://127.0.0.1:9417/3fbfe7b7-4306-4aa9-913a-be9709cb7d3a (net::ERR_ABORTED) | http://127.0.0.1:9417/wp-admin/admin-ajax.php (net::ERR_ABORTED)]"
+    }
+  ],
+  "consoleErrors": [
+    "Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+    "Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+    "Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED"
+  ],
+  "failedRequests": [
+    "https://secure.gravatar.com/avatar/8c9689fb60bd7c4c56112540c064fea2dea8e61c4e527dd53f7adfea094b490b?s=28&d=mm&r=g (net::ERR_TUNNEL_CONNECTION_FAILED)",
+    "blob:http://127.0.0.1:9417/3fbfe7b7-4306-4aa9-913a-be9709cb7d3a (net::ERR_ABORTED)",
+    "http://127.0.0.1:9417/wp-admin/admin-ajax.php (net::ERR_ABORTED)",
+    "http://127.0.0.1:9417/wp-content/themes/ipsum/assets/fonts/inter/inter-var-normal.woff2 (net::ERR_ABORTED)",
+    "http://127.0.0.1:9417/wp-content/themes/ipsum/assets/images/ipsum-portrait-tall.webp (net::ERR_ABORTED)",
+    "http://127.0.0.1:9417/wp-includes/css/dist/block-library/editor.min.css?ver=7.2 (net::ERR_ABORTED)",
+    "http://127.0.0.1:9417/wp-includes/js/dist/vendor/wp-polyfill.min.js?ver=3.15.0 (net::ERR_ABORTED)",
+    "http://127.0.0.1:9417/wp-includes/css/dist/theme/design-tokens.min.css?ver=7.2 (net::ERR_ABORTED)",
+    "http://127.0.0.1:9417/wp-includes/css/dist/base-styles/admin-schemes.min.css?ver=7.2 (net::ERR_ABORTED)",
+    "http://127.0.0.1:9417/wp-includes/css/dist/components/style.min.css?ver=7.2 (net::ERR_ABORTED)",
+    "http://127.0.0.1:9417/wp-includes/css/dist/block-library/style.min.css?ver=7.2 (net::ERR_ABORTED)",
+    "http://127.0.0.1:9417/wp-includes/css/dist/block-editor/content.min.css?ver=7.2 (net::ERR_ABORTED)",
+    "http://127.0.0.1:9417/wp-includes/css/dist/block-library/editor.min.css?ver=7.2 (net::ERR_ABORTED)",
+    "http://127.0.0.1:9417/wp-includes/js/dist/vendor/wp-polyfill.min.js?ver=3.15.0 (net::ERR_ABORTED)",
+    "https://secure.gravatar.com/avatar/8c9689fb60bd7c4c56112540c064fea2dea8e61c4e527dd53f7adfea094b490b?s=28&d=mm&r=g (net::ERR_TUNNEL_CONNECTION_FAILED)",
+    "https://secure.gravatar.com/avatar/8c9689fb60bd7c4c56112540c064fea2dea8e61c4e527dd53f7adfea094b490b?s=28&d=mm&r=g (net::ERR_TUNNEL_CONNECTION_FAILED)"
+  ]
+}

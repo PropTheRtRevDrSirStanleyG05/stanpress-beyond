@@ -1,0 +1,9 @@
+# QA tooling + booted site are large local artifacts; screenshots and
+# evidence summaries are the keepers. Rebuild: see scripts/qa-boot.mjs.
+tools/
+site/
+evidence/tsbuild/
+evidence/cookies.txt
+evidence/server.log
+evidence/serve.log
+blueprint.json

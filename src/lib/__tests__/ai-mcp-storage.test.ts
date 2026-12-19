@@ -165,18 +165,24 @@ describe("storage", () => {
 });
 
 describe("playground blueprint", () => {
-  it("auto-login, pretty permalinks, sqlite, patched core mount", () => {
+  it("auto-admin const, auto-login, pretty permalinks, patched core mount", () => {
     const bp = buildBlueprint({ patchedCoreZipUrl: "https://example.com/core.zip", siteTitle: "Mine" });
     const steps = bp.steps.map((s) => s.step);
-    expect(steps[0]).toBe("unzip");
-    expect(steps).toContain("installSqliteIntegration");
-    expect(steps).toContain("login");
+    // No installWordPress/installSqliteIntegration steps exist in
+    // @wp-playground/blueprints 3.1.71; runtime handles install+SQLite.
+    expect(steps).toEqual(["defineWpConfigConsts", "unzip", "login", "setSiteOptions", "runPHP"]);
+    const consts = bp.steps.find((s) => s.step === "defineWpConfigConsts");
+    expect(consts?.consts).toEqual({ STANPRESS_AUTO_ADMIN: true });
     const php = bp.steps.find((s) => s.step === "runPHP");
     expect(String(php?.code)).toContain("/%postname%/");
-    expect(bp.preferredVersions).toEqual({ php: "latest", wp: "latest" });
+    expect(bp.preferredVersions).toEqual({ php: "8.5", wp: "7.2" });
   });
-  it("client options default to OPFS persistence", () => {
-    expect(buildClientOptions({}).storage).toBe("opfs");
-    expect(buildClientOptions({}, { persist: false }).storage).toBe("none");
+  it("client options default to OPFS mount persistence", () => {
+    const opts = buildClientOptions({});
+    expect(opts.mounts?.[0]).toMatchObject({ mountpoint: "/wordpress", device: { type: "opfs" } });
+    expect(opts.wordpressInstallMode).toBe("download-and-install");
+    expect(buildClientOptions({}, { hasPersistedSite: true }).wordpressInstallMode)
+      .toBe("install-from-existing-files-if-needed");
+    expect(buildClientOptions({}, { persist: false }).mounts).toBeUndefined();
   });
 });

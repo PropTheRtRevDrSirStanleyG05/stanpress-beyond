@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  ConflictError, GitHubClient, buildDiff, buildPushPlan, filterRepos,
-  gitBlobSha, sha1Hex,
+  ConflictError, DEFAULT_GITHUB_CLIENT_ID, GitHubClient, buildDiff,
+  buildPushPlan, filterRepos, gitBlobSha, resolveGithubClientId, sha1Hex,
 } from "../github";
 import type { RepoSummary } from "../types";
 
@@ -61,7 +61,14 @@ describe("device flow", () => {
     expect(calls[0]!.url).toBe("https://github.com/login/device/code");
     expect(calls[0]!.body).toContain("client_id=my-client-id");
   });
-  it("refuses without a client_id (never invents one)", async () => {
+  it("ships the registered StanPress Beyond client ID as the overridable default", () => {
+    expect(DEFAULT_GITHUB_CLIENT_ID).toBe("Ov23liNmhEnKEPlZhkzi");
+    expect(resolveGithubClientId()).toBe(DEFAULT_GITHUB_CLIENT_ID);
+    expect(resolveGithubClientId("")).toBe(DEFAULT_GITHUB_CLIENT_ID);
+    expect(resolveGithubClientId("   ")).toBe(DEFAULT_GITHUB_CLIENT_ID);
+    expect(resolveGithubClientId(" my-own-app ")).toBe("my-own-app");
+  });
+  it("refuses an explicitly empty client_id at the request layer", async () => {
     const gh = new GitHubClient({ fetchFn: mockFetch(() => json({})).fn });
     await expect(gh.requestDeviceCode("")).rejects.toThrow(/client_id/);
   });
