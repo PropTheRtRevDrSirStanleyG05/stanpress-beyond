@@ -79,12 +79,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ci-rust
+      # Icons are binary and not in the repo (connector pushes are
+      # UTF-8-only); tauri::generate_context! fails without them.
+      - name: Generate app icons
+        run: python3 scripts/gen-icons.py
       - name: cargo check
         working-directory: src-tauri
-        run: cargo check --all-targets
+        run: cargo check --all-targets --locked
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test --all-targets
+        run: cargo test --all-targets --locked
       - name: Upload Rust test/build artifacts
         if: always()
         uses: actions/upload-artifact@v7
@@ -114,7 +119,7 @@ jobs:
       # keeps the patchset honest across WordPress updates.
       - name: Assemble patched WordPress and verify patches apply
         run: node wordpress/scripts/assemble.mjs
-      - name: Generate placeholder icons if absent
+      - name: Generate app icons
         run: python3 scripts/gen-icons.py
       - name: Upload assembled WordPress tree
         uses: actions/upload-artifact@v7

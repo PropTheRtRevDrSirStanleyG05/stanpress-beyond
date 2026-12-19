@@ -21,13 +21,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: Windows (NSIS + portable exe)
+          - label: Windows (NSIS installer)
             platform: windows-latest
             args: --bundles nsis
-            # uploadPlainBinary ships the raw .exe next to the NSIS
-            # installer as the portable build. Tauri does not officially
-            # support a portable mode; this is a plain binary copy.
-            uploadPlainBinary: true
+            # No plain-binary/portable exe: it would ship without the
+            # bundled wordpress/ + playground/ resources beside it.
+            uploadPlainBinary: false
           - label: Linux (deb + AppImage)
             platform: ubuntu-latest
             args: --bundles deb,appimage
@@ -63,20 +62,28 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: desktop-${{ matrix.platform }}
       - name: Install frontend dependencies
         shell: bash
         run: |
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
       - name: Assemble patched WordPress (bundled into the app)
         run: node wordpress/scripts/assemble.mjs
-      - name: Generate placeholder icons if absent
+      - name: Generate app icons (Linux)
+        if: matrix.platform == 'ubuntu-latest'
         run: python3 scripts/gen-icons.py
-      - name: Stage patched WordPress core into Tauri resources
+      - name: Generate app icons (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        run: python scripts/gen-icons.py
+      - name: Stage patched WordPress core + Playground client into Tauri resources
         shell: bash
         run: |
-          mkdir -p src-tauri/resources/wordpress
+          mkdir -p src-tauri/resources/wordpress src-tauri/resources/playground/client
           cp -R wordpress/build/wordpress/. src-tauri/resources/wordpress/
+          cp -R node_modules/@wp-playground/client/. src-tauri/resources/playground/client/
           test -f src-tauri/resources/wordpress/wp-includes/stanpress/class-stanpress.php
+          test -f src-tauri/resources/playground/client/package.json
       # tauri-apps/tauri-action v1 (latest stable major, verified 2026-12-18)
       # On a tag push it creates/finds the draft release for that tag and
       # uploads the bundles; on workflow_dispatch tagName/releaseName are
@@ -92,7 +99,7 @@ jobs:
             StanPress Beyond by STANBEYOND — edit static GitHub sites with
             WordPress Playground/Gutenberg in a native Tauri app.
 
-            - Windows: NSIS installer (.exe) + portable .exe
+            - Windows: NSIS installer (.exe)
             - Linux: .deb + AppImage
             - Android: .apk (see signing note in the README)
 
@@ -157,34 +164,36 @@ jobs:
             i686-linux-android \
             x86_64-linux-android
           rustc --version && cargo --version
-          # Tauri's Android build drives cargo-ndk under the hood.
-          cargo install cargo-ndk --locked
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: android
       - name: Install frontend dependencies
         run: |
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
       - name: Assemble patched WordPress (bundled into the app)
         run: node wordpress/scripts/assemble.mjs
-      - name: Generate placeholder icons if absent
+      - name: Generate app icons
         run: python3 scripts/gen-icons.py
-      - name: Stage patched WordPress core into Tauri resources
+      - name: Stage patched WordPress core + Playground client into Tauri resources
         shell: bash
         run: |
-          mkdir -p src-tauri/resources/wordpress
+          mkdir -p src-tauri/resources/wordpress src-tauri/resources/playground/client
           cp -R wordpress/build/wordpress/. src-tauri/resources/wordpress/
+          cp -R node_modules/@wp-playground/client/. src-tauri/resources/playground/client/
           test -f src-tauri/resources/wordpress/wp-includes/stanpress/class-stanpress.php
-      # Signing: a release APK that users can install/upgrade in place
-      # needs a real keystore. Provide these repository secrets to enable
-      # signed builds:
-      #   ANDROID_KEYSTORE_BASE64  - base64 of the .jks/.keystore file
-      #   ANDROID_KEYSTORE_PASSWORD
-      #   ANDROID_KEY_ALIAS
-      #   ANDROID_KEY_PASSWORD
-      # Without them this job still builds an UNSIGNED (or debug-signed,
-      # depending on the generated Gradle config) APK, which is fine for
-      # testing via adb but is NOT a distributable release build.
+          test -f src-tauri/resources/playground/client/package.json
+      - name: Initialise Android project (first run only)
+        shell: bash
+        run: |
+          if [ ! -f src-tauri/gen/android/app/build.gradle.kts ]; then
+            npm run tauri -- android init
+          fi
+      # Signing: a distributable release APK needs a real keystore.
+      # Secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+      # ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD. Without them we build a
+      # DEBUG APK (installable for testing); an unsigned release APK
+      # will not install at all.
       - name: Configure Android signing (if secrets are present)
         shell: bash
         env:
@@ -194,27 +203,28 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            mkdir -p src-tauri/gen/android
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > src-tauri/gen/android/keystore.jks
             cat > src-tauri/gen/android/keystore.properties <<EOF
-          storeFile=keystore.jks
-          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          password=$ANDROID_KEYSTORE_PASSWORD
           keyAlias=$ANDROID_KEY_ALIAS
           keyPassword=$ANDROID_KEY_PASSWORD
+          storeFile=$GITHUB_WORKSPACE/src-tauri/gen/android/keystore.jks
           EOF
+            python3 scripts/patch-android-signing.py
+            echo "signed=true" >> "$GITHUB_ENV"
             echo "Android release signing configured."
           else
-            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret — APK will be unsigned/debug-signed only. See docs/setup.md."
-          fi
-      - name: Initialise Android project (first run only)
-        shell: bash
-        run: |
-          if [ ! -d src-tauri/gen/android ]; then
-            npm run tauri -- android init
+            echo "signed=false" >> "$GITHUB_ENV"
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret — building debug APK. See docs/setup.md."
           fi
       - name: Build APK
         shell: bash
-        run: npm run tauri -- android build --apk
+        run: |
+          if [ "$signed" = "true" ]; then
+            npm run tauri -- android build --apk
+          else
+            npm run tauri -- android build --apk --debug
+          fi
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v7
         with:
