@@ -23,6 +23,8 @@ jobs:
     steps:
       # actions/checkout v7.0.1 (latest stable, verified 2026-12-18)
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # actions/setup-node v7.2.0 (latest stable, verified 2026-12-18)
       - uses: actions/setup-node@v7
         with:
@@ -51,6 +53,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -106,6 +110,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24

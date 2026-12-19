@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read # build jobs never need write; release publish uses GH_TOKEN step-scoped (see checklist)
 
 env:
   CARGO_TERM_COLOR: always
@@ -26,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -56,6 +58,8 @@ jobs:
           retention-days: 7
 
   desktop:
+    permissions:
+      contents: write # tauri-action draft-release upload on tag pushes only
     name: Desktop (${{ matrix.label }})
     needs: playground-bundle
     strategy:
@@ -76,6 +80,8 @@ jobs:
     steps:
       # actions/checkout v7.0.1 (latest stable, verified 2026-12-18)
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # actions/setup-node v7.2.0 (latest stable, verified 2026-12-18)
       - uses: actions/setup-node@v7
         with:
@@ -178,6 +184,8 @@ jobs:
           retention-days: 30
 
   android:
+    permissions:
+      contents: write # draft-release APK upload on tag pushes only
     name: Android (APK)
     runs-on: ubuntu-latest
     # Runs after desktop so that, on a tag push, the draft release already
@@ -187,6 +195,8 @@ jobs:
     if: ${{ !cancelled() }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -288,7 +298,8 @@ jobs:
             echo "Android release signing configured."
           else
             echo "signed=false" >> "$GITHUB_ENV"
-            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret — building debug APK. See docs/setup.md."
+            if [ "$GITHUB_EVENT_NAME" = "push" ]; then echo "::error::Tag release requires ANDROID_KEYSTORE_BASE64 — refusing to publish a debug APK."; exit 1; fi
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret — building debug APK (artifacts only). See docs/setup.md."
           fi
       - name: Build APK
         shell: bash
