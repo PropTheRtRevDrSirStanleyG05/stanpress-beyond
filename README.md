@@ -114,7 +114,11 @@ Cargo, and GitHub Actions weekly.
   auto-applied). No server, no API keys — answers run in the
   visitor's browser, cite their source pages, and decline honestly
   when the site doesn't cover a question. Inactive by default; off =
-  zero export footprint. See [docs/stanpress-ai.md](docs/stanpress-ai.md); port ledger [docs/stanpress-ai-port.md](docs/stanpress-ai-port.md).
+  zero export footprint. Chimera Layers + Pseudo-AI Tier only —
+  GGUF/Seed AI are out of scope by design, so exports stay purely
+  static and GitHub Pages / Cloudflare Pages free-tier compliant
+  (relative paths, `.nojekyll`, every file far under 25 MiB).
+  See [docs/stanpress-ai.md](docs/stanpress-ai.md); port ledger [docs/stanpress-ai-port.md](docs/stanpress-ai-port.md).
 - **BYOK AI** — bring your own key/endpoint: LM Studio, Ollama,
   OpenRouter, Gemini, or any OpenAI-compatible endpoint. Your keys stay
   on your device; no cloud AI is proxied (the optional on-device StanPress AI plugin above is separate).

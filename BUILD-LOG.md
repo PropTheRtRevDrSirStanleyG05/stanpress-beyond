@@ -511,3 +511,21 @@
   WASM evaluated: no toolchain on VM, DIM=32 JS already sub-ms,
   f32 parity via Float32Array — stay JS (docs/stanpress-ai-port.md).
   Plugin 0.2.0. No release/tag.
+- 2026-12-19 — StanPress AI port: everything pending fixed (plugin
+  0.3.0). Four lazy modules added: kb 142,523 B (all 29 pseudo_kb
+  tables / 2,452 entries, generated), fluency 205,580 B (57-intent
+  router, conversational+deep_answer, long-form, PCFG/FST, codegen),
+  symbolic 176,597 B (IR/FM/e-graph/CEGIS/ATN/AIML/CBR, symbolic2,
+  paradigms, abstract, everywhere, structured, code2, math2 rest,
+  sweep-reason rest, equality/formal/foundations, more-reasoning,
+  more-symbolic, Bayes sampling), ml 504,841 B (sweep ML/NLP,
+  more-ML, tools/MCP seams, multimodal+PNM/BMP, entity graph, brain
+  extras, hypernet-128, corpus scoring, JEPA + bounded in-browser
+  training, mixer backwards FD-checked, KEIMBRN1 brain persistence
+  IndexedDB). Core 55,657 B routes KB/fluency/symbolic/ML lazily;
+  export ships all modules + .nojekyll, relative/subpath-safe.
+  Stanley scope: GGUF/Seed AI out of scope by design (Chimera Layers
+  + Pseudo-AI Tier only, GitHub/Cloudflare Pages free-tier ToS).
+  vitest 411/411, tsc clean, vite build OK, assembler 32/32 markers,
+  QA PASS under /project-subpath/ (chat/citation/decline/math/MC/KB
+  fact/symbolic/widget, 0 page errors). No release/tag.

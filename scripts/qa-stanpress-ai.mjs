@@ -48,8 +48,14 @@ for (const [path, content] of Object.entries(pages)) {
   writeFileSync(join(SITE, path), content);
 }
 writeFileSync(join(SITE, "stanpress-ai/stanpress-ai.js"), engine);
+const moduleBytes = {};
+for (const name of ["stanpress-ai-reason.js", "stanpress-ai-kb.js",
+  "stanpress-ai-fluency.js", "stanpress-ai-symbolic.js", "stanpress-ai-ml.js"]) {
+  const src = readFileSync(join(root, "wordpress/plugins/stanpress-ai/assets", name), "utf8");
+  writeFileSync(join(SITE, "stanpress-ai", name), src);
+  moduleBytes[name] = Buffer.byteLength(src);
+}
 const reason = readFileSync(join(root, "wordpress/plugins/stanpress-ai/assets/stanpress-ai-reason.js"), "utf8");
-writeFileSync(join(SITE, "stanpress-ai/stanpress-ai-reason.js"), reason);
 writeFileSync(join(SITE, "stanpress-ai/knowledge.json"), JSON.stringify(index));
 writeFileSync(join(SITE, "ai-chat.html"), `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Ask AI — TreganFilms</title></head>
 <body><h1>Ask AI about TreganFilms</h1><div data-stanpress-ai-chat></div>
@@ -58,12 +64,14 @@ writeFileSync(join(SITE, "ai-chat.html"), `<!DOCTYPE html><html><head><meta char
 const sizes = {
   engineBytes: Buffer.byteLength(engine),
   reasonBytes: Buffer.byteLength(reason),
+  moduleBytes,
   knowledgeBytes: Buffer.byteLength(JSON.stringify(index)),
   chunks: index.chunks.length,
 };
 
 const server = createServer((req, res) => {
-  const path = decodeURIComponent(new URL(req.url, "http://x").pathname).replace(/^\//, "") || "index.html";
+  const path = decodeURIComponent(new URL(req.url, "http://x").pathname)
+    .replace(/^\/project-subpath\//, "").replace(/^\//, "") || "index.html";
   try {
     const body = readFileSync(join(SITE, path));
     res.writeHead(200, { "Content-Type": (path.endsWith(".json") ? "application/json" : path.endsWith(".js") ? "text/javascript" : "text/html") + "; charset=utf-8" });
@@ -73,7 +81,7 @@ const server = createServer((req, res) => {
   }
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const base = `http://127.0.0.1:${server.address().port}`;
+const base = `http://127.0.0.1:${server.address().port}/project-subpath`;
 
 const evidence = { pass: false, sizes, checks: {}, pageErrors: [] };
 let browser;
@@ -121,6 +129,19 @@ try {
   await page.waitForFunction(() =>
     document.querySelector(".spai-log")?.textContent?.includes("Answer: (A)"));
   evidence.checks.mcSolver = true;
+  // KB fact tables (lazy module) under subpath.
+  await page.fill(".spai-input", "What is the capital of France?");
+  await page.click(".spai-btn");
+  await page.waitForFunction(() =>
+    document.querySelector(".spai-log")?.textContent?.toLowerCase().includes("paris"));
+  evidence.checks.kbFactViaLazyModule = true;
+  // Symbolic payload (lazy module) under subpath.
+  await page.fill(".spai-input", "sat: (a or b) and (not a)");
+  await page.click(".spai-btn");
+  await page.waitForFunction(() =>
+    document.querySelector(".spai-log")?.textContent?.includes("sat:"));
+  evidence.checks.symbolicViaLazyModule = true;
+  evidence.checks.subpathServing = true;
   await page.screenshot({ path: join(OUT, "ai-chat-page.png") });
 
   // Per-page widget: summarize this page.

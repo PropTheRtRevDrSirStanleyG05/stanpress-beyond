@@ -5,8 +5,9 @@ Faithful-port ledger for Synthexis KeimKern Studio (MIT, Stanley Garland)
 `c341b36` (136 Rust files in `src/`, ~210k lines; brain CPU-reference
 math lives in `gpu_pseudo.rs` ll.199–450, delegated to by
 `pseudo_brain.rs`). Status: **ported** (same formulas/constants, parity
-tests), **partial** (subset ported), **pending** (portable, not yet),
-**native-only** (GPU/GGUF/filesystem/threads as written).
+tests), **partial** (subset ported), **out of scope by design** (Stanley 2026-12-19: GGUF + Seed AI are
+NOT being added — only Chimera Layers + Pseudo-AI Tier, client-side,
+for free GitHub Pages / Cloudflare Pages ToS support).
 
 Parity notes: Rust brain/Chimera math is `f32`; JS uses Float32Array +
 `Math.fround` at storage points (tests use Rust tolerances 1e-3–5e-3).
@@ -26,86 +27,104 @@ are replicated where noted.
 | JEPA-MCTS UCB search (caller value fn) | pseudo_brain.rs JepaMcts | ported 2026-12-19 | core |
 | Active-inference ensemble uncertainty/action | pseudo_brain.rs | ported 2026-12-19 | core |
 | Confidence Calibration bins + ECE | pseudo_brain.rs:740 | ported 2026-12-19 | core |
-| CentralExecutive process() bottleneck | pseudo_brain.rs | partial (process ported; finalize candidate-vary pending fluency) | core |
-| Widening, predictive coding, teacher distiller, negative memory, RSI, skill graph, MapElites, denoising rewrite, discourse/style/coreference, protected spans | pseudo_brain.rs | pending | — |
-| Brain state save/load KEIMBRN1 | pseudo_brain.rs | pending (browser: IndexedDB) | — |
-| Gated DeltaNet state step S'=αS(I−βkkᵀ)+βvkᵀ | gated_delta.rs | ported 2026-12-19 (state step; mixer fwd/bwd pending) | reason |
-| ROSA suffix-automaton indices | rosa.rs | ported 2026-12-19 (SAM indices; adapter grads pending) | reason |
-| State Matrix mixer forward | state_matrix.rs | ported 2026-12-19 (forward; BPTT pending) | reason |
-| SuLoRA adapter forward | sulora.rs | ported 2026-12-19 (forward; backward pending) | reason |
+| CentralExecutive process() bottleneck | pseudo_brain.rs | ported (process + finalize candidate-vary via fluency Voice) | core/ml |
+| Widening, predictive coding, teacher distiller, negative memory, RSI, skill graph, MapElites, denoising rewrite, discourse/style/coreference, protected spans | pseudo_brain.rs | ported 2026-12-19 | ml |
+| Brain state save/load KEIMBRN1 | pseudo_brain.rs | ported 2026-12-19 (byte-compatible + IndexedDB/localStorage BrainStore, on-device only) | ml |
+| Gated DeltaNet state step S'=αS(I−βkkᵀ)+βvkᵀ | gated_delta.rs | ported 2026-12-19 (state step + mixer fwd/bwd, FD-checked) | reason |
+| ROSA suffix-automaton indices | rosa.rs | ported 2026-12-19 (SAM indices + adapter grads, FD-checked) | reason |
+| State Matrix mixer forward | state_matrix.rs | ported 2026-12-19 (forward + BPTT, FD-checked) | reason |
+| SuLoRA adapter forward | sulora.rs | ported 2026-12-19 (forward + backward, FD-checked) | reason |
 | Rule-110 CA reservoir | reservoir.rs | ported 2026-12-19 | reason |
-| LIV / TTT-E2E hidden state / seeded Chimera recurrence | ttt_*.rs, keimkern.rs, architecture.rs | native-only (seeded weights) | — |
-| JEPA latent predictor / SIGReg / StatePredictor | jepa.rs, jepa_bridge.rs, gpu_jepa.rs | pending (CPU math portable; training native) | — |
-| Specialist hypernet mix DIM=128 | pseudo_hypernet.rs | pending | — |
-| Symbolic2 (ontology, MegaHAL, symbolic TTT/JEPA, FF-DEQ) | pseudo_symbolic2.rs | pending | — |
-| Paradigms spikes (dynamics/memory/planning/training) | paradigms_*.rs | pending (research ablations) | — |
+| LIV / TTT-E2E hidden state / seeded Chimera recurrence | ttt_*.rs, keimkern.rs, architecture.rs | out of scope by design (Seed AI / seeded weights not added) | — |
+| JEPA latent predictor / SIGReg / StatePredictor | jepa.rs, jepa_bridge.rs, gpu_jepa.rs | ported 2026-12-19 (CPU math + bounded in-browser training on knowledge pack, caps 2000 updates/32 batch) | ml |
+| Specialist hypernet mix DIM=128 | pseudo_hypernet.rs | ported 2026-12-19 | ml |
+| Symbolic2 (ontology, MegaHAL, symbolic TTT/JEPA, FF-DEQ) | pseudo_symbolic2.rs | ported 2026-12-19 | symbolic |
+| Paradigms spikes (dynamics/memory/planning/training) | paradigms_*.rs | ported 2026-12-19 (CPU math cores, labelled research ablations) | symbolic |
 
 ## Pseudo-AI answering
 
 | Mechanism | Rust source | Status | JS home |
 |---|---|---|---|
 | BM25 k1=1.5 b=0.75 + idf | pseudo_ai.rs | ported | core |
-| Corpus BM25 k1=1.2 b=0.45, title 2×, MC bonus [-1,3], fact_answer | pseudo_corpus.rs | partial (MC bonus + fact thresholds ported over site KB; SimpleWiki corpus not bundled) | core |
+| Corpus BM25 k1=1.2 b=0.45, title 2×, MC bonus [-1,3], fact_answer | pseudo_corpus.rs | ported over knowledge pack (SimpleWiki corpus itself not bundled — site knowledge pack replaces it) | core/ml |
 | grammar_fix, Damerau-Levenshtein spell | pseudo_ai.rs | ported | core |
 | LZ77 lz_len + NCD (window 4096) | pseudo_ai.rs | ported 2026-12-19 | core |
 | ID3 decision tree + NCD classification | pseudo_ai.rs | ported 2026-12-19 | core |
 | Extractive QA typed span (who/when/how-many/where) | conversational.rs | ported 2026-12-19 | core |
-| Extractive summary (mean-TF) | conversational.rs | partial (core summarize = TF+HDC+CfC variant) | core |
+| Extractive summary (mean-TF) | conversational.rs | ported (core TF+HDC+CfC variant + fluency long-form) | core/fluency |
 | Self-consistency parse/extract/vote | pseudo_self_consistency.rs | ported 2026-12-19 | core |
-| MC ensemble ballots / entailment / boolq / WiC / tracking | pseudo_structured.rs | partial (MC via corpus bonus + vote; rest pending) | core/reason |
-| KB fact_answer/kb_bonus/commonsense_bonus tables | pseudo_kb.rs (2,887 lines of tables) | pending (table bundle size) | — |
-| Math word-problem solver (23 handlers) | pseudo_math2.rs | partial (arithmetic/percent/fraction/ratio/sequence/combinatorics/unit subset) | reason |
-| Python code-body synthesis templates | pseudo_code2.rs, pseudo_structured.rs | pending | — |
-| Intent classifier HDC-512 + NCD, sentiment, topic, forms, Markov, retrieval dialogue | conversational.rs | pending | — |
-| Natural-intent router (56 intents) | natural_intent.rs | pending | — |
-| Fluency vary/compose/Markov/fuzzy-intent | pseudo_fluency.rs | pending | — |
-| Long-form/opinion/multihop/factuality/critique | pseudo_longform.rs | pending (multihop BFS in reason graph) | — |
-| PCFG/FST generation | pseudo_generation.rs | pending | — |
-| Interval abstract interpretation | pseudo_abstract.rs | pending | — |
-| Everywhere surfaces/fact store/route_cheapest/dedupe | pseudo_everywhere.rs | pending | — |
-| IR/FM-index/random-indexing/e-graph/CEGIS/ATN/AIML/CBR/gate | pseudo_ir.rs | pending (gate formula documented) | — |
-| Disk n-gram corpus index | corpus_index.rs | native-only (filesystem) | — |
+| MC ensemble ballots / entailment / boolq / WiC / tracking | pseudo_structured.rs | ported 2026-12-19 | core/symbolic |
+| KB fact_answer/kb_bonus/commonsense_bonus tables | pseudo_kb.rs (2,887 lines) | ported 2026-12-19 (all 29 tables, 2,452 entries, generated by scripts/gen-stanpress-ai-kb.mjs) | kb |
+| Math word-problem solver (23 handlers) | pseudo_math2.rs | ported 2026-12-19 (reason subset + symbolic numericTarget2Extra remainder) | reason/symbolic |
+| Python code-body synthesis templates | pseudo_code2.rs, pseudo_structured.rs, pseudo_longform.rs | ported 2026-12-19 (~90 code2 templates + 22 longform templates × py/rs/js) | symbolic/fluency |
+| Intent classifier HDC-512 + NCD, sentiment, topic, forms, Markov, retrieval dialogue, deep_answer | conversational.rs | ported 2026-12-19 | fluency |
+| Natural-intent router (57 intents in Rust) | natural_intent.rs | ported 2026-12-19 | fluency |
+| Fluency vary/compose/Markov/fuzzy-intent | pseudo_fluency.rs | ported 2026-12-19 | fluency |
+| Long-form/opinion/multihop/factuality/critique | pseudo_longform.rs | ported 2026-12-19 | fluency |
+| PCFG/FST generation | pseudo_generation.rs | ported 2026-12-19 | fluency |
+| Interval abstract interpretation | pseudo_abstract.rs | ported 2026-12-19 | symbolic |
+| Everywhere surfaces/fact store/route_cheapest/dedupe | pseudo_everywhere.rs | ported 2026-12-19 (client-side parts) | symbolic |
+| IR/FM-index/random-indexing/e-graph/CEGIS/ATN/AIML/CBR/gate | pseudo_ir.rs | ported 2026-12-19 (mmap zero-copy view has no browser equivalent; in-memory bytes()/parse() round-trip) | symbolic |
+| Disk n-gram corpus index | corpus_index.rs | out of scope by design (filesystem corpus; knowledge pack replaces it) | — |
 
 ## Symbolic / reasoning / ML sweeps
 
 | Mechanism | Rust source | Status | JS home |
 |---|---|---|---|
 | Dung grounded extension | pseudo_sweep_reason.rs | ported 2026-12-19 | reason |
-| AGM belief revision | pseudo_sweep_reason.rs | pending | — |
+| AGM belief revision | pseudo_sweep_reason.rs | ported 2026-12-19 | symbolic |
 | d-separation (Bayes-ball) | pseudo_sweep_reason.rs | ported 2026-12-19 | reason |
-| Linear SCM do/counterfactual | pseudo_sweep_reason.rs | pending | — |
+| Linear SCM do/counterfactual | pseudo_sweep_reason.rs | ported 2026-12-19 | symbolic |
 | Nash 2×2 pure+mixed, Shapley exact | pseudo_sweep_reason.rs | ported 2026-12-19 | reason |
-| Vote/stable-matching/Vickrey/fair division | pseudo_sweep_reason.rs | pending | — |
-| Graph: Dijkstra, BFS/PageRank, SCC | pseudo_sweep_reason.rs, pseudo_more_ml.rs | partial (Dijkstra/PageRank/SCC ported; Dinic/Hungarian/centrality/coloring/clique/cover pending) | reason |
-| Exact Bayes net enumeration | pseudo_bayes.rs | ported 2026-12-19 (small nets; sampling pending) | reason |
+| Vote/stable-matching/Vickrey/fair division | pseudo_sweep_reason.rs | ported 2026-12-19 | symbolic |
+| Graph: Dijkstra, BFS/PageRank, SCC | pseudo_sweep_reason.rs, pseudo_more_ml.rs | ported 2026-12-19 (incl. Dinic/Hungarian/centrality/coloring/clique/cover) | reason |
+| Exact Bayes net enumeration | pseudo_bayes.rs | ported 2026-12-19 (exact + likelihood-weighting sampling) | reason |
 | CSP AC-3 + MRV | pseudo_csp.rs | ported 2026-12-19 | reason |
-| Congruence closure, STRIPS/CTL, CYK/DFA/Petri/RREF/flow/MSF | pseudo_equality/formal/foundations.rs | pending | — |
-| HMM/MDP/knapsack/assignment/QM/Dijkstra/alignment/LP/hull/Datalog | pseudo_more_reasoning.rs | partial (Dijkstra ported) | reason |
-| SAT/WalkSAT/SMT/minimax/expert/SQL/music/chemistry | pseudo_more_symbolic.rs | pending | — |
+| Congruence closure, STRIPS/CTL, CYK/DFA/Petri/RREF/flow/MSF | pseudo_equality/formal/foundations.rs | ported 2026-12-19 | symbolic |
+| HMM/MDP/knapsack/assignment/QM/Dijkstra/alignment/LP/hull/Datalog | pseudo_more_reasoning.rs | ported 2026-12-19 | symbolic |
+| SAT/WalkSAT/SMT/minimax/expert/SQL/music/chemistry | pseudo_more_symbolic.rs | ported 2026-12-19 | symbolic |
 | Sketches: Bloom, Count-Min, HyperLogLog, MinHash | pseudo_sweep_ml.rs | ported 2026-12-19 | reason |
-| Classical ML classifiers/clustering/kernels/HMM/Kalman/bandits/optimizers/signal FFT | pseudo_sweep_ml.rs (45 mechanisms) | pending | — |
-| Anomaly/forecast/CF/language-id/LDA/kmeans/PCA/PPM | pseudo_more_ml.rs | partial (PageRank ported) | reason |
-| NLP sweep (stem/readability/POS/NER/NLI/…) | pseudo_sweep_nlp.rs | pending | — |
-| Tool routing / web summary / credibility | pseudo_tools.rs | pending (no server fetch in static page) | — |
-| Multimodal-lite image/audio/table/chart | pseudo_multimodal.rs, pseudo_more_media.rs | pending (browser File/canvas seams) | — |
-| Entity/event graph with conflicts | entity_graph.rs | pending | — |
-| Quantization calibration GPTQ/AWQ/LoRA-residual | calibration.rs | native-only for static sites (seedification tooling) | — |
+| Classical ML classifiers/clustering/kernels/HMM/Kalman/bandits/optimizers/signal FFT | pseudo_sweep_ml.rs (45 mechanisms) | ported 2026-12-19 incl. answer() dispatcher | ml |
+| Anomaly/forecast/CF/language-id/LDA/kmeans/PCA/PPM | pseudo_more_ml.rs | ported 2026-12-19 | ml |
+| NLP sweep (stem/readability/POS/NER/NLI/…) | pseudo_sweep_nlp.rs | ported 2026-12-19 incl. dispatcher | ml |
+| Tool routing / credibility / MCP catalog+api seams | pseudo_tools.rs | ported 2026-12-19 client-side (fetch_and_summarize excluded by design: no server fetch on static hosting; host owns transport) | ml |
+| Multimodal-lite image/audio/table/chart | pseudo_multimodal.rs, pseudo_more_media.rs | ported 2026-12-19 incl. dispatcher + PNM/BMP decode (PNG/JPEG via browser decoder seam) | ml |
+| Entity/event graph with conflicts | entity_graph.rs | ported 2026-12-19 (KEIMGR1+CRC32) | ml |
+| Quantization calibration GPTQ/AWQ/LoRA-residual | calibration.rs | out of scope by design (seedification tooling) | — |
 
-## Native-only (not portable to a static page as written)
+## Out of scope by design (Stanley, 2026-12-19)
 
-GGUF runtime/dequant, seedify family, GPU kernels (`gpu_*.rs`), native
-low-bit/BitNet runners, training, conductor/cluster, MCP/API servers,
-Android picker, OTA/update, library tiering, sandbox execution, media
-codecs. These need weights, GPU, filesystem or processes a free static
-site does not have; claiming them client-side would be false.
+GGUF and Seed AI from Synthexis are NOT being added. Only the Chimera
+Layers + Pseudo-AI Tier port, client-side, so free static sites keep
+GitHub Pages / Cloudflare Pages ToS support. Out of scope, not gaps:
+GGUF runtime/dequant, seedify family, seeded Chimera weights, GPU
+kernels (`gpu_*.rs`), native low-bit/BitNet runners, model training,
+conductor/cluster, MCP/API servers, Android picker, OTA/update,
+library tiering, sandbox execution, media codecs, disk corpus index,
+quantization/seedification calibration.
+
+## Static-host compliance (GitHub Pages + Cloudflare Pages free tiers)
+
+Purely static files, no server code. Export adds `.nojekyll` (Jekyll
+bypass on GitHub Pages; harmless elsewhere). All AI asset paths are
+lowercase, case-sensitive-safe, and relative: widget/chat script src
+is depth-relative, lazy modules + `knowledge.json` resolve relative
+to the core script URL, so project-pages subpaths
+(`user.github.io/repo/`) and custom domains both work — QA serves the
+fixture under `/project-subpath/` to prove it. Largest single file is
+the lazy ML module (~505 KB raw, ~146 KB gzip), far under Cloudflare
+Pages' 25 MiB per-file limit and GitHub Pages' 100 MB file / ~1 GB
+site guidance; total AI assets ~1.13 MB raw. No symlinks.
 
 ## Module sizes (shipping)
 
-Core `stanpress-ai.js` loads always (defer). `stanpress-ai-reason.js`
-lazy-loads only when a question matches reasoning patterns (math, MC,
-graph, sketches, symbolic payloads) or the editor requests it.
-Exact byte counts are reported in BUILD-LOG per round and asserted in
-tests (`stanpressAiEngineBytes`).
+Core `stanpress-ai.js` (55,657 B) loads always (defer). Lazy modules
+load only when a question needs them: reason 33,555 B (math/MC),
+kb 142,523 B (52,155 gzip; fact tables), fluency 205,580 B
+(intent/conversation/long-form), symbolic 176,597 B (payload
+reasoning), ml 504,841 B (~146 KB gzip; ML/NLP/brain/JEPA/persistence).
+Retrieval-only visitors pay core + knowledge.json only. Sizes asserted
+in tests (`stanpressAiModuleBytes`, 25 MiB static-host ceiling).
 
 ## WASM evaluation (2026-12-19)
 

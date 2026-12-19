@@ -10,6 +10,10 @@
 // Disabled = files returned unchanged (zero footprint).
 import engineSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai.js?raw";
 import reasonSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-reason.js?raw";
+import kbSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-kb.js?raw";
+import fluencySource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-fluency.js?raw";
+import symbolicSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-symbolic.js?raw";
+import mlSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-ml.js?raw";
 import type { LocalSiteFile } from "./localSite";
 
 export interface StanPressAiOptions {
@@ -213,6 +217,21 @@ export function augmentExportWithAi(
     path: `${AI_ASSET_DIR}stanpress-ai-reason.js`,
     content: reasonSource,
   });
+  // Lazy modules: loaded by the core engine only when a question needs
+  // them. All purely static, relative paths — GitHub Pages (project
+  // subpath or custom domain) and Cloudflare Pages free tiers both OK;
+  // every file is far under Cloudflare's 25 MiB per-file limit.
+  for (const [name, content] of [
+    ["stanpress-ai-kb.js", kbSource],
+    ["stanpress-ai-fluency.js", fluencySource],
+    ["stanpress-ai-symbolic.js", symbolicSource],
+    ["stanpress-ai-ml.js", mlSource],
+  ] as const) {
+    byPath.set(`${AI_ASSET_DIR}${name}`, { path: `${AI_ASSET_DIR}${name}`, content });
+  }
+  // GitHub Pages: bypass Jekyll so underscore folders in the site are
+  // served as-is. Harmless on Cloudflare Pages / other static hosts.
+  if (!byPath.has(".nojekyll")) byPath.set(".nojekyll", { path: ".nojekyll", content: "" });
   byPath.set(`${AI_ASSET_DIR}knowledge.json`, {
     path: `${AI_ASSET_DIR}knowledge.json`,
     content: `${JSON.stringify(index)}\n`,
@@ -234,3 +253,17 @@ export const stanpressAiEngineBytes = (): number =>
   new TextEncoder().encode(engineSource).length;
 export const stanpressAiReasonBytes = (): number =>
   new TextEncoder().encode(reasonSource).length;
+export const stanpressAiModuleBytes = (): Record<string, number> => {
+  const enc = new TextEncoder();
+  return {
+    "stanpress-ai.js": enc.encode(engineSource).length,
+    "stanpress-ai-reason.js": enc.encode(reasonSource).length,
+    "stanpress-ai-kb.js": enc.encode(kbSource).length,
+    "stanpress-ai-fluency.js": enc.encode(fluencySource).length,
+    "stanpress-ai-symbolic.js": enc.encode(symbolicSource).length,
+    "stanpress-ai-ml.js": enc.encode(mlSource).length,
+  };
+};
+/** Cloudflare Pages free-tier per-file ceiling (25 MiB); GitHub Pages
+ * allows 100 MB files / ~1 GB sites. Every AI asset must stay under. */
+export const STATIC_HOST_FILE_LIMIT = 25 * 1024 * 1024;

@@ -428,7 +428,13 @@
 		var support = Math.min(1, Math.max(0, 0.5 * coverage + 0.3 * choiceDoc + 0.2 * phrase));
 		var bonus = confidence * (-1 + 4 * support);
 		if (/\b(not|never|except|false|incorrect)\b/.test(norm(question))) bonus *= -0.7;
-		return Math.min(3, Math.max(-1, bonus));
+		bonus = Math.min(3, Math.max(-1, bonus));
+		// pseudo_kb.rs tables (lazy module): fact/commonsense bonuses.
+		if (global.StanPressAIKB) {
+			bonus += global.StanPressAIKB.kbBonus(question, choice) +
+				global.StanPressAIKB.commonsenseBonus(question, choice);
+		}
+		return bonus;
 	};
 	/** MC solver: parse (A)..(D) choices, score by corpus bonus through
 	 * the CfC+DEQ bottleneck (Brain.process), self-consistency vote. */
@@ -468,6 +474,43 @@
 			if (reasoned) {
 				this.brain.process(question, true);
 				return reasoned;
+			}
+		}
+		if (global.StanPressAISymbolic && global.StanPressAISymbolic.answer) {
+			var sym = global.StanPressAISymbolic.answer(question);
+			if (sym) { this.brain.process(question, true);
+				return typeof sym === 'string' ? { answered: true, mechanism: 'symbolic', text: sym, citations: [], confidence: 0.9 } : sym; }
+		}
+		if (global.StanPressAIML) {
+			var mlAns = null;
+			['moreMlAnswer','nlpAnswer','sweepMlAnswer','multimodalAnswer'].forEach(function (fn) {
+				if (!mlAns && global.StanPressAIML[fn]) { try { mlAns = global.StanPressAIML[fn](question); } catch (e) { mlAns = null; } }
+			});
+			if (mlAns) { this.brain.process(question, true);
+				return typeof mlAns === 'string' ? { answered: true, mechanism: 'ml', text: mlAns, citations: [], confidence: 0.85 } : mlAns; }
+		}
+		if (global.StanPressAIKB && global.StanPressAIKB.factAnswer) {
+			var fact = global.StanPressAIKB.factAnswer(question);
+			if (fact) { this.brain.process(question, true);
+				return { answered: true, mechanism: 'kb-fact',
+					text: typeof fact === 'string' ? fact : (fact.text || fact.answer || String(fact)),
+					citations: [], confidence: 0.92 }; }
+		}
+		if (global.StanPressAIFluency) {
+			var fl = global.StanPressAIFluency;
+			if (/\b(write|compose|essay|article|explain in detail|long[- ]form|opinion)\b/i.test(question) && fl.composeLongForm) {
+				var lf = fl.composeLongForm(question, this.chunks || []);
+				if (lf) { this.brain.process(question, true);
+					return { answered: true, mechanism: 'longform',
+						text: typeof lf === 'string' ? lf : lf.text, citations: (lf && lf.citations) || [], confidence: 0.7 }; }
+			}
+			if (fl.answerConversational) {
+				var conv = fl.answerConversational(question, []);
+				if (conv && conv.text && conv.confidence >= 0.6) {
+					this.brain.process(question, true);
+					return { answered: true, mechanism: 'conversational', text: conv.text,
+						citations: [], confidence: conv.confidence };
+				}
 			}
 		}
 		if (parseableAnswerKind(question) === 'multiple-choice' ||
@@ -1251,25 +1294,40 @@
 	 * inlined for file://), then mount chat page and/or widget per
 	 * data attributes: <div data-stanpress-ai-chat>, body[data-stanpress-ai-widget].
 	 */
-	var reasonLoading = null;
-	/** Lazy-load stanpress-ai-reason.js only for reasoning-shaped
-	 * questions (math, dung:/dsep: payloads); retrieval never pays. */
-	function ensureReasonModule(question) {
-		if (global.StanPressAIReason) return Promise.resolve(true);
-		if (!/(\d\s*[-+*/%^]\s*\d|%\s+of|\bof\s+\d|choose\s+\d|dung:|dsep:|consecutive|together|\bkm\b|\bc to f\b)/i
-			.test(question)) return Promise.resolve(false);
+	var moduleLoading = {};
+	function loadModule(file, globalName) {
+		if (global[globalName]) return Promise.resolve(true);
 		if (typeof document === 'undefined') return Promise.resolve(false);
-		if (!reasonLoading) {
-			reasonLoading = new Promise(function (resolve) {
+		if (!moduleLoading[file]) {
+			moduleLoading[file] = new Promise(function (resolve) {
 				var script = document.createElement('script');
-				script.src = scriptBase() + 'stanpress-ai-reason.js';
+				script.src = scriptBase() + file;
 				script.onload = function () { resolve(true); };
 				script.onerror = function () { resolve(false); };
 				document.head.appendChild(script);
 			});
 		}
-		return reasonLoading;
+		return moduleLoading[file];
 	}
+	/** Lazy-load only the modules a question needs; retrieval-only
+	 * visitors never pay for KB/fluency/symbolic/ML tables. Paths are
+	 * relative to this script, so GitHub Pages project subpaths and
+	 * Cloudflare Pages custom domains both resolve. */
+	function ensureModules(question) {
+		var jobs = [];
+		var q = String(question || '');
+		if (/(\d\s*[-+*/%^]\s*\d|%\s+of|\bof\s+\d|choose\s+\d|dung:|dsep:|consecutive|together|\bkm\b|\bc to f\b)/i.test(q))
+			jobs.push(loadModule('stanpress-ai-reason.js', 'StanPressAIReason'));
+		if (/^[a-z][a-z0-9-]*:/i.test(q.trim()) || /\b(sat|walksat|smt|datalog|knapsack|hungarian|stable matching|vickrey)\b/i.test(q))
+			jobs.push(loadModule('stanpress-ai-symbolic.js', 'StanPressAISymbolic'));
+		if (/^(ml|nlp|media|image|audio|table|chart|forecast|anomaly|cluster|classify|stem|readability):/i.test(q.trim()))
+			jobs.push(loadModule('stanpress-ai-ml.js', 'StanPressAIML'));
+		// Chat-shaped questions: KB facts + fluency/intent/long-form.
+		jobs.push(loadModule('stanpress-ai-kb.js', 'StanPressAIKB'));
+		jobs.push(loadModule('stanpress-ai-fluency.js', 'StanPressAIFluency'));
+		return Promise.all(jobs).then(function () { return true; });
+	}
+	function ensureReasonModule(question) { return ensureModules(question); }
 
 	function autoInit() {
 		var chatRoot = document.querySelector('[data-stanpress-ai-chat]');
@@ -1297,7 +1355,7 @@
 	}
 
 	var api = {
-		version: '0.2.0',
+		version: '0.3.0',
 		INDEX_VERSION: INDEX_VERSION,
 		norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 		splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,
@@ -1313,7 +1371,7 @@
 		parseableAnswerKind: parseableAnswerKind, extractAnswer: extractAnswer,
 		voteAnswers: voteAnswers, lzLen: lzLen, ncd: ncd,
 		trainTree: trainTree, classifyByCompression: classifyByCompression,
-		extractiveQa: extractiveQa, ensureReasonModule: ensureReasonModule,
+		extractiveQa: extractiveQa, ensureReasonModule: ensureReasonModule, ensureModules: ensureModules,
 	};
 	global.StanPressAI = api;
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;

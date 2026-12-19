@@ -1,8 +1,15 @@
 {
   "pass": true,
   "sizes": {
-    "engineBytes": 52484,
+    "engineBytes": 55657,
     "reasonBytes": 33555,
+    "moduleBytes": {
+      "stanpress-ai-reason.js": 33555,
+      "stanpress-ai-kb.js": 142523,
+      "stanpress-ai-fluency.js": 205580,
+      "stanpress-ai-symbolic.js": 176597,
+      "stanpress-ai-ml.js": 504841
+    },
     "knowledgeBytes": 712,
     "chunks": 3
   },
@@ -13,6 +20,9 @@
     "honestDecline": true,
     "mathViaReasonModule": true,
     "mcSolver": true,
+    "kbFactViaLazyModule": true,
+    "symbolicViaLazyModule": true,
+    "subpathServing": true,
     "widgetSummarize": true
   },
   "pageErrors": []
