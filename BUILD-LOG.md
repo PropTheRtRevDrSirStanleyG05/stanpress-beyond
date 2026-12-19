@@ -80,3 +80,20 @@
   failure no longer skips the APK. Local battery: tsc clean,
   vitest 52/52. Workflow file change needs web-UI upload (connector
   has no workflows permission); re-dispatch artifacts-only after.
+- 2026-12-18 20:33 PST — Fix pushed via connector d73d4ed (5 files;
+  release.yml held for web-UI upload). CI #4 (50443334882) SUCCESS
+  1m47s, frontend-dist 105 KB + wordpress-assembled 42.3 MB.
+  Next: upload updated .github/workflows/release.yml via GitHub web
+  UI, then workflow_dispatch Release (artifacts only, NO tag/release)
+  and monitor Windows NSIS + Android APK (Linux deb/AppImage already
+  proven in run #1, 174 MB artifact).
+- 2026-12-18 20:55 PST — Release artifacts run #2 (50444013778,
+  commit b233d00, workflow_dispatch, artifacts only — NO tag/release)
+  SUCCESS, all 3 jobs: Linux desktop (deb+AppImage) 6m30s, artifact
+  desktop-ubuntu-latest 181,995,573 bytes (~182 MB); Windows desktop
+  (NSIS) 10m39s — CRLF assemble fix proven on windows-latest —
+  artifact desktop-windows-latest 44,583,590 bytes (~44.6 MB);
+  Android (APK, debug/unsigned — signing needs Stanley's keystore
+  secrets) 10m02s, artifact android-apk 273,406,170 bytes (~273 MB).
+  Artifacts expire 2027-01-18. Platform artifact proof complete:
+  .exe/.deb/.AppImage/.apk all build in CI.
