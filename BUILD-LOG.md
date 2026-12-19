@@ -597,3 +597,18 @@
   debug-APK warning, so secrets were picked up; exact Gradle error
   needs signed-in log view (API logs 403 unauthenticated). No
   android-apk artifact. No tag/release.
+
+- 2026-12-19 — Run #8 Android failure root-caused + fixed locally:
+  Gradle script compilation failed in injected signing block
+  (build.gradle.kts:87/89): `java.util.Properties()` /
+  `java.io.FileInputStream` unresolved 'util'/'io' — in Kotlin DSL
+  `java` is the JavaPluginExtension accessor, shadowing java.*
+  packages. scripts/patch-android-signing.py now injects
+  `Properties().apply { propFile.inputStream().use { load(it) } }`
+  (mirroring Tauri template), ensures `import java.util.Properties`
+  before plugins block, and self-repairs old broken block;
+  idempotent. Validated by simulation on fresh / old-broken /
+  no-import templates (run twice each, single block, no java.*
+  fully-qualified refs). Secrets were fine. Fix is in the script
+  (connector-pushable); release.yml unchanged by this fix. Awaiting
+  push + artifacts re-run to confirm signed APK. No tag/release.
