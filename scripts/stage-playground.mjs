@@ -61,7 +61,12 @@ function fail(msg) {
 }
 function run(cmd, cmdArgs, opts = {}) {
   log("$", cmd, cmdArgs.join(" "), opts.cwd ? `(in ${opts.cwd})` : "");
-  const r = spawnSync(cmd, cmdArgs, { stdio: "inherit", ...opts });
+  // Windows: spawnSync of .cmd/.bat shims (npm.cmd, npx.cmd) without a
+  // shell throws EINVAL since Node's CVE-2024-27980 fix. Args here are
+  // fixed literals (no user input), so shell:true is safe.
+  const shell = process.platform === "win32" && /\.(cmd|bat)$/i.test(cmd);
+  const r = spawnSync(cmd, cmdArgs, { stdio: "inherit", shell, ...opts });
+  if (r.error) fail(`${cmd} ${cmdArgs.join(" ")} failed to start: ${r.error.message}`);
   if (r.status !== 0) fail(`${cmd} ${cmdArgs.join(" ")} exited ${r.status}`);
   return r;
 }
@@ -110,6 +115,7 @@ function ensureSource() {
   // Same-origin build per the Playground handbook (host-your-own):
   // shallow clone of the pinned tag, submodules included.
   run("git", [
+    "-c", "core.longpaths=true", // Windows MAX_PATH in deep monorepo trees
     "clone", "--depth", "1", "--branch", PLAYGROUND_TAG,
     "--recurse-submodules", "--shallow-submodules",
     PLAYGROUND_REPO, SRC,
@@ -118,7 +124,10 @@ function ensureSource() {
 
 function npmCommand() {
   const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
-  const v = spawnSync(npmBin, ["--version"], { encoding: "utf8" });
+  const v = spawnSync(npmBin, ["--version"], {
+    encoding: "utf8",
+    shell: process.platform === "win32", // .cmd shim needs a shell (EINVAL otherwise)
+  });
   const ver = (v.stdout || "").trim();
   const [maj, min] = ver.split(".").map(Number);
   if (maj > 11 || (maj === 11 && min >= 16)) return { cmd: npmBin, prefix: [], env: {} };
@@ -131,13 +140,47 @@ function npmCommand() {
   };
 }
 
+/**
+ * Upstream build fixes applied to the disposable cache checkout:
+ * playground-blueprints' declaration bundle type-check fails on
+ * duplicate Chai identifiers (@vitest/expect vs @types/chai) with the
+ * pinned dependency set — reproduced locally and in CI run
+ * 50448796368 (all platforms). Declaration checking is not runtime
+ * code; --no-check skips only that verification.
+ */
+function patchUpstreamBuild() {
+  const proj = path.join(SRC, "packages/playground/blueprints/project.json");
+  if (!fs.existsSync(proj)) return;
+  const before = fs.readFileSync(proj, "utf8");
+  const after = before.replace(
+    "npx dts-bundle-generator -o packages/playground/blueprints/src/rollup.d.ts",
+    "npx dts-bundle-generator --no-check -o packages/playground/blueprints/src/rollup.d.ts",
+  );
+  if (after !== before) {
+    fs.writeFileSync(proj, after);
+    log("patched blueprints declaration bundle to --no-check (duplicate Chai identifiers upstream)");
+  }
+}
+
 function buildWebsite() {
   if (SKIP_BUILD) {
     log("--skip-build: reusing existing website build");
     return;
   }
+  patchUpstreamBuild();
   const npm = npmCommand();
   const env = { ...process.env, ...npm.env };
+  if (process.platform === "win32") {
+    // Upstream nx targets run unix commands (mkdir -p, cp -rf); route
+    // npm scripts through Git Bash when available (GH windows runners
+    // ship it) instead of cmd.exe.
+    const gitBash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    if (fs.existsSync(gitBash)) {
+      env.npm_config_script_shell = gitBash;
+      env.SHELL = gitBash;
+      log(`windows: npm script shell -> ${gitBash}`);
+    }
+  }
   if (!fs.existsSync(path.join(SRC, "node_modules"))) {
     run(npm.cmd, [...npm.prefix, "ci", "--no-audit", "--no-fund"], { cwd: SRC, env });
   }

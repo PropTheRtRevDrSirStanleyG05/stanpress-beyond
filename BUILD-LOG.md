@@ -163,3 +163,17 @@
   - IA lib: error taxonomy + describeIaError plain next steps, login timeout/network/2FA mapping, validateIaKeys, checkUploadLimit, identifier exists/suggest (couldn't-check never = free), metadata defaults/inference/validation, upload retry (re-readable bodies) + cancel + pre-flight check_limit >100MiB, verifyHotlink propagation retries, pdf embed + download fallback, file guidance, IaUploadQueue serialize/restore. +31 tests.
   - UI: GitHub 3-step sign-in (copy/open code, countdown, expired/denied states, permission plain words, Advanced collapsed PAT/client-ID), Media drag-drop multi-file queue (progress/cancel/retry, identifier check + suggestion, metadata fields, uploaded library copy/insert/check-link, inline errors), Sites/PushModal/Editor plain status + diff summary + conflict guidance, accessibility + mobile CSS.
   - Battery: tsc clean, vitest 124/124 (7 files), vite build OK (pre-existing LibModule.default warning). Live round-trips still need Stanley accounts; eyeball screens in real webview.
+- 2026-12-18 ~21:36 PST — Release artifacts run #3 (50448796368, 2c309d3):
+  FAILURE all platforms at "Stage self-hosted Playground bundle"
+  (Windows 76s, Linux 3m54s, Android 3m46s; 0 artifacts, no tag/release).
+  Root cause reproduced locally: upstream playground-blueprints
+  declaration bundle (dts-bundle-generator) type-check fails on
+  duplicate Chai identifiers (@vitest/expect vs @types/chai) with the
+  pinned deps. Fix in scripts/stage-playground.mjs: patch disposable
+  checkout to `dts-bundle-generator --no-check` (declaration checking
+  only, not runtime); Windows also gets shell:true for npm.cmd/npx.cmd
+  spawn (EINVAL), Git Bash npm script shell for upstream unix nx
+  commands, and git core.longpaths. Local staging re-run with fix
+  progressed past blueprints but was SIGTERM-killed externally before
+  completion — full staging success NOT yet proven; needs CI re-dispatch
+  after push. Logs for run #3 require GitHub sign-in (parent browser).
