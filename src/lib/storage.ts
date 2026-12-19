@@ -16,6 +16,9 @@ export interface KeyValueStore {
   get<T>(key: string): Promise<T | undefined>;
   set<T>(key: string, value: T): Promise<void>;
   delete(key: string): Promise<void>;
+  /** Optional batch write (one IndexedDB tx / one plugin-store save). */
+  setMany?(entries: Array<[string, unknown]>): Promise<void>;
+  deleteMany?(keys: string[]): Promise<void>;
   readonly backend: string;
 }
 
@@ -116,6 +119,39 @@ export class IndexedDbStore implements KeyValueStore {
     });
   }
 
+  private async txMulti(
+    mode: IDBTransactionMode,
+    run: (store: IDBObjectStore) => void,
+  ): Promise<void> {
+    const db = await this.db();
+    return new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(this.storeName, mode);
+      run(transaction.objectStore(this.storeName));
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () =>
+        reject(isQuotaError(transaction.error) ? new StorageQuotaError() : (transaction.error ?? new Error("IndexedDB transaction aborted.")));
+      transaction.onerror = () =>
+        reject(isQuotaError(transaction.error) ? new StorageQuotaError() : transaction.error);
+    });
+  }
+
+  async setMany(entries: Array<[string, unknown]>): Promise<void> {
+    await this.migrateLegacy();
+    try {
+      await this.txMulti("readwrite", (store) => {
+        for (const [k, v] of entries) store.put(v, k);
+      });
+    } catch (err) {
+      throw isQuotaError(err) ? new StorageQuotaError() : err;
+    }
+  }
+  async deleteMany(keys: string[]): Promise<void> {
+    await this.migrateLegacy();
+    await this.txMulti("readwrite", (store) => {
+      for (const k of keys) store.delete(k);
+    });
+  }
+
   /** One-time legacy localStorage -> IndexedDB migration. */
   private migrateLegacy(): Promise<void> {
     this.migrated ??= (async () => {
@@ -208,6 +244,16 @@ export class TauriStore implements KeyValueStore {
   }
   async delete(key: string): Promise<void> {
     const s = await this.load(); await s.delete(key); await s.save();
+  }
+  async setMany(entries: Array<[string, unknown]>): Promise<void> {
+    const s = await this.load();
+    for (const [k, v] of entries) await s.set(k, v);
+    await s.save(); // one file rewrite for the whole batch, not per chunk
+  }
+  async deleteMany(keys: string[]): Promise<void> {
+    const s = await this.load();
+    for (const k of keys) await s.delete(k);
+    await s.save();
   }
 }
 
@@ -321,20 +367,78 @@ export class AppStorage {
     return all;
   }
 
-  /** Local (no-GitHub) site file trees, keyed by site profile id. */
+  /**
+   * Local (no-GitHub) site file trees, keyed by site profile id.
+   * Stored CHUNKED (manifest + <=2M-char records) so an 800 MB site is
+   * many small IndexedDB/plugin-store records, never one giant JSON
+   * blob. No file-count/size limits; device quota is the only ceiling
+   * and surfaces as StorageQuotaError in plain language.
+   */
+  private async kvSetMany(entries: Array<[string, unknown]>): Promise<void> {
+    if (this.kv.setMany) return this.kv.setMany(entries);
+    for (const [k, v] of entries) await this.kv.set(k, v);
+  }
+  private async kvDeleteMany(keys: string[]): Promise<void> {
+    if (this.kv.deleteMany) return this.kv.deleteMany(keys);
+    for (const k of keys) await this.kv.delete(k);
+  }
+
   async saveLocalSiteFiles(
     siteId: string,
     files: Array<{ path: string; content?: string; base64?: string }>,
   ): Promise<void> {
-    await this.kv.set(`localSite:${siteId}`, files);
+    const CHUNK = 2_000_000;
+    const manifest: Array<{ path: string; kind: "content" | "base64"; chunks: number }> = [];
+    const entries: Array<[string, unknown]> = [];
+    files.forEach((f, i) => {
+      const kind = f.base64 !== undefined ? "base64" : "content";
+      const data = (kind === "base64" ? f.base64 : f.content) ?? "";
+      const chunks = Math.max(1, Math.ceil(data.length / CHUNK));
+      manifest.push({ path: f.path, kind, chunks });
+      for (let j = 0; j < chunks; j++) {
+        entries.push([`localSite:${siteId}:chunk:${i}:${j}`, data.slice(j * CHUNK, (j + 1) * CHUNK)]);
+      }
+    });
+    const previous = await this.localSiteChunkKeys(siteId);
+    entries.push([`localSite:${siteId}`, { version: 2, files: manifest }]);
+    await this.kvSetMany(entries);
+    const stale = previous.filter((k) => !entries.some(([ek]) => ek === k));
+    if (stale.length) await this.kvDeleteMany(stale);
   }
+
+  private async localSiteChunkKeys(siteId: string): Promise<string[]> {
+    const raw = await this.kv.get<unknown>(`localSite:${siteId}`);
+    if (!raw || Array.isArray(raw) || typeof raw !== "object") return [];
+    const files = (raw as { files?: Array<{ chunks: number }> }).files ?? [];
+    const keys: string[] = [];
+    files.forEach((f, i) => {
+      for (let j = 0; j < f.chunks; j++) keys.push(`localSite:${siteId}:chunk:${i}:${j}`);
+    });
+    return keys;
+  }
+
   async getLocalSiteFiles(
     siteId: string,
   ): Promise<Array<{ path: string; content?: string; base64?: string }> | undefined> {
-    return this.kv.get(`localSite:${siteId}`);
+    const raw = await this.kv.get<unknown>(`localSite:${siteId}`);
+    if (raw === undefined) return undefined;
+    if (Array.isArray(raw)) return raw as Array<{ path: string; content?: string; base64?: string }>; // legacy v1
+    const manifest = (raw as { files?: Array<{ path: string; kind: "content" | "base64"; chunks: number }> }).files;
+    if (!manifest) return undefined;
+    const out: Array<{ path: string; content?: string; base64?: string }> = [];
+    for (let i = 0; i < manifest.length; i++) {
+      const f = manifest[i]!;
+      let data = "";
+      for (let j = 0; j < f.chunks; j++) {
+        data += (await this.kv.get<string>(`localSite:${siteId}:chunk:${i}:${j}`)) ?? "";
+      }
+      out.push(f.kind === "base64" ? { path: f.path, base64: data } : { path: f.path, content: data });
+    }
+    return out;
   }
   async deleteLocalSiteFiles(siteId: string): Promise<void> {
-    await this.kv.delete(`localSite:${siteId}`);
+    const chunks = await this.localSiteChunkKeys(siteId);
+    await this.kvDeleteMany([`localSite:${siteId}`, ...chunks]);
   }
 
   /** Drafts keyed by site profile id + page path. */

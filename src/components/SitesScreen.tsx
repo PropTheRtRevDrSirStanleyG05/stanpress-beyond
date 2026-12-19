@@ -45,17 +45,22 @@ export function SitesScreen({
   const [formSuccess, setFormSuccess] = useState('');
   const [blankName, setBlankName] = useState('');
   const [importing, setImporting] = useState('');
+  const importAbortRef = useRef<AbortController | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const filesInputRef = useRef<HTMLInputElement>(null);
 
-  async function runImport(label: string, work: () => Promise<LocalImportOutcome | null>) {
+  async function runImport(label: string, work: (signal: AbortSignal) => Promise<LocalImportOutcome | null>) {
+    const controller = new AbortController();
+    importAbortRef.current = controller;
     setImporting(label);
     try {
-      const outcome = await work();
+      const outcome = await work(controller.signal);
       if (outcome) onImportLocal(outcome);
     } catch (err) {
-      notify('error', `Import failed: ${errorMessage(err)}`);
+      if (controller.signal.aborted) notify('info', 'Import cancelled — nothing was changed.');
+      else notify('error', `Import failed: ${errorMessage(err)}`);
     } finally {
+      importAbortRef.current = null;
       setImporting('');
     }
   }
@@ -66,9 +71,9 @@ export function SitesScreen({
   function openFolder() {
     if (isTauri() && isAndroid()) {
       // Android: Storage Access Framework document-tree picker.
-      void runImport('Opening folder picker…', () => localAdapter.importAndroidFolder(progress));
+      void runImport('Opening folder picker…', (signal) => localAdapter.importAndroidFolder(progress, signal));
     } else if (isTauri()) {
-      void runImport('Opening folder picker…', () => localAdapter.importTauriFolder(progress));
+      void runImport('Opening folder picker…', (signal) => localAdapter.importTauriFolder(progress, signal));
     } else {
       folderInputRef.current?.click();
     }
@@ -76,7 +81,7 @@ export function SitesScreen({
 
   function importZipOrFiles() {
     if (isTauri()) {
-      void runImport('Opening file picker…', () => localAdapter.importTauriFiles(progress));
+      void runImport('Opening file picker…', (signal) => localAdapter.importTauriFiles(progress, signal));
     } else {
       filesInputRef.current?.click();
     }
@@ -85,7 +90,7 @@ export function SitesScreen({
   async function onBrowserFiles(list: FileList | null) {
     const files = list ? [...list] : [];
     if (files.length === 0) return;
-    await runImport('Reading files…', () => localAdapter.importBrowserFiles(files, progress));
+    await runImport('Reading files…', (signal) => localAdapter.importBrowserFiles(files, progress, signal));
   }
 
   useEffect(() => {
@@ -185,9 +190,16 @@ export function SitesScreen({
         <h2>Option A — on this device (easiest, no account)</h2>
         <p className="field-hint">
           Open a site folder on this device, import a .zip, or start blank. Edit it in Gutenberg fully offline,
-          then export a .zip or save it back to a folder when you are ready. Nothing is uploaded anywhere.
+          then export a .zip or save it back to a folder when you are ready. Nothing is uploaded anywhere. No size limit — very large sites import with progress and can be cancelled; they just need enough free space on this device.
         </p>
-        {importing ? <Spinner label={importing} /> : null}
+        {importing ? (
+          <div className="row-actions">
+            <Spinner label={importing} />
+            <button type="button" className="btn" onClick={() => importAbortRef.current?.abort()}>
+              Cancel import
+            </button>
+          </div>
+        ) : null}
         <div className="row-actions">
           <button type="button" className="btn btn-primary" onClick={openFolder} disabled={Boolean(importing)}>
             Open local folder

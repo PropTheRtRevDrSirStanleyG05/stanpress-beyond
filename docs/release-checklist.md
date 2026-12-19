@@ -1,6 +1,6 @@
 # StanPress Beyond — first-release checklist (prep only, no tag yet)
 
-Status 2026-12-19: UI beginner pass + app-wide bug hunt done. **Do not tag/release until Stanley says gaps are ironed out.**
+Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import/export done. Release artifacts run #7 SUCCESS (all four: .EXE/.APK/.Deb/AppImage). **Do not tag/release until Stanley says gaps are ironed out.**
 
 ## Version proposal
 - App: **0.1.0** (already consistent: package.json, tauri.conf.json, Cargo.toml, core VERSION). Plugin Orion-Synthexis: 0.4.1.
@@ -8,7 +8,7 @@ Status 2026-12-19: UI beginner pass + app-wide bug hunt done. **Do not tag/relea
 
 ## Changelog draft (v0.1.0)
 - Native WordPress core patchset (not a plugin) embedding Gutenberg/Playground offline to edit static sites.
-- Local sites without GitHub: folder/.zip/blank import, export .zip/folder, Android SAF, browser File System Access, IndexedDB drafts.
+- Local sites without GitHub: folder/.zip/blank import with **no file-count/size limits** (streaming, progress+cancel, chunked storage), export .zip/folder, Android SAF, browser File System Access, IndexedDB drafts.
 - GitHub Device Flow + PAT fallback, pull, review diff, atomic push with conflict guard.
 - Internet Archive: xauth sign-in, upload + automatic hotlink, media-browser tab (local tabs kept), featured/gallery pure hotlinks.
 - Full-screen WordPress editor. S-badge logo. Official-editor dashboard statement.
@@ -17,6 +17,7 @@ Status 2026-12-19: UI beginner pass + app-wide bug hunt done. **Do not tag/relea
 - Bug hunt: IA traversal, zip-bomb pre-scan, credential-file blocklist, secret scrubbing, XSS escaping (knowledge inline JSON, editor insert, citations), push-plan validation, IndexedDB commit semantics, workflow least-privilege, unsigned-APK tag fail-closed.
 
 ## Artifact matrix (CI, artifacts-only until release)
+**Stanley's requirement (2026-12-19): the first release must include all four — Windows .EXE, Android .APK, Linux .Deb, and AppImage. No release missing any of them.**
 | Platform | Artifact | Signing |
 |---|---|---|
 | Windows | NSIS .exe | Unsigned — SmartScreen warning; decide cert or document |

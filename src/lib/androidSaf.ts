@@ -86,6 +86,7 @@ type ProgressFn = (done: number, total: number, label: string) => void;
 export async function importSafFolder(
   bridge: SafBridge,
   onProgress?: ProgressFn,
+  signal?: AbortSignal,
 ): Promise<SafImportResult | null> {
   let tree: SafUri | null;
   try {
@@ -111,6 +112,7 @@ export async function importSafFolder(
       rethrowAsPermission(err);
     }
     for (const child of children!) {
+      if (signal?.aborted) throw new Error("Import cancelled — nothing was changed.");
       const childRel = rel ? `${rel}/${child.name}` : child.name;
       if (child.type === "Dir") {
         if (SKIP_DIRS.has(child.name)) {

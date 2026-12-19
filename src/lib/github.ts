@@ -214,14 +214,29 @@ export function describeGitHubError(err: unknown): DescribedGitHubError {
 // ---------------------------------------------------------------- utilities
 const enc = new TextEncoder();
 export function bytesToBase64(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000)
-    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
+  // Chunked (3-byte aligned) so a several-hundred-MB asset never needs a
+  // second full-size binary string beside the base64 result.
+  const CHUNK = 0x8000 * 3;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    const slice = bytes.subarray(i, Math.min(i + CHUNK, bytes.length));
+    let bin = "";
+    for (let j = 0; j < slice.length; j += 0x8000)
+      bin += String.fromCharCode(...slice.subarray(j, j + 0x8000));
+    parts.push(btoa(bin));
+  }
+  return parts.join("");
 }
 export function base64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64.replace(/\s/g, ""));
-  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  const clean = b64.replace(/\s/g, "");
+  const CHUNK = 0x8000 * 4; // multiple of 4: decodes independently
+  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+  let at = 0;
+  for (let i = 0; i < clean.length; i += CHUNK) {
+    const bin = atob(clean.slice(i, i + CHUNK));
+    for (let j = 0; j < bin.length; j++) out[at++] = bin.charCodeAt(j);
+  }
+  return out.subarray(0, at);
 }
 export function utf8ToBase64(text: string): string {
   return bytesToBase64(enc.encode(text));

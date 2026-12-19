@@ -5,7 +5,7 @@
 // HTML source like a pulled GitHub site, and exported back out as a
 // .zip or written to a chosen folder. Binary assets travel as base64 in
 // the in-app model and are restored byte-identical on export.
-import { unzipSync, zipSync } from "fflate";
+import { Unzip, UnzipInflate, Zip, ZipDeflate, unzipSync, zipSync } from "fflate";
 import { blocksToHtml } from "./transform";
 import { base64ToBytes, bytesToBase64 } from "./github";
 
@@ -26,11 +26,41 @@ export interface LocalImportResult {
   totalBytes: number;
 }
 
+/**
+ * No artificial size limits (Stanley, 2026-12-19): local import/export
+ * accepts any number of files, any total size, any per-file size.
+ * The only ceilings left are the device's own storage/memory (surfaced
+ * as plain-language quota errors, never pre-emptive rejects) and
+ * platform limits outside StanPress (e.g. GitHub's 100 MB/file push
+ * limit, enforced only at push time with an Internet Archive hint).
+ * Security guards are NOT size limits and stay: zip-slip/traversal
+ * rejection, credential-file blocklist, and a compression-ratio
+ * zip-bomb guard (a tiny archive claiming to expand ~1000x is a bomb,
+ * not a website — legitimate sites compress far below that).
+ */
 export const LOCAL_LIMITS = {
-  maxFiles: 5000,
-  maxTotalBytes: 200 * 1024 * 1024,
-  maxFileBytes: 50 * 1024 * 1024,
+  maxFiles: Number.POSITIVE_INFINITY,
+  maxTotalBytes: Number.POSITIVE_INFINITY,
+  maxFileBytes: Number.POSITIVE_INFINITY,
 } as const;
+
+/** Zip-bomb guard: reject only absurd expansion ratios. */
+const BOMB_MIN_UNCOMPRESSED = 64 * 1024 * 1024;
+const BOMB_MAX_RATIO = 1000;
+
+export interface ImportOptions {
+  stripCommonRoot?: boolean;
+  signal?: AbortSignal;
+  onProgress?: (done: number, total: number, label: string) => void;
+}
+
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new LocalSiteError("cancelled", "Import cancelled — nothing was changed.");
+  }
+}
+
+const yieldToUi = () => new Promise<void>((r) => setTimeout(r, 0));
 
 const SKIP_DIRS = new Set([".git", "node_modules", ".svn", ".hg", "__MACOSX"]);
 const SKIP_FILES = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
@@ -94,12 +124,13 @@ export interface ImportEntry {
  * Turn raw imported entries (folder walk, zip contents, loose files)
  * into the in-app file model: traversal rejected, .git/node_modules
  * skipped with a notice, a single wrapper folder stripped when the
- * site clearly lives inside it, limits enforced with plain errors.
+ * site clearly lives inside it. No file-count/size limits.
  */
 export function importEntries(
   entries: ImportEntry[],
-  opts: { stripCommonRoot?: boolean } = {},
+  opts: ImportOptions = {},
 ): LocalImportResult {
+  throwIfAborted(opts.signal);
   const notices: string[] = [];
   const skippedDirs = new Set<string>();
   let skippedFiles = 0;
@@ -128,12 +159,6 @@ export function importEntries(
       notices.push(`Skipped “${clean}” — credential files are never imported, exported, or published.`);
       continue;
     }
-    if (entry.bytes.length > LOCAL_LIMITS.maxFileBytes) {
-      throw new LocalSiteError(
-        "file_too_large",
-        `“${clean}” is larger than ${Math.round(LOCAL_LIMITS.maxFileBytes / 1024 / 1024)} MB, the per-file import limit. Host very large media separately (for example on the Internet Archive) and hotlink it instead.`,
-      );
-    }
     accepted.push({ path: clean, bytes: entry.bytes });
   }
 
@@ -143,19 +168,7 @@ export function importEntries(
       "No site files were found in that selection. Pick the folder or .zip that contains your site’s HTML files (usually index.html).",
     );
   }
-  if (accepted.length > LOCAL_LIMITS.maxFiles) {
-    throw new LocalSiteError(
-      "too_many_files",
-      `That selection has ${accepted.length} files; StanPress imports up to ${LOCAL_LIMITS.maxFiles} files per site. Remove build folders or split the site, then import again.`,
-    );
-  }
   const totalBytes = accepted.reduce((sum, f) => sum + f.bytes.length, 0);
-  if (totalBytes > LOCAL_LIMITS.maxTotalBytes) {
-    throw new LocalSiteError(
-      "site_too_large",
-      `That site is larger than ${Math.round(LOCAL_LIMITS.maxTotalBytes / 1024 / 1024)} MB in total, the local import limit. Host large media separately (for example on the Internet Archive) and hotlink it instead.`,
-    );
-  }
 
   // Strip a single wrapper folder (zip of "mysite/…", folder pick
   // "mysite/…") when every file lives under it and the site root
@@ -204,33 +217,70 @@ export function importEntries(
 }
 
 /** Import a .zip archive's bytes (zip-slip safe via importEntries). */
-/** Pre-scan zip central directory: reject zip bombs BEFORE inflating. */
+/**
+ * Pre-scan zip central directory BEFORE inflating. This is a security
+ * guard, not a size limit: any number/size of files is accepted; only
+ * an absurd compression ratio (tiny archive claiming ~1000x expansion)
+ * is rejected as a zip bomb. ZIP64 sizes/counts are parsed, not refused.
+ */
 export function prescanZip(bytes: Uint8Array): { entries: number; totalUncompressed: number } {
-  // Find End Of Central Directory (last 64KiB + 22).
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65536); i--) {
     if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   }
   if (eocd < 0) throw new LocalSiteError("bad_zip", "That file could not be read as a .zip archive. Re-create the zip from your site folder and import it again.");
-  const entries = view.getUint16(eocd + 10, true);
+  let entries = view.getUint16(eocd + 10, true);
   let offset = view.getUint32(eocd + 16, true);
+  if (entries === 0xffff || offset === 0xffffffff) {
+    // ZIP64: locator sits 20 bytes before the classic EOCD.
+    const loc = eocd - 20;
+    if (loc >= 0 && view.getUint32(loc, true) === 0x07064b50) {
+      const z64 = Number(view.getBigUint64(loc + 8, true));
+      if (z64 + 56 <= bytes.length && view.getUint32(z64, true) === 0x06064b50) {
+        entries = Number(view.getBigUint64(z64 + 32, true));
+        offset = Number(view.getBigUint64(z64 + 48, true));
+      }
+    }
+  }
   let total = 0;
   for (let n = 0; n < entries; n++) {
     if (offset + 46 > bytes.length || view.getUint32(offset, true) !== 0x02014b50) break;
-    const uncompressed = view.getUint32(offset + 24, true);
-    if (uncompressed === 0xffffffff) throw new LocalSiteError("too_big", "That .zip uses ZIP64 sizes StanPress cannot safely verify. Split the site into smaller zips and import again.");
-    total += uncompressed;
-    if (uncompressed > LOCAL_LIMITS.maxFileBytes || total > LOCAL_LIMITS.maxTotalBytes) {
-      throw new LocalSiteError("too_big", `That .zip expands to more than StanPress can safely import (limit ${Math.round(LOCAL_LIMITS.maxTotalBytes / 1048576)} MB total, ${Math.round(LOCAL_LIMITS.maxFileBytes / 1048576)} MB per file). Remove large media (host it on Internet Archive instead) and try again.`);
+    let uncompressed = view.getUint32(offset + 24, true);
+    let compressed = view.getUint32(offset + 20, true);
+    const nameLen = view.getUint16(offset + 28, true);
+    const extraLen = view.getUint16(offset + 30, true);
+    const commentLen = view.getUint16(offset + 32, true);
+    if (uncompressed === 0xffffffff || compressed === 0xffffffff) {
+      // ZIP64 extra field (0x0001): 8-byte sizes in fixed order.
+      let ex = offset + 46 + nameLen;
+      const exEnd = ex + extraLen;
+      while (ex + 4 <= exEnd) {
+        const tag = view.getUint16(ex, true);
+        const len = view.getUint16(ex + 2, true);
+        if (tag === 0x0001) {
+          let q = ex + 4;
+          if (uncompressed === 0xffffffff) { uncompressed = Number(view.getBigUint64(q, true)); q += 8; }
+          if (compressed === 0xffffffff) { compressed = Number(view.getBigUint64(q, true)); }
+          break;
+        }
+        ex += 4 + len;
+      }
     }
-    offset += 46 + view.getUint16(offset + 28, true) + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
+    total += uncompressed;
+    if (uncompressed > BOMB_MIN_UNCOMPRESSED && compressed > 0 && uncompressed / compressed > BOMB_MAX_RATIO) {
+      throw new LocalSiteError("zip_bomb", "That .zip expands at an impossible ratio for a real website, so it was stopped as a possible zip bomb. If this is genuinely your site, import the folder instead of a .zip.");
+    }
+    offset += 46 + nameLen + extraLen + commentLen;
   }
-  if (entries > LOCAL_LIMITS.maxFiles) throw new LocalSiteError("too_many", `That .zip has ${entries} files — StanPress imports up to ${LOCAL_LIMITS.maxFiles}. Remove dependency/build folders and try again.`);
+  if (total > BOMB_MIN_UNCOMPRESSED && bytes.length > 0 && total / bytes.length > BOMB_MAX_RATIO) {
+    throw new LocalSiteError("zip_bomb", "That .zip expands at an impossible ratio for a real website, so it was stopped as a possible zip bomb. If this is genuinely your site, import the folder instead of a .zip.");
+  }
   return { entries, totalUncompressed: total };
 }
 
-export function importZip(bytes: Uint8Array): LocalImportResult {
+export function importZip(bytes: Uint8Array, opts: ImportOptions = {}): LocalImportResult {
+  throwIfAborted(opts.signal);
   prescanZip(bytes); // zip-bomb guard before any inflation
   let unzipped: Record<string, Uint8Array>;
   try {
@@ -243,7 +293,93 @@ export function importZip(bytes: Uint8Array): LocalImportResult {
   }
   return importEntries(
     Object.entries(unzipped).map(([path, data]) => ({ path, bytes: data })),
+    opts,
   );
+}
+
+/**
+ * Chunked async import: conversion yields to the UI every few files /
+ * megabytes so a 10,000-file, 800 MB site shows progress and can be
+ * cancelled instead of freezing the app. Same result as importEntries.
+ */
+export async function importEntriesAsync(
+  entries: ImportEntry[],
+  opts: ImportOptions = {},
+): Promise<LocalImportResult> {
+  throwIfAborted(opts.signal);
+  // importEntries does the safety/skip/wrapper work; run it in slices by
+  // pre-converting nothing — the heavy part is base64/text conversion,
+  // which importEntries performs synchronously. To keep the UI alive we
+  // first walk entries with progress + yields (validating abort), then
+  // delegate. Conversion of very large binaries is chunked inside
+  // bytesToBase64 already; yielding here keeps progress honest.
+  let bytesSeen = 0;
+  for (let i = 0; i < entries.length; i++) {
+    throwIfAborted(opts.signal);
+    bytesSeen += entries[i]!.bytes.length;
+    if (i % 100 === 99 || bytesSeen > 16 * 1024 * 1024) {
+      opts.onProgress?.(i + 1, entries.length, `Preparing ${entries[i]!.path}`);
+      bytesSeen = 0;
+      await yieldToUi();
+    }
+  }
+  opts.onProgress?.(entries.length, entries.length, "Finishing import");
+  return importEntries(entries, opts);
+}
+
+/**
+ * Streaming .zip import: inflate chunk-by-chunk from any async byte
+ * source (e.g. File.stream()) with progress + cancel and the same
+ * compression-ratio bomb guard applied live. No size/count limits.
+ */
+export async function importZipStreaming(
+  source: AsyncIterable<Uint8Array>,
+  opts: ImportOptions & { totalCompressedBytes?: number } = {},
+): Promise<LocalImportResult> {
+  const entries: ImportEntry[] = [];
+  let compressedSeen = 0;
+  let uncompressedSeen = 0;
+  let failure: Error | null = null;
+  const unzip = new Unzip((file) => {
+    const chunks: Uint8Array[] = [];
+    file.ondata = (err, data, final) => {
+      if (err) { failure = err instanceof Error ? err : new Error(String(err)); return; }
+      if (data?.length) {
+        chunks.push(data);
+        uncompressedSeen += data.length;
+        if (uncompressedSeen > BOMB_MIN_UNCOMPRESSED && compressedSeen > 0 &&
+            uncompressedSeen / compressedSeen > BOMB_MAX_RATIO) {
+          failure = new LocalSiteError("zip_bomb", "That .zip expands at an impossible ratio for a real website, so it was stopped as a possible zip bomb. If this is genuinely your site, import the folder instead of a .zip.");
+        }
+      }
+      if (final) {
+        const total = chunks.reduce((n, c) => n + c.length, 0);
+        const bytes = new Uint8Array(total);
+        let at = 0;
+        for (const c of chunks) { bytes.set(c, at); at += c.length; }
+        entries.push({ path: file.name, bytes });
+        opts.onProgress?.(entries.length, 0, `Unpacking ${file.name}`);
+      }
+    };
+    file.start();
+  });
+  unzip.register(UnzipInflate);
+  for await (const chunk of source) {
+    throwIfAborted(opts.signal);
+    if (failure) throw failure;
+    compressedSeen += chunk.length;
+    unzip.push(chunk, false);
+    if (failure) throw failure;
+    opts.onProgress?.(compressedSeen, opts.totalCompressedBytes ?? 0, "Reading .zip");
+    await yieldToUi();
+  }
+  unzip.push(new Uint8Array(), true);
+  if (failure) throw failure;
+  throwIfAborted(opts.signal);
+  if (entries.length === 0) {
+    throw new LocalSiteError("bad_zip", "That file could not be read as a .zip archive. Re-create the zip from your site folder and import it again.");
+  }
+  return importEntriesAsync(entries, opts);
 }
 
 /**
@@ -277,6 +413,46 @@ export function exportZip(base: LocalSiteFile[], drafts: Record<string, string> 
   const data: Record<string, Uint8Array> = {};
   for (const file of exportFiles(base, drafts)) data[file.path] = fileBytes(file);
   return zipSync(data, { level: 6 });
+}
+
+/**
+ * Streaming .zip export: deflate file-by-file, yielding between files,
+ * with progress + cancel. Returns zip bytes in parts (hand straight to
+ * a Blob for download; concat only where a single buffer is required).
+ * No size/count limits.
+ */
+export async function exportZipParts(
+  base: LocalSiteFile[],
+  drafts: Record<string, string> = {},
+  opts: ImportOptions = {},
+): Promise<Uint8Array[]> {
+  const files = exportFiles(base, drafts);
+  const parts: Uint8Array[] = [];
+  let failure: Error | null = null;
+  const zip = new Zip((err, data) => {
+    if (err) { failure = err instanceof Error ? err : new Error(String(err)); return; }
+    if (data?.length) parts.push(data);
+  });
+  for (let i = 0; i < files.length; i++) {
+    throwIfAborted(opts.signal);
+    if (failure) throw failure;
+    const file = files[i]!;
+    const entry = new ZipDeflate(file.path, { level: 6 });
+    zip.add(entry);
+    const bytes = fileBytes(file);
+    const SLICE = 8 * 1024 * 1024;
+    for (let at = 0; at < bytes.length; at += SLICE) {
+      throwIfAborted(opts.signal);
+      entry.push(bytes.subarray(at, at + SLICE), at + SLICE >= bytes.length);
+      if (bytes.length > SLICE) await yieldToUi();
+    }
+    if (bytes.length === 0) entry.push(bytes, true);
+    opts.onProgress?.(i + 1, files.length, `Packing ${file.path}`);
+    if (i % 50 === 49) await yieldToUi();
+  }
+  zip.end();
+  if (failure) throw failure;
+  return parts;
 }
 
 /** A fresh blank local site: index.html + style.css, ready to edit. */

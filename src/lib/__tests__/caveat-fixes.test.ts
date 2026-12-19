@@ -351,3 +351,26 @@ describe("IndexedDB persistence + localStorage migration", () => {
     localStorage.clear();
   });
 });
+
+describe("chunked local-site storage (unlimited sizes)", () => {
+  it("stores a multi-chunk file as manifest + chunks and reassembles it", async () => {
+    const kv = new IndexedDbStore("test-db-chunked");
+    const storage = new AppStorage(kv);
+    const big = "A".repeat(5_000_001); // >2 chunks at 2M chars
+    await storage.saveLocalSiteFiles("bigsite", [
+      { path: "index.html", content: "<h1>x</h1>" },
+      { path: "media/huge.bin", base64: big },
+    ]);
+    const manifest = await kv.get<{ version: number; files: Array<{ chunks: number }> }>("localSite:bigsite");
+    expect(manifest?.version).toBe(2);
+    expect(manifest?.files[1]?.chunks).toBe(3);
+    const back = await storage.getLocalSiteFiles("bigsite");
+    expect(back?.[1]?.base64).toBe(big);
+    // Shrink: stale chunks removed, no orphans.
+    await storage.saveLocalSiteFiles("bigsite", [{ path: "index.html", content: "<h1>y</h1>" }]);
+    expect(await kv.get("localSite:bigsite:chunk:1:0")).toBeUndefined();
+    await storage.deleteLocalSiteFiles("bigsite");
+    expect(await storage.getLocalSiteFiles("bigsite")).toBeUndefined();
+    expect(await kv.get("localSite:bigsite:chunk:0:0")).toBeUndefined();
+  });
+});

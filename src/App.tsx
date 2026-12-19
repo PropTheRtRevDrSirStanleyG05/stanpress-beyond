@@ -209,13 +209,17 @@ export default function App() {
       return;
     }
     try {
-      const bytes = localAdapter.exportZipBytes(pulled.files, dirty, { ...activeSite.stanpressAi, siteName: activeSite.name });
+      const parts = await localAdapter.exportZipParts(pulled.files, dirty, { ...activeSite.stanpressAi, siteName: activeSite.name });
       const filename = `${activeSite.name.replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '') || 'site'}.zip`;
       if (isTauri()) {
+        const total = parts.reduce((n, part) => n + part.length, 0);
+        const bytes = new Uint8Array(total);
+        let at = 0;
+        for (const part of parts) { bytes.set(part, at); at += part.length; }
         const saved = await localAdapter.saveZipTauri(filename, bytes);
         if (saved) notify('success', `Exported ${filename} to ${saved}.`);
       } else {
-        const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/zip' });
+        const blob = new Blob(parts as BlobPart[], { type: 'application/zip' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;

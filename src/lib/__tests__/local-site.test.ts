@@ -5,8 +5,12 @@ import {
   exportFiles,
   exportZip,
   fileBytes,
+  exportZipParts,
   importEntries,
+  importEntriesAsync,
   importZip,
+  importZipStreaming,
+  LOCAL_LIMITS,
   sanitizeSitePath,
 } from "../localSite";
 
@@ -123,7 +127,7 @@ describe("bug hunt 2026-12-19: zip bomb + export traversal", () => {
     for (let i = 0; i + 4 <= zip.length; i++) {
       if (view.getUint32(i, true) === 0x02014b50) { view.setUint32(i + 24, 500 * 1024 * 1024, true); break; }
     }
-    expect(() => importZip(zip)).toThrow(/expands to more than/);
+    expect(() => importZip(zip)).toThrow(/zip bomb/);
   });
   it("exportFiles sanitizes hostile base paths (no zip-slip entries)", () => {
     const out = exportFiles([
@@ -132,5 +136,104 @@ describe("bug hunt 2026-12-19: zip bomb + export traversal", () => {
       { path: "/abs.html", content: "z" },
     ]);
     expect(out.map((f) => f.path)).toEqual(["ok/index.html"]);
+  });
+});
+
+describe("unlimited local import/export (Stanley 2026-12-19)", () => {
+  it("has no artificial file-count or size caps", () => {
+    expect(LOCAL_LIMITS.maxFiles).toBe(Number.POSITIVE_INFINITY);
+    expect(LOCAL_LIMITS.maxTotalBytes).toBe(Number.POSITIVE_INFINITY);
+    expect(LOCAL_LIMITS.maxFileBytes).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it("imports >5,000 files and >200 MB, exports round-trip, main.min.css byte-identical", async () => {
+    const css = enc("/* remaster override */\n.hero{display:grid}\n".repeat(100));
+    const bigLength = 201 * 1024 * 1024;
+    const progress: number[] = [];
+    const imported = await (async () => {
+      const big = new Uint8Array(bigLength); // >200MB single file, zeros
+      big[0] = 0x89; big[big.length - 1] = 0x42;
+      return importEntriesAsync([
+        { path: "index.html", bytes: enc("<h1>big site</h1>") },
+        { path: "wp-content/themes/blocksy/static/bundle/main.min.css", bytes: css },
+        { path: "media/huge.bin", bytes: big },
+        ...Array.from({ length: 6000 }, (_, i) => ({
+          path: `pages/page-${i}.html`,
+          bytes: enc(`<p>${i}</p>`),
+        })),
+      ], { onProgress: (done) => progress.push(done) });
+    })();
+    expect(imported.files.length).toBe(6003);
+    expect(imported.totalBytes).toBeGreaterThan(200 * 1024 * 1024);
+    expect(progress.length).toBeGreaterThan(0);
+
+    const parts = await exportZipParts(imported.files);
+    // Verify by streaming-unzip (never hold the whole expanded site twice).
+    let count = 0;
+    let cssOut: Uint8Array | undefined;
+    let hugeLength = 0;
+    let hugeFirst = -1;
+    let hugeLast = -1;
+    async function* partStream() { for (const part of parts) yield part; }
+    const { Unzip, UnzipInflate } = await import("fflate");
+    await new Promise<void>((resolve, reject) => {
+      const unzip = new Unzip((file) => {
+        count++;
+        file.ondata = (err, data, final) => {
+          if (err) { reject(err); return; }
+          if (file.name.endsWith("main.min.css")) {
+            cssOut = cssOut ? new Uint8Array([...cssOut, ...data]) : data.slice();
+          }
+          if (file.name === "media/huge.bin" && data.length) {
+            if (hugeFirst < 0) hugeFirst = data[0]!;
+            hugeLast = data[data.length - 1]!;
+            hugeLength += data.length;
+          }
+          void final;
+        };
+        file.start();
+      });
+      unzip.register(UnzipInflate);
+      void (async () => {
+        for await (const part of partStream()) unzip.push(part, false);
+        unzip.push(new Uint8Array(), true);
+        resolve();
+      })().catch(reject);
+    });
+    expect(count).toBe(6003);
+    expect(cssOut?.length).toBe(css.length);
+    expect(cssOut?.every((b, i) => b === css[i])).toBe(true);
+    expect(hugeLength).toBe(bigLength);
+    expect(hugeFirst).toBe(0x89);
+    expect(hugeLast).toBe(0x42);
+  }, 120_000);
+
+  it("streaming zip import works chunked and honours cancel", async () => {
+    const zip = fixtureZip();
+    async function* chunks() {
+      for (let i = 0; i < zip.length; i += 64) yield zip.subarray(i, i + 64);
+    }
+    const imported = await importZipStreaming(chunks(), { totalCompressedBytes: zip.length });
+    expect(imported.files.some((f) => f.path === "index.html")).toBe(true);
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(importZipStreaming(chunks(), { signal: controller.signal }))
+      .rejects.toThrow(/cancelled/);
+    await expect(importEntriesAsync(
+      [{ path: "index.html", bytes: enc("<p>x</p>") }],
+      { signal: controller.signal },
+    )).rejects.toThrow(/cancelled/);
+  });
+
+  it("security guards stay: traversal + credential files still blocked at any size", () => {
+    expect(() => importEntries([{ path: "../evil.html", bytes: enc("x") }]))
+      .toThrow(/outside the site folder/);
+    const result = importEntries([
+      { path: "index.html", bytes: enc("<p>ok</p>") },
+      { path: ".env", bytes: enc("SECRET=1") },
+      { path: "keys/id_rsa", bytes: enc("private") },
+    ]);
+    expect(result.files.map((f) => f.path)).toEqual(["index.html"]);
   });
 });

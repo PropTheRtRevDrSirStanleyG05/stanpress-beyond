@@ -571,3 +571,19 @@
 - UI: welcome 1-2-3 + Option A/B, plain Pull/Push labels, connection chips as buttons with state text, focus/scroll/title on navigate, sticky error toasts, loaded gate, Gutenberg import-before-publish guard + steps strip, Files filter/changed tags, preview honesty, Orion details, revert page, Media public-upload warning + steps, AI optional/privacy/readiness + undo banner, Settings confirms (clear drafts/import replace) + version, PushModal Orion-files note/conflict pull/text preview/close-lock, modal focus trap, Field aria-describedby, SearchSelect activedescendant, contrast/touch/mobile CSS. QA screenshots qa/ui-pass/.
 - Bug hunt fixes: IA filename traversal, atomicPush inconsistent-plan throw, settings deep secret scrub (MCP headers/env), .env/credential blocklist import+export, strict UTF-8/BOM + Latin-1 byte-exact fallback, IndexedDB tx oncomplete, CSS/JS breakout escape, secret-store memoize, IA email≠screenname, advancedsearch operator injection, IA insert escaping, device-flow NaN, push-path validation, zip-bomb central-directory pre-scan, export base-path sanitize, knowledge inline JSON_HEX_*, editor corpus escaping, citation URL allowlist, capability trim (opener/shell/process/os), asset scope $HOME removed, workflow contents:read + persist-credentials:false + unsigned tag APK fail-closed (workflow push needs web UI). Regression tests bug-hunt-2026-12-19 + local-site additions; flaky JEPA test timeout raised.
 - Release prep: docs/release-checklist.md (version, changelog draft, artifact matrix, signing gaps, Stanley round-trips, known limitations, listing copy). Remaining known: binary pull/export completeness, adapter deletions/binary push, transform head preservation, IA bridge nonce, CSP vs BYOK/MCP/hub packaged, secret fallback hardening.
+
+- 2026-12-19 — Unlimited local import/export (Stanley: "Make the
+  limits unlimited"). Removed 5,000-file / 200 MB total / 50 MB
+  per-file caps for folder, .zip, loose files, Android SAF and
+  browser folder picks — his stanbeyond site (10,821 files, ~809 MB)
+  now imports locally; unedited files (incl. main.min.css remaster)
+  round-trip byte-identical. Streaming zip import (File.stream(),
+  chunked inflate) + streaming zip export parts, progress + Cancel
+  import button, chunked base64 encode/decode, chunked site storage
+  (manifest + <=2M-char records, one IndexedDB tx / one plugin-store
+  save per batch, legacy v1 reads + stale-chunk cleanup). Security
+  guards stay: zip-slip/traversal, credential-file blocklist, and
+  compression-ratio zip-bomb guard (~1000x) with ZIP64 parsing.
+  GitHub 100 MB/file remains a push-time platform limit only (IA
+  hotlink suggested). Synthetic test: 6,003 files + 201 MB file
+  import/export round-trip, main.min.css byte-identical.

@@ -41,7 +41,9 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 await page.goto("http://127.0.0.1:47830/", { waitUntil: "networkidle" });
-await page.getByRole("heading", { name: "Local site — no GitHub needed" }).waitFor({ timeout: 15000 });
+await page.getByRole("heading", { name: /Option A/ }).waitFor({ timeout: 15000 });
+const sitesText = await page.locator("body").innerText();
+const noSizeLimit = sitesText.includes("No size limit");
 await page.screenshot({ path: join(out, "sites-local.png") });
 const inputs = page.locator('input[type="file"]');
 await inputs.nth(1).setInputFiles(fixture);
@@ -55,6 +57,7 @@ await page.reload({ waitUntil: "networkidle" });
 await page.getByText("Local fixture site").first().waitFor({ timeout: 15000 }).catch(() => {});
 const bodyText = await page.locator("body").innerText();
 const evidence = {
+  noSizeLimit,
   imported: bodyText.includes("fixture-site"),
   localLabel: bodyText.includes("Local"),
   exportButton: bodyText.includes("Export .zip"),
@@ -64,4 +67,4 @@ writeFileSync(join(out, "evidence.json"), JSON.stringify(evidence, null, 2));
 console.log(JSON.stringify(evidence));
 await browser.close();
 server.close();
-if (!evidence.imported || !evidence.exportButton || errors.length) process.exit(1);
+if (!evidence.noSizeLimit || !evidence.imported || !evidence.exportButton || errors.length) process.exit(1);

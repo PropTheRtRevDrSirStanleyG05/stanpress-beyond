@@ -1,6 +1,6 @@
 # StanPress Beyond by STANBEYOND
 
-Edit your **static sites — local folders/.zips (no GitHub needed) or GitHub repos** — with the real WordPress **Gutenberg**
+Edit your **static sites — local folders/.zips (no GitHub needed, no file-count/size limits) or GitHub repos** — with the real WordPress **Gutenberg**
 block editor, in a native desktop/mobile app — no server, no hosting,
 no PHP install. StanPress Beyond embeds
 [WordPress Playground](https://wordpress.github.io/wordpress-playground/)

@@ -525,9 +525,11 @@ function toUiFiles(files: Any[]): UiFile[] {
 async function readBrowserFiles(
   fileList: File[],
   onProgress?: ProgressFn,
+  signal?: AbortSignal,
 ): Promise<Array<{ path: string; bytes: Uint8Array }>> {
   const entries: Array<{ path: string; bytes: Uint8Array }> = [];
   for (let i = 0; i < fileList.length; i++) {
+    if (signal?.aborted) throw new Error('Import cancelled — nothing was changed.');
     const file = fileList[i]!;
     const path = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
     entries.push({ path, bytes: new Uint8Array(await file.arrayBuffer()) });
@@ -538,12 +540,26 @@ async function readBrowserFiles(
 
 export const localAdapter = {
   /** Import browser-picked files: a folder pick, loose files, or one .zip. */
-  async importBrowserFiles(fileList: File[], onProgress?: ProgressFn): Promise<LocalImportOutcome> {
+  async importBrowserFiles(fileList: File[], onProgress?: ProgressFn, signal?: AbortSignal): Promise<LocalImportOutcome> {
     if (fileList.length === 0) throw new Error('No files were selected.');
     const single = fileList.length === 1 ? fileList[0]! : null;
     if (single && /\.zip$/i.test(single.name)) {
       onProgress?.(0, 1, `Opening ${single.name}`);
-      const result = Lib.importZip(new Uint8Array(await single.arrayBuffer()));
+      // Stream the zip chunk-by-chunk (progress + cancel, no size limit);
+      // fall back to whole-file read where File.stream() is unavailable.
+      const result = typeof single.stream === 'function'
+        ? await Lib.importZipStreaming(
+            (async function* () {
+              const reader = single.stream().getReader();
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value) yield value as Uint8Array;
+              }
+            })(),
+            { signal, onProgress, totalCompressedBytes: single.size },
+          )
+        : Lib.importZip(new Uint8Array(await single.arrayBuffer()), { signal });
       onProgress?.(1, 1, 'Import ready');
       return {
         name: single.name.replace(/\.zip$/i, ''),
@@ -553,8 +569,8 @@ export const localAdapter = {
         totalBytes: result.totalBytes,
       };
     }
-    const entries = await readBrowserFiles(fileList, onProgress);
-    const result = Lib.importEntries(entries);
+    const entries = await readBrowserFiles(fileList, onProgress, signal);
+    const result = await Lib.importEntriesAsync(entries, { signal, onProgress });
     const firstPath = (fileList[0] as File & { webkitRelativePath?: string }).webkitRelativePath ?? '';
     const folder = firstPath.includes('/') ? firstPath.split('/')[0]! : '';
     return {
@@ -567,7 +583,7 @@ export const localAdapter = {
   },
 
   /** Tauri: native folder picker + recursive read. Null = cancelled. */
-  async importTauriFolder(onProgress?: ProgressFn): Promise<LocalImportOutcome | null> {
+  async importTauriFolder(onProgress?: ProgressFn, signal?: AbortSignal): Promise<LocalImportOutcome | null> {
     const dialog = await import('@tauri-apps/plugin-dialog');
     const fs = await import('@tauri-apps/plugin-fs');
     const picked = await dialog.open({ directory: true, multiple: false, title: 'Open a static site folder' });
@@ -576,6 +592,7 @@ export const localAdapter = {
     const sep = picked.includes('\\') ? '\\' : '/';
     async function walk(dir: string, rel: string): Promise<void> {
       for (const entry of await fs.readDir(dir)) {
+        if (signal?.aborted) throw new Error('Import cancelled — nothing was changed.');
         const childRel = rel ? `${rel}/${entry.name}` : entry.name;
         if (entry.isDirectory) {
           if (['.git', 'node_modules', '.svn', '.hg'].includes(entry.name)) {
@@ -593,13 +610,13 @@ export const localAdapter = {
     // Marker entries only existed to surface the skip notice; drop them
     // but keep a synthetic skipped-dir entry for the notice.
     const real = entries.filter((e) => !e.path.endsWith('.stanpress-skip'));
-    const result = Lib.importEntries(
+    const result = await Lib.importEntriesAsync(
       entries.map((e) =>
         e.path.endsWith('.stanpress-skip')
           ? { path: e.path.replace('.stanpress-skip', 'skipped.txt'), bytes: e.bytes }
           : e,
       ),
-      { stripCommonRoot: false },
+      { stripCommonRoot: false, signal, onProgress },
     );
     void real;
     const name = picked.split(/[\\/]/).filter(Boolean).pop() ?? 'Local site';
@@ -613,7 +630,7 @@ export const localAdapter = {
   },
 
   /** Tauri: native file picker for a .zip or loose site files. */
-  async importTauriFiles(onProgress?: ProgressFn): Promise<LocalImportOutcome | null> {
+  async importTauriFiles(onProgress?: ProgressFn, signal?: AbortSignal): Promise<LocalImportOutcome | null> {
     const dialog = await import('@tauri-apps/plugin-dialog');
     const fs = await import('@tauri-apps/plugin-fs');
     const picked = await dialog.open({
@@ -624,17 +641,18 @@ export const localAdapter = {
     if (!picked) return null;
     const paths = Array.isArray(picked) ? picked : [picked];
     if (paths.length === 1 && /\.zip$/i.test(paths[0]!)) {
-      const result = Lib.importZip(await fs.readFile(paths[0]!));
+      const result = Lib.importZip(await fs.readFile(paths[0]!), { signal });
       const name = paths[0]!.split(/[\\/]/).pop()!.replace(/\.zip$/i, '');
       return { name, source: paths[0]!, files: toUiFiles(result.files), notices: result.notices, totalBytes: result.totalBytes };
     }
     const entries: Array<{ path: string; bytes: Uint8Array }> = [];
     for (let i = 0; i < paths.length; i++) {
+      if (signal?.aborted) throw new Error('Import cancelled — nothing was changed.');
       const name = paths[i]!.split(/[\\/]/).pop()!;
       entries.push({ path: name, bytes: await fs.readFile(paths[i]!) });
       onProgress?.(i + 1, paths.length, `Reading ${name}`);
     }
-    const result = Lib.importEntries(entries);
+    const result = await Lib.importEntriesAsync(entries, { signal, onProgress });
     return {
       name: 'Local site',
       source: `${paths.length} file(s) from this device`,
@@ -653,6 +671,16 @@ export const localAdapter = {
       notices: [],
       totalBytes: files.reduce((sum, f) => sum + str(f.content).length, 0),
     };
+  },
+
+  /** Streaming export: zip bytes in parts (Blob-ready, progress+cancel). */
+  async exportZipParts(files: UiFile[], drafts: Record<string, string>, ai?: Any, onProgress?: ProgressFn, signal?: AbortSignal): Promise<Uint8Array[]> {
+    const list = this.exportFileList(files, drafts, ai);
+    return Lib.exportZipParts(
+      list.map((f) => ({ path: f.path, content: f.base64 ? undefined : f.content, base64: f.base64 })),
+      {},
+      { onProgress, signal },
+    ) as Promise<Uint8Array[]>;
   },
 
   /** Export bytes for the current site + drafts. */
@@ -737,11 +765,11 @@ export const localAdapter = {
    * document-tree picker, persistable URI permission, recursive
    * read. Null = cancelled.
    */
-  async importAndroidFolder(onProgress?: ProgressFn): Promise<LocalImportOutcome | null> {
+  async importAndroidFolder(onProgress?: ProgressFn, signal?: AbortSignal): Promise<LocalImportOutcome | null> {
     const bridge = await androidSafBridge();
-    const picked = await Lib.importSafFolder(bridge, onProgress);
+    const picked = await Lib.importSafFolder(bridge, onProgress, signal);
     if (!picked) return null;
-    const result = Lib.importEntries(picked.entries, { stripCommonRoot: false });
+    const result = await Lib.importEntriesAsync(picked.entries, { stripCommonRoot: false, signal, onProgress });
     return {
       name: picked.name,
       source: `Folder: ${picked.name}`,
