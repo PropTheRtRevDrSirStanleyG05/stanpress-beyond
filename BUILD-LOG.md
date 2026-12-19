@@ -322,3 +322,21 @@
   nothing in localStorage, FSA-stubbed folder write, reload
   persistence, no-picker zip fallback + notice, 0 page errors;
   evidence qa/caveat-fixes/evidence.json.
+- 2026-12-19 05:28 PST — Stanley: "Fix the remainders" (Android
+  compile proof + real-device SAF check prep). Release artifacts
+  run #6 (50493144165, commit 4e3ee72) SUCCESS all jobs: bundle
+  13:28:48–13:34:46Z, Linux 13:34:56–13:41:39Z, Windows
+  13:34:47–13:41:48Z, Android (APK) 13:41:54–13:49:04Z — the
+  tauri-plugin-android-fs SAF code compiles in CI (local NDK 26.3
+  aws-lc-sys failure was local-only). Artifacts: android-apk
+  369,490,145 B, desktop-ubuntu-latest 324,926,450 B,
+  desktop-windows-latest 89,211,622 B (all expire 2027-01-18),
+  playground-bundle 118,107,856 B (expires 2026-12-26).
+  docs/android-device-test.md added: exact step-by-step for Stanley's
+  phone (download/install debug APK, test folder, SAF pick, edit,
+  save-back overwrite confirm, verify in Files, force-stop/reopen
+  persistable-permission check, optional revoke check, fullscreen +
+  Gutenberg boot tap-through, what to screenshot/report). No paired-
+  device APK-install path exists (Pixel 7 Pro commands checked — none
+  install apps), so install is manual. Real-device SAF interaction
+  still NOT verified until Stanley runs the doc. No release/tag.
