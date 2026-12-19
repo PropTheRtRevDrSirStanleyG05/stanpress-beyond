@@ -149,3 +149,12 @@
   process/build the upstream Playground source. Until then: no
   screenshot claim for bundled boot or S logo in wp-admin, Android
   WebView device check still outstanding (debug APK -> Editor).
+- Official Website Editor dashboard widget (Stanley 2026-12-18 21:25):
+  wp-admin Dashboard widget "StanPress Beyond" (S badge + statement)
+  registered via wp_dashboard_setup/wp_add_dashboard_widget in core
+  overlay class-stanpress.php; same line on native StanPress screen.
+  Statement: "StanPress Beyond is the official Website Editor of
+  STANBEYOND, The Stanley Garland Citizen, The Stanley Garland
+  Ministry, and TreganFilms." Assembler markers now 9/9 (widget +
+  exact-line checks added); PHP parse 4/4 (overlay + assembled).
+  Screenshot pending live-boot approval (Playground source build).

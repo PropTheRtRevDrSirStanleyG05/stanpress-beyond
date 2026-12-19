@@ -490,6 +490,8 @@ export async function assemble(args) {
     ['wp-settings.php', 'StanPress::bootstrap()'],
     ['wp-admin/menu.php', "'stanpress.php'"],
     ['wp-includes/stanpress/class-stanpress.php', 'class StanPress'],
+    ['wp-includes/stanpress/class-stanpress.php', 'wp_add_dashboard_widget'],
+    ['wp-includes/stanpress/class-stanpress.php', 'official Website Editor of STANBEYOND, The Stanley Garland Citizen, The Stanley Garland Ministry, and TreganFilms'],
     ['wp-includes/stanpress/rest-routes.php', 'register_rest_route'],
     ['wp-admin/stanpress.php', 'StanPress Beyond'],
     ['wp-includes/js/stanpress/editor-sidebar.js', 'registerPlugin'],

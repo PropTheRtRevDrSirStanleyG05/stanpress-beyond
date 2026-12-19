@@ -82,6 +82,7 @@ require_once ABSPATH . 'wp-admin/admin-header.php';
 		);
 		?>
 	</p>
+	<p><strong><?php echo esc_html( StanPress::official_editor_line() ); ?></strong></p>
 
 	<?php if ( '' !== $stanpress_notice ) : ?>
 		<div class="notice notice-success is-dismissible"><p><?php echo esc_html( $stanpress_notice ); ?></p></div>

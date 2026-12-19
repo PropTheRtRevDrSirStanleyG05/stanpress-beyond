@@ -82,6 +82,7 @@ class StanPress {
 		StanPress_Media::register_hooks();
 		self::register_branding_hooks();
 
+		add_action( 'wp_dashboard_setup', array( __CLASS__, 'register_dashboard_widget' ) );
 		add_action( 'init', array( __CLASS__, 'register_meta' ) );
 		add_action( 'init', array( __CLASS__, 'maybe_auto_admin' ), 1 );
 		add_action( 'enqueue_block_editor_assets', array( __CLASS__, 'enqueue_editor_assets' ) );
@@ -286,6 +287,39 @@ class StanPress {
 			return;
 		}
 		echo '<link rel="icon" type="image/svg+xml" href="' . esc_url( self::logo_url() ) . '">' . "\n";
+	}
+
+	/**
+	 * Official-editor statement (Stanley, 2026-12-18), shown in the
+	 * wp-admin Dashboard widget and on the native StanPress screen.
+	 *
+	 * @return string Translated statement (unescaped; escape on output).
+	 */
+	public static function official_editor_line() {
+		return __( 'StanPress Beyond is the official Website Editor of STANBEYOND, The Stanley Garland Citizen, The Stanley Garland Ministry, and TreganFilms.', 'stanpress' );
+	}
+
+	/**
+	 * Register the StanPress Beyond Dashboard widget.
+	 */
+	public static function register_dashboard_widget() {
+		wp_add_dashboard_widget(
+			'stanpress_beyond_official_editor',
+			__( 'StanPress Beyond', 'stanpress' ),
+			array( __CLASS__, 'render_dashboard_widget' )
+		);
+	}
+
+	/**
+	 * Render the Dashboard widget: S badge + official-editor line.
+	 */
+	public static function render_dashboard_widget() {
+		echo '<p style="display:flex;align-items:center;gap:12px;margin:0;">';
+		echo '<img src="' . esc_url( self::logo_url() ) . '" alt="" width="56" height="56" style="flex:0 0 auto;">';
+		echo '<span>' . esc_html( self::official_editor_line() ) . '</span>';
+		echo '</p>';
+		echo '<p><a href="' . esc_url( admin_url( 'stanpress.php' ) ) . '">'
+			. esc_html__( 'Open StanPress Beyond', 'stanpress' ) . '</a></p>';
 	}
 
 	/**
