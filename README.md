@@ -10,8 +10,8 @@ pushes the result back atomically.
 
 - **Bundle ID:** `com.stanbeyond.stanpressbeyond`
 - **License:** **GPLv2-or-later** (see [Licensing](#licensing))
-- **Targets:** Windows (`.exe` NSIS installer + portable `.exe`),
-  Linux (`.deb` + AppImage), Android (`.apk`)
+- **Targets:** Windows (`.exe` NSIS installer), Linux (`.deb` +
+  AppImage), Android (`.apk`)
 
 ## Scope
 
@@ -95,7 +95,7 @@ Cargo, and GitHub Actions weekly.
 
 | Platform | Artifact | Notes |
 | --- | --- | --- |
-| Windows | NSIS `.exe` installer + portable `.exe` | Portable build is the plain binary; Tauri does not officially support a portable mode |
+| Windows | NSIS `.exe` installer | No plain-binary portable build: it would ship without the bundled WordPress/Playground resources |
 | Linux | `.deb` + AppImage | WebKitGTK system libraries (see build deps) |
 | Android | `.apk` | Release signing needs a keystore secret in CI; unsigned/debug-signed builds are for testing only |
 
@@ -132,7 +132,9 @@ current Windows), then:
 npm run tauri build -- --bundles nsis
 ```
 
-The portable `.exe` is `src-tauri/target/release/`'s plain binary.
+There is no plain-binary portable `.exe`: it would ship without the
+bundled WordPress/Playground resources, so the NSIS installer is the
+Windows artifact.
 
 ### Linux
 
@@ -203,13 +205,29 @@ imply endorsement.
 
 ## Status
 
-> _Coordinator to finalize before first release._
+Pre-release — **no tagged release yet**. Gaps are being ironed out
+before any release is made.
 
-- [ ] Status of each subsystem (patchset, GitHub sync, IA, AI/MCP)
-- [ ] Blocked items / known limitations
-- [ ] First tagged release + draft-release review
-- [ ] Android release-signing keystore secret
-- [ ] GitHub OAuth App client ID baked into release config
+Verified so far (2026-12-18):
+
+- [x] Native WordPress core patchset on pinned WordPress 7.2
+      (checksum-verified, fail-closed assembler; not a plugin)
+- [x] Live Playground boot of the patched core: Gutenberg loads,
+      StanPress sidebar + native wp-admin screen render,
+      `stanpress/v1/health` OK (16/16 HTTP + 6/6 browser checks)
+- [x] Live WordPress.org hub plugin install in the local instance
+- [x] GitHub OAuth Device Flow client ID wired as built-in default
+      (overridable; PAT paste under Advanced)
+- [x] Full GPLv2 license text; real app icons
+- [x] Local battery: tsc clean, vitest 52/52, cargo test 24/24,
+      Vite build OK
+- [ ] CI green on GitHub Actions + artifacts-only platform builds
+      (`.exe` / `.apk` / `.deb` / AppImage) proven
+- [ ] Live GitHub pull/edit/push and Internet Archive
+      login/upload/hotlink round-trips with a real account
+- [ ] Android release-signing keystore secret (debug APK meanwhile)
+- [ ] Tauri WebView Playground service-worker/OPFS spike on device
+- [ ] First tagged release (only after the above)
 
 ## Contributing
 

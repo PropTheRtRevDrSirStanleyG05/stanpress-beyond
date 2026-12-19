@@ -62,3 +62,21 @@
   AppImage, NO tag/release); GitHub/IA round-trips need Stanley's
   authorization (docs/round-trip.md); Android signing secrets;
   Tauri WebView Playground service-worker/OPFS spike.
+- 2026-12-18 20:22 PST — CI run #3 (50441880868, commit 5b78449) SUCCESS
+  (frontend-dist 105 KB + wordpress-assembled 42.3 MB artifacts).
+  Release artifacts run #1 (50441933497) still being monitored; run page
+  extraction so far shows only an exit-code-1 annotation (a job may have
+  failed) — not yet conclusive. README/NOTES stale portable-exe + Status
+  placeholders fixed locally, pending push.
+- 2026-12-18 20:28 PST — Release run #1 (50441933497) FAILURE: Linux
+  desktop artifact produced (desktop-ubuntu-latest 174 MB = deb +
+  AppImage), Windows NSIS job failed in 34s at step 8 (assemble),
+  Android skipped (needs: desktop). Root cause reproduced locally:
+  Windows checkout CRLF turns .patch files CRLF -> assembler context
+  mismatch ("hunk 1 for wp-settings.php does not apply"). Fix:
+  assemble.mjs normalizes CRLF in patch text (verified against CRLF
+  simulation: assembly + 7/7 markers OK), new .gitattributes pins
+  eol=lf, release.yml Android gets if: !cancelled() so a desktop leg
+  failure no longer skips the APK. Local battery: tsc clean,
+  vitest 52/52. Workflow file change needs web-UI upload (connector
+  has no workflows permission); re-dispatch artifacts-only after.

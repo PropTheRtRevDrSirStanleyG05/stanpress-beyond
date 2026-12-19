@@ -247,7 +247,11 @@ export async function writeZip(rootDir, zipPath) {
  * Returns [{ file, hunks }] for each file touched.
  */
 export async function applyPatch(patchText, rootDir, patchName = 'patch') {
-  const lines = patchText.split('\n');
+  // Normalize CRLF: a Windows checkout (core.autocrlf) turns .patch files
+  // into CRLF, which would otherwise make every context line mismatch the
+  // LF-only files extracted from the WordPress zip. (.gitattributes also
+  // pins eol=lf; this is belt-and-braces for existing checkouts.)
+  const lines = patchText.replace(/\r\n/g, '\n').split('\n');
   const touched = [];
   let i = 0;
   while (i < lines.length) {

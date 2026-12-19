@@ -102,9 +102,10 @@ from JS (`filePath`, `remoteFilename`, `accessKey`, …).
 ## Bundling / resources
 
 `tauri.conf.json` bundle targets: `nsis`, `deb`, `appimage` (APK comes from
-`tauri android build`; `bundle.android.minSdkVersion` is 24). The Windows
-*portable* exe is just the built `stanpress-beyond.exe` shipped as a plain
-artifact by CI — no bundler target needed.
+`tauri android build`; `bundle.android.minSdkVersion` is 24). There is no
+plain-binary *portable* Windows exe: it would ship without the bundled
+WordPress/Playground resources, so the NSIS installer is the Windows
+artifact.
 
 Resources map `resources/wordpress/` → `wordpress/` and
 `resources/playground/` → `playground/` in the bundle. This is deliberate:
@@ -122,10 +123,13 @@ repoint the `resources` map at those paths.) At runtime the Playground
 server looks in `<resourceDir>/playground` first, matching this map; in
 dev it also finds `../playground` / `../wordpress/build` directly.
 
-Icons in `icons/` are generated placeholders (dark rounded square, "S",
-accent bar) at 32/128/256/512 px + multi-size `.ico`. Stanley can replace
-them with real branding — keep the same file names/sizes (512×512
-`icon.png` is what `tauri android init` derives Android icons from).
+Icons in `icons/` are the real StanPress mark (white S + amber chevron on
+a navy rounded square), rendered deterministically by
+`scripts/gen-icons.py` (pure-stdlib SDF renderer) at 32/128/256/512 px +
+multi-size `.ico`. The PNG/ICO binaries are not in the repo (connector
+pushes are UTF-8-only); CI regenerates them before building. Keep the
+same file names/sizes if replacing (512×512 `icon.png` is what
+`tauri android init` derives Android icons from).
 
 ## Capabilities / CSP
 
