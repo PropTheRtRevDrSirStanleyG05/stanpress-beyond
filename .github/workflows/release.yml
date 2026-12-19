@@ -125,8 +125,10 @@ jobs:
     name: Android (APK)
     runs-on: ubuntu-latest
     # Runs after desktop so that, on a tag push, the draft release already
-    # exists and the APK can be attached to it.
+    # exists and the APK can be attached to it. !cancelled() so a failed
+    # desktop matrix leg (e.g. Windows) does not skip the APK build.
     needs: desktop
+    if: ${{ !cancelled() }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
