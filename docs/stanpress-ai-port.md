@@ -135,3 +135,64 @@ measured fidelity win (f32 parity already via Float32Array/fround) and
 would add a wasm-bindgen shim + binary larger than the JS it replaces.
 Decision: stay JS; revisit only if a future mechanism is compute-bound
 (e.g. FFT/sweep-ML at scale) with a measured benchmark.
+
+## Full-scale parity audit + caveat fixes (2026-12-19, plugin 0.4.0)
+
+Stanley: "Fix the caveats. Approximations should be replaced by full
+scale versions." Systematic audit vs current Synthexis clone (137
+files, 213,568 lines; strict in-scope Chimera+Pseudo 49 files /
+87,703 lines, 511 Rust #[test]s; out-of-scope 76 files / 115,810
+lines GGUF/Seed/GPU/training/cluster/native).
+
+Replaced with full-scale faithful versions (parity tests each):
+OCR segmentation + table-QA phrasing + PPM f32/escape_debug verbatim
+(pseudo_multimodal/pseudo_more_ml); pure-JS PNG decoder (DEFLATE,
+Adam7, CRC); publisherKey exact suffix set; strict base64; deep-layer
+conversation-summary + context-QA + extractive summary/QA/paraphrase
+branches (conversational.rs); full identity/capabilities templates;
+fluency answer(); UTF-8 byte limits; Unicode word splitting;
+symbolic2 exact constants (LIQUID_WIDTH=8 horizons [0.25,1,4],
+DEQ_WIDTH=16 lanes 2 iter 4..32, FF_WIDTH=16 layered, reservoir
+lambda 0.99 MAX 128 RLSRSV1); everywhere complete (refusal audit,
+curriculum, checklists); paradigms harness reports (10 ablations);
+all 23 math2 handlers in reason+symbolic (144 Rust vectors each);
+editor appendFallback implemented; browser seams full adapters
+(createImageBitmap image, WebAudio audio, video frames, fetch
+summarize, MCP fetch transport — user-configured endpoints only);
+JEPA invented caps removed (caller-driven uncapped + async chunked
+progress/cancel, bit-identical math); finalize/summarize force-load
+fluency Voice; persona name+voice configurable in plugin settings,
+threaded through export chat/widget/knowledge.json/editor.
+Previously unledgered files ported into lazy stanpress-ai-extra.js
+(228,808 B): agent_memory, alternatives, cascade tiers 0-5 + JEPA
+gate, corpus_semantics, moslora, procedural_qa (+structured),
+self_improve, pseudo_ai_coding_extra/tasks,
+pseudo_ai_generation_learning; partial-scope: community_knowledge
+(Ed25519/disk host seams), lit_tech (SeedLM/KD out), lowram_coding
+(git/LSP/native parsers out), session_state (seeded absorb out);
+auto_learn out of scope (seed training + sandbox).
+
+Parity verdict: mechanism parity in-scope — every Chimera Layer +
+Pseudo-AI mechanism is ported at full scale (exact dimensions:
+brain DIM=32, HDC-512, hypernet-128, KB 2,452 entries, 57 intents)
+or replaced above. NOT line-for-line transliteration (~210k Rust
+lines -> ~1.55 MB JS) and NOT behavioral/score parity proof: JS
+tests 545 total, ~99+ titles cite Rust vectors vs 511 Rust in-scope
+tests (~19-25% vector coverage); expanded fixture benchmark 34/34
+(fixture only). Remaining hard limits with evidence: SimpleWiki
+corpus (~68 MB index) not bundled — site knowledge pack replaces it
+(static-host infeasible unsharded); mmap FM-index has no browser
+equivalent (in-memory round-trip); sync JPEG decode impossible in
+browser (async createImageBitmap seam provided; PNG pure-JS sync);
+OCR backend always cpu; escape_debug exotic-codepoint printability
+approximated by Unicode categories; paradigms harness f64 vs Rust
+f32 (close, not bit-identical; heavy ablations manual-verified);
+host app has no persona input UI yet (plugin settings + export
+options carry it). Rust-faithful lite/heuristic mechanisms (OCR-lite
+design, sep-CMA-lite, heuristic NLI/POS/NER, Acklam norm_ppf) are
+the Rust algorithms themselves, not JS reductions.
+
+Sizes 0.4.0: core 94,811 B; reason 65,504; kb 142,523; fluency
+218,986; symbolic 259,557; ml 529,331; extra 228,808; editor
+11,486. Total AI assets ~1.55 MB raw, all lazy except core, largest
+file far under Cloudflare 25 MiB / GitHub Pages limits.

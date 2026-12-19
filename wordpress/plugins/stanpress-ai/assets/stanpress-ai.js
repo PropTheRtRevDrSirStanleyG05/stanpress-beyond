@@ -14,9 +14,13 @@
  * (seeded Chimera recurrence, GGUF runtime, GPU kernels, corpus-scale
  * retrieval) does not run in a static page and is not claimed here.
  *
- * No server, no API keys, no network except fetching the site's own
- * knowledge.json next to this script. Works on static hosting and,
- * with an inlined knowledge pack, from file://.
+ * No server, no API keys. Network only when the caller asks: the
+ * site's own knowledge.json next to this script, lazy sibling modules,
+ * and the explicit browser seams below (fetchAndSummarize / MCP / api
+ * transport) against caller/user-configured URLs only — there is no
+ * default endpoint, and fetch stays CORS-bound on static hosting.
+ * Works on static hosting and, with an inlined knowledge pack, from
+ * file://.
  *
  * GPL-2.0-or-later (part of StanPress Beyond); ported mechanisms MIT.
  */
@@ -25,6 +29,35 @@
 
 	var DIM = 32;
 	var INDEX_VERSION = 1;
+
+	/* Persona config (plugin settings -> export): name + voice/style
+	 * text. Sources, in order: explicit options, the exported
+	 * window.STANPRESS_AI_CONFIG, the knowledge pack's persona
+	 * field. Sanitized here too (control chars stripped, capped)
+	 * so a hand-edited config cannot break markup; all rendering
+	 * below uses textContent, never innerHTML, for persona strings. */
+	function normalizePersona(persona) {
+		var name = '', voice = '';
+		if (typeof persona === 'string') name = persona;
+		else if (persona && typeof persona === 'object') {
+			name = persona.personaName || persona.name || '';
+			voice = persona.personaVoice || persona.voice || '';
+		}
+		name = String(name || '').replace(/[\u0000-\u001f\u007f]/g, ' ')
+			.replace(/\s+/g, ' ').trim().slice(0, 80);
+		voice = String(voice || '').replace(/[\u0000-\u001f\u007f]/g, ' ')
+			.replace(/\s+/g, ' ').trim().slice(0, 500);
+		return { personaName: name || 'StanPress AI', personaVoice: voice };
+	}
+	function personaFrom(options, kb) {
+		if (options && (options.persona || options.personaName || options.personaVoice))
+			return normalizePersona(options.persona || options);
+		if (global.STANPRESS_AI_CONFIG) return normalizePersona(global.STANPRESS_AI_CONFIG);
+		if (kb && kb.index && kb.index.persona) return normalizePersona(kb.index.persona);
+		if (global.STANPRESS_AI_KNOWLEDGE && global.STANPRESS_AI_KNOWLEDGE.persona)
+			return normalizePersona(global.STANPRESS_AI_KNOWLEDGE.persona);
+		return normalizePersona(null);
+	}
 
 	/* ---------------------------------------------------------- text */
 
@@ -347,13 +380,16 @@
 			version: INDEX_VERSION,
 			generator: 'stanpress-ai',
 			siteName: options.siteName || '',
+			persona: normalizePersona(options.persona || options),
 			builtAt: options.builtAt || null,
 			chunks: chunks,
 		};
 	}
 
-	function KnowledgeBase(index) {
+	function KnowledgeBase(index, persona) {
 		this.index = index || { version: INDEX_VERSION, chunks: [] };
+		this.persona = personaFrom(
+			persona ? { persona: persona } : null, { index: this.index });
 		this.chunks = this.index.chunks || [];
 		this.bm25 = new Bm25();
 		var self = this;
@@ -481,6 +517,12 @@
 			if (sym) { this.brain.process(question, true);
 				return typeof sym === 'string' ? { answered: true, mechanism: 'symbolic', text: sym, citations: [], confidence: 0.9 } : sym; }
 		}
+		if (global.StanPressAIExtra && global.StanPressAIExtra.answer) {
+			try {
+				var extra = global.StanPressAIExtra.answer(question, options.extra || {});
+				if (extra && extra.answered) { this.brain.process(question, true); return extra; }
+			} catch (e) { /* extra module is additive; fall through */ }
+		}
 		if (global.StanPressAIML) {
 			var mlAns = null;
 			['moreMlAnswer','nlpAnswer','sweepMlAnswer','multimodalAnswer'].forEach(function (fn) {
@@ -505,7 +547,7 @@
 						text: typeof lf === 'string' ? lf : lf.text, citations: (lf && lf.citations) || [], confidence: 0.7 }; }
 			}
 			if (fl.answerConversational) {
-				var conv = fl.answerConversational(question, []);
+				var conv = fl.answerConversational(question, [], this.persona);
 				if (conv && conv.text && conv.confidence >= 0.6) {
 					this.brain.process(question, true);
 					return { answered: true, mechanism: 'conversational', text: conv.text,
@@ -570,8 +612,19 @@
 
 	/* --------------------------------------------------- summarize */
 
+	/* Sync summary. When fluency is loaded this is its exact
+	 * extractiveSummary (conversational mean-TF). The TF+HDC+CfC
+	 * variant below remains only for synchronous callers before the
+	 * lazy module arrives; async/UI paths use summarizeAsync, which
+	 * force-loads fluency and rejects rather than approximating. */
 	function summarize(text, maxSentences) {
 		maxSentences = maxSentences || 3;
+		var fluency = global.StanPressAIFluency;
+		if (fluency && fluency.extractiveSummary) {
+			var exact = fluency.extractiveSummary(htmlToText(text), maxSentences);
+			if (exact) return exact;
+			return htmlToText(text).replace(/\s+/g, ' ').trim();
+		}
 		var sentences = splitSentences(htmlToText(text));
 		if (sentences.length <= maxSentences) return sentences.join(' ');
 		var bm25 = new Bm25();
@@ -593,6 +646,884 @@
 			.slice(0, maxSentences)
 			.sort(function (a, b) { return a.i - b.i; })
 			.map(function (s) { return s.sentence; }).join(' ');
+	}
+
+	/* ------------------------------------------- browser seams (full-scale)
+	 * Host/browser adapters for the seams the pure-JS modules decline:
+	 * PNG/JPEG/etc. image decode (createImageBitmap + canvas), compressed
+	 * audio decode (WebAudio decodeAudioData), video frame extraction
+	 * (<video> + canvas), fetch_and_summarize (fetch), and MCP/api
+	 * execution transport (fetch JSON-RPC). Static-hosting honest: no
+	 * default server or endpoint anywhere below — every URL/endpoint is
+	 * supplied by the caller/user, fetch is CORS-bound, and failures are
+	 * plain errors (never a silent approximation). Decoded shapes are
+	 * exactly what stanpress-ai-ml.js already consumes: images
+	 * {width,height,data:RGBA} for imageStats/ocrLite/analyzeFrames,
+	 * audio {samples:[...],sampleRate} for analyzeAudio.
+	 * Caps mirror pseudo_multimodal.rs: MAX_PAYLOAD_BYTES 8 MiB,
+	 * MAX_IMAGE_PIXELS 4,000,000, MAX_IMAGE_SIDE 4096,
+	 * MAX_AUDIO_SAMPLES 48,000*120, MAX_FRAMES 64,
+	 * MAX_VIDEO_PAYLOAD_BYTES 16 MiB, MAX_VIDEO_TOTAL_PIXELS 8,000,000.
+	 * Callers may raise byte caps explicitly via opts.maxBytes; decoded
+	 * pixel/sample/frame caps stay (oversize images/frames are
+	 * downscaled to fit, audio is truncated with truncated:true). */
+	var SEAM_LIMITS = {
+		maxPayloadBytes: 8 * 1024 * 1024,
+		maxVideoPayloadBytes: 16 * 1024 * 1024,
+		maxImagePixels: 4000000,
+		maxImageSide: 4096,
+		maxAudioSamples: 48000 * 120,
+		maxFrames: 64,
+		maxVideoTotalPixels: 8000000,
+	};
+	function seamError(code, message) {
+		var err = new Error(message);
+		err.code = code;
+		return err;
+	}
+	function isBlobLike(value) {
+		return !!value && typeof value === 'object' &&
+			typeof value.arrayBuffer === 'function' &&
+			typeof value.size === 'number';
+	}
+	/** Blob/File | ArrayBuffer/view | data: URL -> Blob. A file: URL is
+	 * refused exactly as in Rust decode_payload (prompt text must never
+	 * become a local-file read); use attachFileInput/<input type=file>
+	 * so the user picks the file themselves. */
+	function inputToBlob(input, opts) {
+		opts = opts || {};
+		var maxBytes = opts.maxBytes == null
+			? SEAM_LIMITS.maxPayloadBytes : opts.maxBytes;
+		var blob = null;
+		if (isBlobLike(input)) {
+			blob = input;
+		} else if (input instanceof ArrayBuffer || ArrayBuffer.isView(input)) {
+			blob = new Blob([input], { type: opts.type || '' });
+		} else if (typeof input === 'string' && /^data:/i.test(input.trim())) {
+			var text = input.trim();
+			var comma = text.indexOf(',');
+			if (comma < 0) throw seamError('bad-data-url', 'Malformed data: URL.');
+			var meta = text.slice(5, comma);
+			var mime = meta.split(';')[0] || opts.type || '';
+			var payload = text.slice(comma + 1);
+			if (/;base64$/i.test(meta) || /;base64;/i.test(meta)) {
+				var binary;
+				try { binary = atob(payload.replace(/\s+/g, '')); }
+				catch (e) { throw seamError('bad-data-url', 'data: URL is not valid base64.'); }
+				var bytes = new Uint8Array(binary.length);
+				for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+				blob = new Blob([bytes], { type: mime });
+			} else {
+				blob = new Blob([decodeURIComponent(payload)], { type: mime });
+			}
+		} else if (typeof input === 'string' && /^file:/i.test(input.trim())) {
+			throw seamError('file-input-required',
+				'file: paths are not read from text (same refusal as Rust ' +
+				'decode_payload). Pick the file with a file input instead ' +
+				'(StanPressAI.attachFileInput) so the browser hands it over.');
+		} else {
+			throw seamError('bad-input',
+				'Expected a File/Blob, ArrayBuffer/typed array, or data: URL.');
+		}
+		if (isFinite(maxBytes) && blob.size > maxBytes) {
+			throw seamError('payload-too-large',
+				'Payload is ' + blob.size + ' bytes, over the ' + maxBytes +
+				'-byte cap (pseudo_multimodal MAX_PAYLOAD_BYTES; raise ' +
+				'opts.maxBytes explicitly to accept more).');
+		}
+		return blob;
+	}
+	function canvas2d(width, height) {
+		var canvas = null;
+		if (typeof OffscreenCanvas !== 'undefined') {
+			canvas = new OffscreenCanvas(width, height);
+		} else if (typeof document !== 'undefined' && document.createElement) {
+			canvas = document.createElement('canvas');
+			canvas.width = width;
+			canvas.height = height;
+		} else {
+			throw seamError('canvas-unavailable',
+				'No OffscreenCanvas or document canvas in this browser/context.');
+		}
+		var ctx = canvas.getContext && canvas.getContext('2d');
+		if (!ctx) throw seamError('canvas-unavailable', '2d canvas context unavailable.');
+		return { canvas: canvas, ctx: ctx };
+	}
+	/** Fit (w,h) inside the Rust image caps, preserving aspect. */
+	function fitImageDims(width, height, maxPixels, maxSide) {
+		var scale = Math.min(1, maxSide / width, maxSide / height,
+			Math.sqrt(maxPixels / (width * height)));
+		if (scale >= 1) return { width: width, height: height, downscaled: false };
+		return {
+			width: Math.max(1, Math.floor(width * scale)),
+			height: Math.max(1, Math.floor(height * scale)),
+			downscaled: true,
+		};
+	}
+	function drawableToImage(drawable, srcWidth, srcHeight, opts) {
+		opts = opts || {};
+		if (!(srcWidth > 0) || !(srcHeight > 0)) {
+			throw seamError('image-decode-failed', 'Decoded image has no dimensions.');
+		}
+		var fit = fitImageDims(srcWidth, srcHeight,
+			opts.maxPixels || SEAM_LIMITS.maxImagePixels,
+			opts.maxSide || SEAM_LIMITS.maxImageSide);
+		if (fit.downscaled && opts.downscale === false) {
+			throw seamError('image-too-large',
+				'Image is ' + srcWidth + 'x' + srcHeight + ', over the Rust caps (' +
+				SEAM_LIMITS.maxImageSide + 'px/side, ' + SEAM_LIMITS.maxImagePixels +
+				' pixels), and opts.downscale is false.');
+		}
+		var surface = canvas2d(fit.width, fit.height);
+		surface.ctx.drawImage(drawable, 0, 0, fit.width, fit.height);
+		var imageData = surface.ctx.getImageData(0, 0, fit.width, fit.height);
+		return {
+			width: fit.width, height: fit.height, data: imageData.data,
+			originalWidth: srcWidth, originalHeight: srcHeight,
+			downscaled: fit.downscaled,
+		};
+	}
+	/** PNG/JPEG/WebP/GIF/AVIF/... decode via the browser codec:
+	 * createImageBitmap -> OffscreenCanvas/canvas -> ImageData shape
+	 * {width,height,data} that ml imageStats/ocrLite consume directly.
+	 * Accepts File/Blob/bytes/data: URL, an ImageData-like object
+	 * (passed through after cap checks), or any createImageBitmap
+	 * source (HTMLImageElement, ImageBitmap, ...). */
+	function decodeImageBlob(input, opts) {
+		opts = opts || {};
+		if (input && typeof input === 'object' && input.data &&
+				input.width > 0 && input.height > 0 &&
+				input.data.length >= input.width * input.height * 4) {
+			var fit = fitImageDims(input.width, input.height,
+				opts.maxPixels || SEAM_LIMITS.maxImagePixels,
+				opts.maxSide || SEAM_LIMITS.maxImageSide);
+			if (fit.downscaled) {
+				throw seamError('image-too-large',
+					'ImageData is ' + input.width + 'x' + input.height +
+					', over the Rust image caps; downscale before passing it in.');
+			}
+			return Promise.resolve({
+				width: input.width, height: input.height, data: input.data,
+				originalWidth: input.width, originalHeight: input.height,
+				downscaled: false,
+			});
+		}
+		var source;
+		try {
+			source = (isBlobLike(input) || input instanceof ArrayBuffer ||
+				ArrayBuffer.isView(input) || typeof input === 'string')
+				? inputToBlob(input, opts) : input;
+		} catch (e) { return Promise.reject(e); }
+		var createBitmap = opts.createImageBitmap ||
+			(typeof createImageBitmap !== 'undefined' ? createImageBitmap : null);
+		if (!createBitmap) {
+			return Promise.reject(seamError('image-decode-unavailable',
+				'createImageBitmap is not available in this browser/context, ' +
+				'so PNG/JPEG cannot be decoded here.'));
+		}
+		return Promise.resolve()
+			.then(function () { return createBitmap(source); })
+			.then(function (bitmap) {
+				try {
+					return drawableToImage(bitmap, bitmap.width, bitmap.height, opts);
+				} finally {
+					if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+				}
+			}, function (err) {
+				throw seamError('image-decode-failed',
+					'Browser could not decode this image (' +
+					(err && err.message ? err.message : err) + ').');
+			});
+	}
+	/** File-picker adapter: the supported file: replacement. Wires an
+	 * <input type="file"> change event to handler(file, event); returns
+	 * a detach function. The file never leaves the device. */
+	function attachFileInput(input, handler, opts) {
+		if (!input || typeof input.addEventListener !== 'function') {
+			throw seamError('bad-input', 'attachFileInput needs a file input element.');
+		}
+		if (typeof handler !== 'function') {
+			throw seamError('bad-input', 'attachFileInput needs a handler function.');
+		}
+		opts = opts || {};
+		if (opts.accept && 'accept' in input) input.accept = opts.accept;
+		var listener = function (event) {
+			var files = (event.target && event.target.files) || input.files || [];
+			var file = files[0];
+			if (file) handler(file, event);
+		};
+		input.addEventListener('change', listener);
+		return function detach() {
+			if (typeof input.removeEventListener === 'function') {
+				input.removeEventListener('change', listener);
+			}
+		};
+	}
+	/* Force-load a lazy sibling module and verify its shape. Failure is
+	 * a plain error — callers below never fall back to an approximation
+	 * when the real module cannot load. */
+	function ensureFluencyModule() {
+		return loadModule('stanpress-ai-fluency.js', 'StanPressAIFluency')
+			.then(function () {
+				var fluency = global.StanPressAIFluency;
+				if (!fluency || !fluency.Voice || !fluency.Voice.orion ||
+						!fluency.vary || !fluency.hashSeed ||
+						!fluency.extractiveSummary) {
+					throw seamError('module-load-failed',
+						'Could not load stanpress-ai-fluency.js (Voice) next to ' +
+						'this script; refusing to substitute a fallback.');
+				}
+				return fluency;
+			});
+	}
+	function ensureMlModule() {
+		return loadModule('stanpress-ai-ml.js', 'StanPressAIML')
+			.then(function () {
+				var ml = global.StanPressAIML;
+				if (!ml || !ml.imageStats || !ml.analyzeAudio) {
+					throw seamError('module-load-failed',
+						'Could not load stanpress-ai-ml.js next to this script.');
+				}
+				return ml;
+			});
+	}
+	/** Decode + ml imageStats (+ caption scaffold, + ocrLite if
+	 * opts.ocr). Returns {image, stats, caption, ocr}. */
+	function analyzeImageBlob(input, opts) {
+		opts = opts || {};
+		return Promise.all([decodeImageBlob(input, opts), ensureMlModule()])
+			.then(function (parts) {
+				var image = parts[0], ml = parts[1];
+				var stats = ml.imageStats(image);
+				if (!stats) {
+					throw seamError('image-analysis-failed',
+						'Decoded image was rejected by imageStats caps.');
+				}
+				return {
+					image: image, stats: stats,
+					caption: ml.captionScaffold ? ml.captionScaffold(image, stats) : null,
+					ocr: opts.ocr && ml.ocrLite ? ml.ocrLite(image) : null,
+				};
+			});
+	}
+	function ocrImageBlob(input, opts) {
+		return analyzeImageBlob(input, Object.assign({}, opts, { ocr: true }))
+			.then(function (result) { return result.ocr; });
+	}
+	/** Compressed audio (MP3/AAC/Ogg/Opus/FLAC/WAV/...) decode via
+	 * WebAudio decodeAudioData -> mono mixdown {samples:[...],
+	 * sampleRate, channels, durationSec, truncated}, the exact shape
+	 * ml analyzeAudio/decodeWav use. No ASR is claimed (none exists in
+	 * the Rust pseudo tier either). */
+	function decodeAudioBlob(input, opts) {
+		opts = opts || {};
+		var blob;
+		try { blob = inputToBlob(input, opts); }
+		catch (e) { return Promise.reject(e); }
+		var context = opts.audioContext || null;
+		var ownContext = false;
+		if (!context) {
+			var Ctor = (typeof AudioContext !== 'undefined' && AudioContext) ||
+				(typeof webkitAudioContext !== 'undefined' && webkitAudioContext) ||
+				null;
+			if (Ctor) { context = new Ctor(); ownContext = true; }
+			else if (typeof OfflineAudioContext !== 'undefined') {
+				context = new OfflineAudioContext(1, 1, 44100);
+				ownContext = true;
+			}
+		}
+		if (!context || typeof context.decodeAudioData !== 'function') {
+			return Promise.reject(seamError('audio-decode-unavailable',
+				'WebAudio decodeAudioData is not available in this ' +
+				'browser/context, so compressed audio cannot be decoded here.'));
+		}
+		function finish(buffer) {
+			var channels = buffer.numberOfChannels || 1;
+			var frames = buffer.length;
+			var cap = opts.maxSamples || SEAM_LIMITS.maxAudioSamples;
+			var kept = Math.min(frames, cap);
+			var samples = new Array(kept);
+			var channelData = [];
+			for (var c = 0; c < channels; c++) {
+				channelData.push(buffer.getChannelData(c));
+			}
+			for (var i = 0; i < kept; i++) {
+				var sum = 0;
+				for (var ch = 0; ch < channels; ch++) sum += channelData[ch][i];
+				samples[i] = sum / channels;
+			}
+			if (ownContext && typeof context.close === 'function') {
+				try { context.close(); } catch (e) { /* already closed */ }
+			}
+			return {
+				samples: samples, sampleRate: buffer.sampleRate,
+				channels: channels, durationSec: frames / buffer.sampleRate,
+				truncated: kept < frames,
+			};
+		}
+		return blob.arrayBuffer().then(function (arrayBuffer) {
+			return new Promise(function (resolve, reject) {
+				var settled = false;
+				function ok(buffer) { if (!settled) { settled = true; resolve(finish(buffer)); } }
+				function bad(err) {
+					if (!settled) {
+						settled = true;
+						reject(seamError('audio-decode-failed',
+							'Browser could not decode this audio (' +
+							(err && err.message ? err.message : err) + ').'));
+					}
+				}
+				try {
+					/* decodeAudioData detaches its input; hand it a copy.
+					 * Promise form where available, callback form else. */
+					var maybePromise = context.decodeAudioData(
+						arrayBuffer.slice(0), ok, bad);
+					if (maybePromise && typeof maybePromise.then === 'function') {
+						maybePromise.then(ok, bad);
+					}
+				} catch (e) { bad(e); }
+			});
+		});
+	}
+	function analyzeAudioBlob(input, opts) {
+		return Promise.all([decodeAudioBlob(input, opts), ensureMlModule()])
+			.then(function (parts) {
+				var decoded = parts[0], ml = parts[1];
+				var analysis = ml.analyzeAudio(decoded.samples, decoded.sampleRate);
+				if (!analysis) {
+					throw seamError('audio-analysis-failed',
+						'Decoded audio was too short to analyze.');
+				}
+				return { decoded: decoded, analysis: analysis };
+			});
+	}
+	function waitForVideoEvent(video, eventName, timeoutMs, what) {
+		return new Promise(function (resolve, reject) {
+			var timer = null;
+			function cleanup() {
+				if (timer) clearTimeout(timer);
+				if (typeof video.removeEventListener === 'function') {
+					video.removeEventListener(eventName, onEvent);
+					video.removeEventListener('error', onError);
+				}
+			}
+			function onEvent() { cleanup(); resolve(); }
+			function onError() {
+				cleanup();
+				reject(seamError('video-decode-failed',
+					'Browser could not decode this video while ' + what + '.'));
+			}
+			video.addEventListener(eventName, onEvent);
+			video.addEventListener('error', onError);
+			if (isFinite(timeoutMs) && timeoutMs > 0) {
+				timer = setTimeout(function () {
+					cleanup();
+					reject(seamError('video-timeout',
+						'Timed out after ' + timeoutMs + 'ms while ' + what + '.'));
+				}, timeoutMs);
+			}
+		});
+	}
+	/** Video frame extraction via <video> + canvas. Input: File/Blob/
+	 * bytes/data: URL, or an http(s)/blob: URL string the caller
+	 * chose. opts.count (default 8, max Rust MAX_FRAMES 64 — more is
+	 * an error, not a silent clamp) or opts.times (seconds). Frames
+	 * are downscaled so the sequence fits MAX_VIDEO_TOTAL_PIXELS.
+	 * Returns [{width,height,data,timeSec}] for ml analyzeFrames. */
+	function extractVideoFrames(input, opts) {
+		opts = opts || {};
+		var timeoutMs = opts.timeoutMs == null ? 15000 : opts.timeoutMs;
+		var objectUrl = null;
+		var src;
+		try {
+			if (typeof input === 'string' &&
+					/^(https?:|blob:)/i.test(input.trim())) {
+				src = input.trim();
+			} else {
+				var blob = inputToBlob(input, {
+					maxBytes: opts.maxBytes == null
+						? SEAM_LIMITS.maxVideoPayloadBytes : opts.maxBytes,
+					type: opts.type,
+				});
+				if (typeof URL === 'undefined' || !URL.createObjectURL) {
+					throw seamError('video-decode-unavailable',
+						'URL.createObjectURL is unavailable for video decode.');
+				}
+				objectUrl = URL.createObjectURL(blob);
+				src = objectUrl;
+			}
+		} catch (e) { return Promise.reject(e); }
+		var video = opts.createVideoElement
+			? opts.createVideoElement()
+			: (typeof document !== 'undefined' && document.createElement
+				? document.createElement('video') : null);
+		if (!video || typeof video.addEventListener !== 'function') {
+			if (objectUrl) URL.revokeObjectURL(objectUrl);
+			return Promise.reject(seamError('video-decode-unavailable',
+				'No <video> element available in this browser/context.'));
+		}
+		video.muted = true;
+		video.playsInline = true;
+		video.preload = 'auto';
+		if (opts.crossOrigin) video.crossOrigin = opts.crossOrigin;
+		function cleanup() {
+			try { if (video.pause) video.pause(); } catch (e) { /* noop */ }
+			try {
+				video.removeAttribute && video.removeAttribute('src');
+				if (video.load) video.load();
+			} catch (e) { /* noop */ }
+			if (objectUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+				URL.revokeObjectURL(objectUrl);
+			}
+		}
+		var metadataReady = (video.readyState >= 1 && video.videoWidth > 0)
+			? Promise.resolve()
+			: waitForVideoEvent(video, 'loadedmetadata', timeoutMs,
+				'loading video metadata');
+		video.src = src;
+		return metadataReady.then(function () {
+			var duration = video.duration;
+			var times;
+			if (Array.isArray(opts.times) && opts.times.length) {
+				times = opts.times.slice();
+			} else {
+				var count = opts.count == null ? 8 : opts.count;
+				if (!Number.isInteger(count) || count < 1) {
+					throw seamError('bad-input', 'opts.count must be a positive integer.');
+				}
+				if (!isFinite(duration) || duration <= 0) {
+					throw seamError('video-decode-failed',
+						'Video duration is unknown, so frame times cannot be ' +
+						'chosen; pass opts.times explicitly.');
+				}
+				times = [];
+				for (var i = 0; i < count; i++) {
+					/* Midpoints of equal slices; avoid t=duration exactly. */
+					times.push(Math.min(duration * (i + 0.5) / count,
+						Math.max(0, duration - 0.001)));
+				}
+			}
+			if (times.length > SEAM_LIMITS.maxFrames) {
+				throw seamError('too-many-frames',
+					'Requested ' + times.length + ' frames, over the Rust ' +
+					'MAX_FRAMES cap of ' + SEAM_LIMITS.maxFrames + '.');
+			}
+			var perFramePixels = Math.floor(
+				SEAM_LIMITS.maxVideoTotalPixels / times.length);
+			var frames = [];
+			var chain = Promise.resolve();
+			times.forEach(function (time) {
+				chain = chain.then(function () {
+					var seeked = waitForVideoEvent(video, 'seeked', timeoutMs,
+						'seeking to ' + time + 's');
+					video.currentTime = time;
+					return seeked.then(function () {
+						var frame = drawableToImage(video,
+							video.videoWidth, video.videoHeight,
+							{ maxPixels: perFramePixels });
+						frame.timeSec = time;
+						frames.push(frame);
+					});
+				});
+			});
+			return chain.then(function () { return frames; });
+		}).then(function (frames) {
+			cleanup();
+			return frames;
+		}, function (err) {
+			cleanup();
+			throw err;
+		});
+	}
+	function analyzeVideoBlob(input, opts) {
+		return Promise.all([extractVideoFrames(input, opts), ensureMlModule()])
+			.then(function (parts) {
+				var frames = parts[0], ml = parts[1];
+				if (frames.length < 2) {
+					throw seamError('video-analysis-failed',
+						'analyzeFrames needs at least 2 frames; request more.');
+				}
+				var analysis = ml.analyzeFrames(frames);
+				if (!analysis) {
+					throw seamError('video-analysis-failed',
+						'Extracted frames were rejected by analyzeFrames caps.');
+				}
+				return { frames: frames, analysis: analysis };
+			});
+	}
+	/** Editor/file-picker dispatch by MIME type or extension. */
+	function analyzeMediaFile(file, opts) {
+		opts = opts || {};
+		var type = (file && file.type) || opts.type || '';
+		var name = ((file && file.name) || '').toLowerCase();
+		if (/^image\//.test(type) || /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/.test(name)) {
+			return analyzeImageBlob(file, opts).then(function (r) {
+				return Object.assign({ kind: 'image' }, r);
+			});
+		}
+		if (/^audio\//.test(type) || /\.(mp3|m4a|aac|ogg|oga|opus|flac|wav|webm)$/.test(name)) {
+			return analyzeAudioBlob(file, opts).then(function (r) {
+				return Object.assign({ kind: 'audio' }, r);
+			});
+		}
+		if (/^video\//.test(type) || /\.(mp4|m4v|mov|webm|ogv)$/.test(name)) {
+			return analyzeVideoBlob(file, opts).then(function (r) {
+				return Object.assign({ kind: 'video' }, r);
+			});
+		}
+		return Promise.reject(seamError('unsupported-media',
+			'Cannot tell whether "' + (name || type || 'this file') +
+			'" is image, audio, or video.'));
+	}
+	/* ---------------- fetch seams (caller-chosen URLs only) -------- */
+	/** Mirror of ml/Rust valid_url: http(s) with a dot in the host. */
+	function validHttpUrl(value) {
+		var s = String(value || '').trim();
+		if (!/^https?:\/\//i.test(s)) return false;
+		var rest = s.split('://')[1] || '';
+		return rest.indexOf('.') !== -1 && !/\s/.test(rest);
+	}
+	function fetchWithTimeout(url, init, opts) {
+		opts = opts || {};
+		var fetchImpl = opts.fetchImpl ||
+			(typeof fetch !== 'undefined' ? fetch : null);
+		if (!fetchImpl) {
+			return Promise.reject(seamError('fetch-unavailable',
+				'fetch is not available in this browser/context.'));
+		}
+		var timeoutMs = opts.timeoutMs == null ? 15000 : opts.timeoutMs;
+		var controller = null;
+		var timer = null;
+		var requestInit = Object.assign({}, init || {});
+		if (isFinite(timeoutMs) && timeoutMs > 0 &&
+				typeof AbortController !== 'undefined' && !requestInit.signal) {
+			controller = new AbortController();
+			requestInit.signal = controller.signal;
+			timer = setTimeout(function () { controller.abort(); }, timeoutMs);
+		}
+		return Promise.resolve()
+			.then(function () { return fetchImpl(url, requestInit); })
+			.then(function (response) {
+				if (timer) clearTimeout(timer);
+				return response;
+			}, function (err) {
+				if (timer) clearTimeout(timer);
+				if (err && (err.name === 'AbortError' ||
+						(controller && controller.signal.aborted))) {
+					throw seamError('fetch-timeout',
+						'Request to ' + url + ' timed out after ' + timeoutMs + 'ms.');
+				}
+				/* Browsers collapse CORS, DNS, and offline failures into
+				 * an opaque TypeError; say so plainly instead of guessing. */
+				throw seamError('fetch-failed',
+					'Could not fetch ' + url + ' (' +
+					(err && err.message ? err.message : err) + '). On static ' +
+					'hosting this is usually CORS (the target must send ' +
+					'Access-Control-Allow-Origin), a network failure, or the ' +
+					'URL being unreachable from this browser.');
+			});
+	}
+	/** Fetch one caller-chosen http(s) URL to readable text. */
+	function fetchUrlText(url, opts) {
+		opts = opts || {};
+		if (!validHttpUrl(url)) {
+			return Promise.reject(seamError('bad-url',
+				'Only http(s) URLs with a dotted host can be fetched: ' + url));
+		}
+		var maxBytes = opts.maxBytes == null
+			? SEAM_LIMITS.maxPayloadBytes : opts.maxBytes;
+		return fetchWithTimeout(url, {
+			method: 'GET',
+			headers: Object.assign(
+				{ Accept: 'text/html, text/plain, */*;q=0.5' }, opts.headers || {}),
+			credentials: opts.credentials || 'omit',
+			redirect: 'follow',
+		}, opts).then(function (response) {
+			if (!response.ok) {
+				throw seamError('fetch-http-error',
+					'Fetching ' + url + ' returned HTTP ' + response.status +
+					(response.statusText ? ' ' + response.statusText : '') + '.');
+			}
+			var declared = Number(response.headers &&
+				response.headers.get && response.headers.get('content-length'));
+			if (isFinite(maxBytes) && declared > maxBytes) {
+				throw seamError('payload-too-large',
+					'Response from ' + url + ' declares ' + declared +
+					' bytes, over the ' + maxBytes + '-byte cap.');
+			}
+			return response.text().then(function (body) {
+				if (isFinite(maxBytes) && body.length > maxBytes) {
+					throw seamError('payload-too-large',
+						'Response from ' + url + ' is over the ' + maxBytes +
+						'-byte cap.');
+				}
+				var contentType = (response.headers && response.headers.get &&
+					response.headers.get('content-type')) || '';
+				var isHtml = /html/i.test(contentType) || /^\s*</.test(body);
+				return {
+					url: response.url || url,
+					title: isHtml ? extractTitle(body, url) : url,
+					text: isHtml ? htmlToText(body) : body.trim(),
+					contentType: contentType, status: response.status,
+				};
+			});
+		});
+	}
+	/** pseudo_tools fetch_and_summarize over browser fetch: fetch bodies
+	 * for results lacking them (failures keep the snippet, counted and
+	 * reported), then summarize via ml apiSummarizeWeb (claim-evidence
+	 * pipeline). Results: [{title,url,snippet,body}] or [title,url,
+	 * snippet,body] rows. opts.fetcher(url)->Promise<string> overrides
+	 * the fetch adapter (the Rust Fetcher trait seam). */
+	function fetchAndSummarize(query, results, opts) {
+		opts = opts || {};
+		var rows = (results || []).map(function (row) {
+			return Array.isArray(row)
+				? { title: row[0] || '', url: row[1] || '',
+					snippet: row[2] || '', body: row[3] || '' }
+				: { title: row.title || '', url: row.url || '',
+					snippet: row.snippet || '', body: row.body || '' };
+		});
+		var fetchedOk = 0, fetchedFailed = 0, failures = [];
+		var chain = Promise.resolve();
+		rows.forEach(function (row, index) {
+			chain = chain.then(function () {
+				if (row.body || !validHttpUrl(row.url)) return null;
+				var fetching = opts.fetcher
+					? Promise.resolve().then(function () { return opts.fetcher(row.url); })
+						.then(function (html) { return htmlToText(html); })
+					: fetchUrlText(row.url, opts).then(function (page) {
+						if (!row.title) row.title = page.title;
+						return page.text;
+					});
+				return fetching.then(function (text) {
+					row.body = text;
+					fetchedOk++;
+				}, function (err) {
+					fetchedFailed++;
+					failures.push({ url: row.url,
+						error: err && err.message ? err.message : String(err) });
+				}).then(function () {
+					if (opts.onProgress) {
+						opts.onProgress({ index: index, total: rows.length,
+							fetchedOk: fetchedOk, fetchedFailed: fetchedFailed });
+					}
+				});
+			});
+		});
+		return chain.then(function () {
+			if (typeof opts.summarizer === 'function') {
+				return Promise.resolve(opts.summarizer(query, rows,
+					opts.maxSentences || 5));
+			}
+			return ensureMlModule().then(function (ml) {
+				var out = ml.apiSummarizeWeb(query, rows, opts.maxSentences || 5);
+				var parsed = null;
+				try { parsed = JSON.parse(out.json); } catch (e) { parsed = null; }
+				if (!parsed || parsed.declined) return null;
+				return {
+					text: parsed.summary, sentences: parsed.sentences,
+					sourcesUsed: parsed.sources_used,
+					duplicatesDropped: parsed.duplicates_dropped,
+					contradictions: parsed.contradictions,
+					claimEvidence: parsed.claim_evidence,
+					mechanism: out.mechanism,
+				};
+			});
+		}).then(function (summary) {
+			return {
+				summary: summary, fetchedOk: fetchedOk,
+				fetchedFailed: fetchedFailed, failures: failures,
+				results: rows,
+			};
+		});
+	}
+	/** Force-load fluency and use its extractiveSummary (conversational
+	 * mean-TF, verbatim) — no core TF+HDC+CfC variant, no fallback: if
+	 * fluency cannot load this rejects with a plain error. */
+	function summarizeAsync(text, maxSentences, opts) {
+		opts = opts || {};
+		return ensureFluencyModule().then(function (fluency) {
+			var plain = htmlToText(text);
+			var summary = fluency.extractiveSummary(plain, maxSentences || 3);
+			if (summary) return summary;
+			/* Fewer than 2 qualifying sentences: the text itself is the
+			 * summary (fluency returns null by design there). */
+			return plain.replace(/\s+/g, ' ').trim();
+		});
+	}
+	function summarizeUrl(url, opts) {
+		opts = opts || {};
+		return fetchUrlText(url, opts).then(function (page) {
+			return summarizeAsync(page.text, opts.maxSentences || 3, opts)
+				.then(function (summary) {
+					return { url: page.url, title: page.title, summary: summary };
+				});
+		});
+	}
+	/** Force-load fluency Voice (+ ml) and only then finalize, so the
+	 * brain bottleneck always varies with the real Voice — the local
+	 * deterministic vary in ml is never used on this path, and a load
+	 * failure rejects instead of approximating. opts.brain reuses an
+	 * existing MlBrain instance. */
+	function finalizeAnswerAsync(query, raw, mechanism, confidence, opts) {
+		opts = opts || {};
+		return Promise.all([ensureFluencyModule(), ensureMlModule()])
+			.then(function (parts) {
+				var ml = parts[1];
+				var brain = opts.brain || new ml.MlBrain();
+				var result = brain.finalizeAnswer(query, raw, mechanism, confidence);
+				if (result.varySource === 'local') {
+					throw seamError('voice-unavailable',
+						'Fluency Voice was loaded but finalize still used the ' +
+						'local vary; refusing the fallback result.');
+				}
+				return result;
+			});
+	}
+	/* ------------- MCP / api execution transport (fetch) ------------ */
+	/** JSON-RPC transport for ml McpCatalog: POSTs the request JSON to
+	 * a USER-CONFIGURED endpoint (required — there is no default MCP
+	 * server on static hosting) and resolves the response JSON text.
+	 * opts.headers carries any user-supplied auth; opts.timeoutMs
+	 * bounds each call. Errors are plain: HTTP status, timeout,
+	 * CORS/network, or non-JSON response. */
+	function createMcpFetchTransport(endpoint, opts) {
+		opts = opts || {};
+		if (!endpoint || typeof endpoint !== 'string' || !validHttpUrl(endpoint)) {
+			throw seamError('endpoint-required',
+				'An MCP endpoint URL must be configured by the user ' +
+				'(http(s)://host/...); StanPress AI ships no default server.');
+		}
+		var transport = function (requestJson) {
+			return fetchWithTimeout(endpoint, {
+				method: 'POST',
+				headers: Object.assign({
+					'Content-Type': 'application/json',
+					Accept: 'application/json',
+				}, opts.headers || {}),
+				body: typeof requestJson === 'string'
+					? requestJson : JSON.stringify(requestJson),
+				credentials: opts.credentials || 'omit',
+			}, opts).then(function (response) {
+				return response.text().then(function (body) {
+					if (!response.ok) {
+						throw seamError('mcp-http-error',
+							'MCP endpoint ' + endpoint + ' returned HTTP ' +
+							response.status + ': ' + body.slice(0, 200));
+					}
+					try { JSON.parse(body); }
+					catch (e) {
+						throw seamError('mcp-bad-response',
+							'MCP endpoint ' + endpoint +
+							' did not return JSON: ' + body.slice(0, 200));
+					}
+					return body;
+				});
+			});
+		};
+		transport.endpoint = endpoint;
+		return transport;
+	}
+	/** Async McpCatalog.executePlan over a fetch transport (or an
+	 * endpoint string, or any async transport function). Same
+	 * semantics as the sync ml version: $prev substitution, schema
+	 * validation, per-step verification, router stats recorded. */
+	function executeMcpPlanAsync(catalog, plan, endpointOrTransport, opts) {
+		opts = opts || {};
+		var transport = typeof endpointOrTransport === 'function'
+			? endpointOrTransport
+			: createMcpFetchTransport(endpointOrTransport, opts);
+		if (!catalog || !catalog.buildCall || !catalog.parseCallResult) {
+			return Promise.reject(seamError('bad-input',
+				'executeMcpPlanAsync needs an ml McpCatalog instance.'));
+		}
+		if (!plan || !plan.steps || !plan.steps.length) {
+			return Promise.reject(new Error('empty plan'));
+		}
+		if (plan.missing && plan.missing.length) {
+			return Promise.reject(new Error(
+				'missing slots: ' + plan.missing.join(', ')));
+		}
+		var prev = '';
+		var outputs = [];
+		var chain = Promise.resolve();
+		plan.steps.forEach(function (step) {
+			chain = chain.then(function () {
+				var call = JSON.parse(JSON.stringify(step));
+				call.args = (call.args || []).map(function (pair) {
+					return [pair[0], pair[1] === '$prev' ? prev : pair[1]];
+				});
+				var spec = catalog.router.spec(call.tool);
+				var ml = global.StanPressAIML;
+				if (spec && ml && ml.validateToolCall) {
+					var errs = ml.validateToolCall(spec, call).filter(function (e) {
+						return e.indexOf('unknown argument') === -1;
+					});
+					if (errs.length) {
+						throw new Error('validation: ' + errs.join('; '));
+					}
+				}
+				return Promise.resolve()
+					.then(function () { return transport(catalog.buildCall(call)); })
+					.then(function (response) {
+						var parsed;
+						try {
+							parsed = catalog.parseCallResult(call.tool, response);
+						} catch (e) {
+							catalog.router.record(call.tool, false);
+							throw e;
+						}
+						if (!parsed.verified) {
+							catalog.router.record(call.tool, false);
+							throw new Error(call.tool +
+								' result failed verification: ' +
+								parsed.text.slice(0, 120));
+						}
+						catalog.router.record(call.tool, true);
+						prev = parsed.text;
+						outputs.push(parsed.text);
+					}, function (err) {
+						catalog.router.record(call.tool, false);
+						throw err;
+					});
+			});
+		});
+		return chain.then(function () { return outputs; });
+	}
+	/** Generic api_* execution seam: POST a JSON payload to a
+	 * user-configured endpoint and resolve the parsed JSON response.
+	 * No default endpoint; plain HTTP/timeout/CORS errors. */
+	function postJsonToEndpoint(endpoint, payload, opts) {
+		opts = opts || {};
+		if (!endpoint || typeof endpoint !== 'string' || !validHttpUrl(endpoint)) {
+			return Promise.reject(seamError('endpoint-required',
+				'An api endpoint URL must be configured by the user ' +
+				'(http(s)://host/...); StanPress AI ships no default server.'));
+		}
+		return fetchWithTimeout(endpoint, {
+			method: 'POST',
+			headers: Object.assign({
+				'Content-Type': 'application/json',
+				Accept: 'application/json',
+			}, opts.headers || {}),
+			body: typeof payload === 'string' ? payload : JSON.stringify(payload),
+			credentials: opts.credentials || 'omit',
+		}, opts).then(function (response) {
+			return response.text().then(function (body) {
+				if (!response.ok) {
+					throw seamError('api-http-error',
+						'Endpoint ' + endpoint + ' returned HTTP ' +
+						response.status + ': ' + body.slice(0, 200));
+				}
+				try { return JSON.parse(body); }
+				catch (e) {
+					throw seamError('api-bad-response',
+						'Endpoint ' + endpoint + ' did not return JSON: ' +
+						body.slice(0, 200));
+				}
+			});
+		});
 	}
 
 	/* ------------------------------------------- editor assistance */
@@ -1206,13 +2137,17 @@
 	/** Full chat UI (the standard AI Chat page). */
 	function mountChat(root, kb, options) {
 		options = options || {};
+		var persona = personaFrom(options, kb);
+		if (kb) kb.persona = persona;
 		injectCss();
 		root.classList.add('spai');
 		var log = el('div', 'spai-log');
 		log.setAttribute('aria-live', 'polite');
 		var greeting = options.greeting ||
-			'Hi! Ask me anything about this website. I answer from the site\'s own ' +
-			'knowledge pack, entirely in your browser — nothing is sent anywhere.';
+			'Hi! I\'m ' + persona.personaName + '. Ask me anything about this ' +
+			'website. I answer from the site\'s own knowledge pack, entirely ' +
+			'in your browser — nothing is sent anywhere.' +
+			(persona.personaVoice ? ' Voice: ' + persona.personaVoice : '');
 		log.appendChild(el('div', 'spai-msg spai-bot', greeting));
 		var form = el('form', 'spai-form');
 		var input = el('input', 'spai-input');
@@ -1236,21 +2171,24 @@
 		root.appendChild(log);
 		root.appendChild(form);
 		root.appendChild(el('p', 'spai-note',
-			'StanPress AI by STANBEYOND · Chimera+Pseudo-AI, client-side · answers cite their sources'));
-		return { log: log, input: input };
+			persona.personaName + ' by STANBEYOND · Chimera+Pseudo-AI, client-side · answers cite their sources'));
+		return { log: log, input: input, persona: persona };
 	}
 
 	/** Tiny per-page chat box: summarize this page + ask about it. */
 	function mountWidget(kb, options) {
 		options = options || {};
+		var persona = personaFrom(options, kb);
+		if (kb) kb.persona = persona;
 		injectCss();
-		var fab = el('button', 'spai-fab', options.label || 'Ask AI');
+		var fab = el('button', 'spai-fab',
+			options.label || ('Ask ' + persona.personaName));
 		fab.setAttribute('aria-haspopup', 'dialog');
 		var panel = el('section', 'spai-panel spai');
 		panel.hidden = true;
 		panel.setAttribute('role', 'dialog');
-		panel.setAttribute('aria-label', 'Ask about this page');
-		panel.appendChild(el('h2', null, 'Ask about this page'));
+		panel.setAttribute('aria-label', 'Ask ' + persona.personaName + ' about this page');
+		panel.appendChild(el('h2', null, persona.personaName));
 		var quick = el('div', 'spai-quick');
 		var summarizeBtn = el('button', 'spai-chip', 'Summarize this page');
 		quick.appendChild(summarizeBtn);
@@ -1258,7 +2196,10 @@
 		var chatRoot = el('div');
 		panel.appendChild(chatRoot);
 		var chat = mountChat(chatRoot, kb, {
-			greeting: 'I can summarize this page or answer questions about this website.',
+			persona: persona,
+			greeting: 'I\'m ' + persona.personaName + '. I can summarize this ' +
+				'page or answer questions about this website.' +
+				(persona.personaVoice ? ' Voice: ' + persona.personaVoice : ''),
 		});
 		function pageText() {
 			var main = document.querySelector('main, article') || document.body;
@@ -1266,9 +2207,16 @@
 		}
 		summarizeBtn.addEventListener('click', function () {
 			chat.log.appendChild(el('div', 'spai-msg spai-user', 'Summarize this page'));
-			renderAnswer(chat.log, {
-				text: summarize(pageText(), 3) || 'This page has too little text to summarize.',
-				citations: [{ url: location.href, title: document.title || 'This page' }],
+			summarizeAsync(pageText(), 3).then(function (summary) {
+				renderAnswer(chat.log, {
+					text: summary || 'This page has too little text to summarize.',
+					citations: [{ url: location.href, title: document.title || 'This page' }],
+				});
+			}, function (err) {
+				renderAnswer(chat.log, {
+					text: 'Could not summarize: ' + err.message,
+					citations: [],
+				});
 			});
 		});
 		fab.addEventListener('click', function () {
@@ -1277,7 +2225,7 @@
 		});
 		document.body.appendChild(panel);
 		document.body.appendChild(fab);
-		return { fab: fab, panel: panel };
+		return { fab: fab, panel: panel, persona: persona };
 	}
 
 	/* ------------------------------------------------------ loading */
@@ -1302,8 +2250,12 @@
 			moduleLoading[file] = new Promise(function (resolve) {
 				var script = document.createElement('script');
 				script.src = scriptBase() + file;
-				script.onload = function () { resolve(true); };
-				script.onerror = function () { resolve(false); };
+				script.onload = function () { resolve(!!global[globalName]); };
+				script.onerror = function () {
+					/* Do not cache failures: a later force-load may retry. */
+					delete moduleLoading[file];
+					resolve(false);
+				};
 				document.head.appendChild(script);
 			});
 		}
@@ -1322,6 +2274,8 @@
 			jobs.push(loadModule('stanpress-ai-symbolic.js', 'StanPressAISymbolic'));
 		if (/^(ml|nlp|media|image|audio|table|chart|forecast|anomaly|cluster|classify|stem|readability):/i.test(q.trim()))
 			jobs.push(loadModule('stanpress-ai-ml.js', 'StanPressAIML'));
+		if (/^(task family:|procedural:|coding:|community:|session:|agent memory:)/i.test(q.trim()) || /\b(write|implement|code|function|program)\b[^?]*\b(gcd|vowels|two-fer|in (python|rust|javascript|gdscript))\b/i.test(q))
+			jobs.push(loadModule('stanpress-ai-extra.js', 'StanPressAIExtra'));
 		// Chat-shaped questions: KB facts + fluency/intent/long-form.
 		jobs.push(loadModule('stanpress-ai-kb.js', 'StanPressAIKB'));
 		jobs.push(loadModule('stanpress-ai-fluency.js', 'StanPressAIFluency'));
@@ -1335,7 +2289,7 @@
 			document.documentElement.hasAttribute('data-stanpress-ai-widget');
 		if (!chatRoot && !wantWidget) return Promise.resolve(null);
 		var start = function (index) {
-			var kb = new KnowledgeBase(index);
+			var kb = new KnowledgeBase(index, global.STANPRESS_AI_CONFIG || null);
 			if (chatRoot) mountChat(chatRoot, kb);
 			if (wantWidget) mountWidget(kb);
 			return kb;
@@ -1355,7 +2309,7 @@
 	}
 
 	var api = {
-		version: '0.3.0',
+		version: '0.4.0',
 		INDEX_VERSION: INDEX_VERSION,
 		norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 		splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,
@@ -1372,6 +2326,24 @@
 		voteAnswers: voteAnswers, lzLen: lzLen, ncd: ncd,
 		trainTree: trainTree, classifyByCompression: classifyByCompression,
 		extractiveQa: extractiveQa, ensureReasonModule: ensureReasonModule, ensureModules: ensureModules,
+		normalizePersona: normalizePersona, personaFrom: personaFrom,
+		/* browser seams (full-scale adapters, caller-configured URLs) */
+		SEAM_LIMITS: SEAM_LIMITS, inputToBlob: inputToBlob,
+		decodeImageBlob: decodeImageBlob, decodeImageFile: decodeImageBlob,
+		attachFileInput: attachFileInput,
+		analyzeImageBlob: analyzeImageBlob, ocrImageBlob: ocrImageBlob,
+		decodeAudioBlob: decodeAudioBlob, analyzeAudioBlob: analyzeAudioBlob,
+		extractVideoFrames: extractVideoFrames,
+		analyzeVideoBlob: analyzeVideoBlob, analyzeMediaFile: analyzeMediaFile,
+		validHttpUrl: validHttpUrl, fetchUrlText: fetchUrlText,
+		fetchAndSummarize: fetchAndSummarize, summarizeUrl: summarizeUrl,
+		summarizeAsync: summarizeAsync,
+		finalizeAnswerAsync: finalizeAnswerAsync,
+		ensureFluencyModule: ensureFluencyModule,
+		ensureMlModule: ensureMlModule,
+		createMcpFetchTransport: createMcpFetchTransport,
+		executeMcpPlanAsync: executeMcpPlanAsync,
+		postJsonToEndpoint: postJsonToEndpoint,
 	};
 	global.StanPressAI = api;
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;

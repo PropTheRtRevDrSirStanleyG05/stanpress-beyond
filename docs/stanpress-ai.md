@@ -106,7 +106,7 @@ ToS support. Exports are purely static files (no server code), all
 asset paths relative (project-pages subpath and custom domain both
 work), `.nojekyll` included for GitHub Pages, and every AI file is
 far under Cloudflare Pages' 25 MiB per-file limit (largest: the lazy
-ML module, ~505 KB raw / ~146 KB gzip; core engine ~56 KB). Lazy
+ML module, ~529 KB raw; core engine ~95 KB; total AI assets ~1.55 MB raw, lazy except core). Lazy
 modules (KB fact tables, fluency/intent, symbolic, ML/brain) load
 only when a visitor's question needs them. Brain state persistence
 (IndexedDB/localStorage) is on-device only and clearable via the

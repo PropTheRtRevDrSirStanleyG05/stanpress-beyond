@@ -2,7 +2,7 @@
  * StanPress AI reasoning module (lazy-loaded) by STANBEYOND.
  *
  * Faithful JS ports of Synthexis KeimKern Studio (MIT) mechanisms:
- * math subset (pseudo_math2.rs), sketches (pseudo_sweep_ml.rs),
+ * math (pseudo_math2.rs, all 23 handlers), sketches (pseudo_sweep_ml.rs),
  * Dung/d-separation/Nash/Shapley (pseudo_sweep_reason.rs), exact
  * Bayes (pseudo_bayes.rs), CSP AC-3+MRV (pseudo_csp.rs), graph
  * Dijkstra/PageRank/SCC (pseudo_sweep_reason.rs, pseudo_more_ml.rs),
@@ -16,7 +16,7 @@
 	'use strict';
 
 	/* ---------------------------------------------------------- math */
-	/* pseudo_math2.rs subset: conservative shapes, decline otherwise. */
+	/* pseudo_math2.rs: all 23 handlers, conservative decline. */
 
 	function fmtNum(v) {
 		if (!isFinite(v)) return null;
@@ -96,73 +96,628 @@
 		l: ['L', 1], ml: ['L', 0.001], dozen: ['count', 12],
 	};
 
-	/** numeric_target2 subset (pseudo_math2.rs): number or null. */
-	function numericTarget(question) {
-		var q = String(question || '').toLowerCase().replace(/[?]+$/, '').trim();
-		var m;
-		// fraction of: 3/4 of 80, two fifths of 50
-		if ((m = q.match(/(\d+)\/(\d+)\s+of\s+([\d,.]+)/))) {
-			return (parseInt(m[1], 10) / parseInt(m[2], 10)) * parseFloat(m[3].replace(/,/g, ''));
-		}
-		if ((m = q.match(/\b(one|two|three|four|five|six|seven|eight|nine|ten)\s+(halves|thirds|fourths|fifths|sixths|eighths|tenths)\s+of\s+([\d,.]+)/))) {
-			return WORD_NUM[m[1]] * WORD_NUM[m[2]] * parseFloat(m[3].replace(/,/g, ''));
-		}
-		// percent of / discount / increase
-		if ((m = q.match(/([\d,.]+)\s*%\s+of\s+([\d,.]+)/))) {
-			return parseFloat(m[1]) / 100 * parseFloat(m[2].replace(/,/g, ''));
-		}
-		if ((m = q.match(/([\d,.]+)\s*(?:dollars\s+)?(?:with\s+)?([\d,.]+)\s*%\s+(?:off|discount)/)) ||
-			(m = q.match(/([\d,.]+)\s*%\s+off\s+(?:of\s+)?([\d,.]+)/) && [null, m[2], m[1]])) {
-			return parseFloat(m[1]) * (1 - parseFloat(m[2]) / 100);
-		}
-		if ((m = q.match(/from\s+([\d,.]+)\s+to\s+([\d,.]+).*percent|percent.*from\s+([\d,.]+)\s+to\s+([\d,.]+)/))) {
-			var a = parseFloat(m[1] || m[3]), b = parseFloat(m[2] || m[4]);
-			return (b - a) / a * 100;
-		}
-		// combinatorics
-		if ((m = q.match(/choose\s+(\d+)\s+(?:from|out of)\s+(\d+)|c\((\d+),\s*(\d+)\)/))) {
-			return m[3] ? choose(+m[3], +m[4]) : choose(+m[2], +m[1]);
-		}
-		if ((m = q.match(/p\((\d+),\s*(\d+)\)|permutations?\s+of\s+(\d+)\s+(?:taken\s+)?(\d+)/))) {
-			var n = +(m[1] || m[3]), k = +(m[2] || m[4]);
-			return factorial(n) / factorial(n - k);
-		}
-		if ((m = q.match(/(\d+)!/))) return factorial(+m[1]);
-		// sequences: sum 1..100, nth term a1= d= n=
-		if ((m = q.match(/sum\s+(?:of\s+)?(?:numbers\s+)?1\s*(?:to|\.\.)\s*(\d+)/))) {
-			var nn = +m[1]; return nn * (nn + 1) / 2;
-		}
-		if ((m = q.match(/a1\s*=\s*(-?[\d.]+)[,\s]+d\s*=\s*(-?[\d.]+)[,\s]+n\s*=\s*(\d+)/))) {
-			return parseFloat(m[1]) + (+m[3] - 1) * parseFloat(m[2]);
-		}
-		// work rates: A in x hours, B in y hours together
-		if ((m = q.match(/(\d+(?:\.\d+)?)\s*hours?.*?(\d+(?:\.\d+)?)\s*hours?.*together/))) {
-			var x = parseFloat(m[1]), y = parseFloat(m[2]);
-			return /empty|drain/.test(q) ? 1 / (1 / x - 1 / y) : 1 / (1 / x + 1 / y);
-		}
-		// consecutive integers sum
-		if ((m = q.match(/(\d+)\s+consecutive\s+integers?\s+sum\s+(?:to\s+)?(\d+)/))) {
-			var cnt = +m[1], total = +m[2];
-			return (total - cnt * (cnt - 1) / 2) / cnt; // first term
-		}
-		// units: 5 km in m, 100 c to f
-		if ((m = q.match(/(-?[\d,.]+)\s*°?\s*c(?:elsius)?\s+(?:to|in)\s+°?\s*f/))) {
-			return parseFloat(m[1]) * 9 / 5 + 32;
-		}
-		if ((m = q.match(/(-?[\d,.]+)\s*°?\s*f(?:ahrenheit)?\s+(?:to|in)\s+°?\s*c/))) {
-			return (parseFloat(m[1]) - 32) * 5 / 9;
-		}
-		if ((m = q.match(/([\d,.]+)\s*([a-z]+)\s+(?:in|to)\s+([a-z]+)/)) &&
-			UNITS[m[2]] && UNITS[m[3]] && UNITS[m[2]][0] === UNITS[m[3]][0]) {
-			return parseFloat(m[1].replace(/,/g, '')) * UNITS[m[2]][1] / UNITS[m[3]][1];
-		}
-		// bare arithmetic expression
-		var expr = q.replace(/^(what is|calculate|compute|evaluate|solve)\s+/, '');
-		if (/^[-+*/%^().\d\s]+$/.test(expr) && /\d\s*[-+*/%^]\s*\d/.test(expr)) {
-			return evalExpr(expr);
-		}
-		return null;
-	}
+/* pseudo_math2.rs numeric_target2: all 23 handlers, Rust order
+   (pseudo_math2.rs:32-55): linear_system, polynomial_equation,
+   exponents_logs, probability_combinatorics, sequences, geometry,
+   unit_conversion, remainder_divisibility, mixture, interest, age,
+   consecutive_integers, sum_difference, ratio, percent, fraction,
+   work_rates, distance_rate_time, change_remainder, statistics,
+   verbal_algebra, each_per_totals, arithmetic_expression.
+   Conservative: decline (null) rather than guess. */
+function m2Normalize(q){
+ let s=String(q||'').toLowerCase();
+ const reps=[['×','*'],['·','*'],['÷','/'],['−','-'],['–','-'],['—','-'],
+  ['²','^2'],['³','^3'],['π',' pi '],['√',' sqrt '],['≤','<='],['≥','>='],
+  ['’',"'"],['£',' $ '],['€',' $ ']];
+ for(const [a,b] of reps)s=s.split(a).join(b);
+ s=s.replace(/([a-z])-([a-z])/g,'$1 $2');
+ const ones={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,
+  eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,
+  fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19};
+ const tens={twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,
+  eighty:80,ninety:90};
+ const ord={first:1,second:2,third:3,fourth:4,fifth:5,sixth:6,seventh:7,
+  eighth:8,ninth:9,tenth:10,eleventh:11,twelfth:12};
+ s=s.replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+(one|two|three|four|five|six|seven|eight|nine)\b/g,
+  (m,a,b)=>String(tens[a]+ones[b]));
+ s=s.replace(/\b(one|two|three|four|five|six|seven|eight|nine)\s+hundred(?:\s+(?:and\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))?\b/g,
+  (m,a,b)=>String(ones[a]*100+(b?(isNaN(+b)?(ones[b]||tens[b]||0):+b):0)));
+ s=s.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b(?!\s+(?:halves|half|thirds|quarters|fourths|fifths|sixths|sevenths|eighths|ninths|tenths)\b)/g,
+  m=>String(ones[m]!=null?ones[m]:tens[m]));
+ s=s.replace(/\b(third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+(term)\b/g,
+  (m,a)=>ord[a]+'th term');
+ return s.trim();}
+const M2N='(-?\\d[\\d,]*(?:\\.\\d+)?(?:/\\d+)?)';
+function m2n(t){if(t==null)return null;t=String(t).replace(/,/g,'');
+ if(t.includes('/')){const p=t.split('/');return +p[0]/+p[1];}return +t;}
+function m2nums(s){return (String(s).match(/-?\d[\d,]*(?:\.\d+)?/g)||[])
+ .map(x=>+x.replace(/,/g,''));}
+function m2fact(n){if(n<0||n>170||Math.floor(n)!==n)return null;
+ let r=1;for(let i=2;i<=n;i++)r*=i;return r;}
+function m2choose(n,k){if(k<0||k>n||Math.floor(n)!==n||Math.floor(k)!==k)
+  return null;k=Math.min(k,n-k);let r=1;
+ for(let i=0;i<k;i++)r=r*(n-i)/(i+1);return Math.round(r);}
+function m2Eval(expr){const s=String(expr).replace(/\s+/g,'');
+ if(!/^[-+*/%^().\d]+$/.test(s)||!/\d/.test(s))return null;let pos=0;
+ function add(){let v=mul();while(s[pos]==='+'||s[pos]==='-'){
+  const op=s[pos++],r=mul();v=op==='+'?v+r:v-r;}return v;}
+ function mul(){let v=pow();while(s[pos]==='*'||s[pos]==='/'||s[pos]==='%'){
+  const op=s[pos++],r=pow();v=op==='*'?v*r:op==='/'?v/r:v%r;}return v;}
+ function pow(){let v=atom();if(s[pos]==='^'){pos++;v=Math.pow(v,pow());}
+  return v;}
+ function atom(){if(s[pos]==='('){pos++;const v=add();
+   if(s[pos]===')')pos++;else return NaN;return v;}
+  if(s[pos]==='-'){pos++;return -atom();}
+  if(s[pos]==='+'){pos++;return atom();}
+  const m=s.slice(pos).match(/^\d+(?:\.\d+)?/);if(!m)return NaN;
+  pos+=m[0].length;return +m[0];}
+ const v=add();return pos===s.length&&isFinite(v)?v:null;}
+/* Linear polynomial in x (degree<=1) for equation solving. */
+function m2Poly(src){const s=String(src).replace(/\s+/g,'');let pos=0;
+ function add(){let v=mul();while(s[pos]==='+'||s[pos]==='-'){
+  const op=s[pos++],r=mul();if(!v||!r)return null;
+  v={a:v.a+(op==='+'?r.a:-r.a),b:v.b+(op==='+'?r.b:-r.b)};}return v;}
+ function mul(){let v=atom();
+  while(s[pos]==='*'||s[pos]==='/'||s[pos]==='('||s[pos]==='x'){
+   let op='*';if(s[pos]==='*'||s[pos]==='/')op=s[pos++];
+   const r=atom();if(!v||!r)return null;
+   if(op==='/'){if(r.a!==0||r.b===0)return null;
+    v={a:v.a/r.b,b:v.b/r.b};}
+   else{if(v.a!==0&&r.a!==0)return null;
+    v={a:v.a*r.b+r.a*v.b,b:v.b*r.b};}}return v;}
+ function atom(){if(s[pos]==='('){pos++;const v=add();
+   if(s[pos]!==')')return null;pos++;return v;}
+  if(s[pos]==='-'){pos++;const v=atom();
+   return v?{a:-v.a,b:-v.b}:null;}
+  if(s[pos]==='+'){pos++;return atom();}
+  if(s[pos]==='x'){pos++;return{a:1,b:0};}
+  const m=s.slice(pos).match(/^\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)?/);
+  if(!m)return null;pos+=m[0].length;return{a:0,b:m2n(m[0])};}
+ const v=add();return v&&pos===s.length?v:null;}
+
+function numericTarget2Full(question){
+ const s=m2Normalize(question).replace(/[?.]+$/,'');if(!s)return null;
+ let m;const N=M2N;
+ const handlers=[
+ /* 1 linear_system */
+ ()=>{const eqs=[...s.matchAll(/([+-]?\d*(?:\.\d+)?)\s*x\s*([+-])\s*(\d*(?:\.\d+)?)\s*y\s*=\s*(-?\d+(?:\.\d+)?)/g)];
+  if(eqs.length>=2){const rows=eqs.slice(0,2).map(e=>[
+    e[1]===''||e[1]==='+'?1:e[1]==='-'?-1:+e[1],
+    (e[2]==='-'?-1:1)*(e[3]===''?1:+e[3]),+e[4]]);
+   const det=rows[0][0]*rows[1][1]-rows[1][0]*rows[0][1];
+   if(!det)return null;
+   const x=(rows[0][2]*rows[1][1]-rows[1][2]*rows[0][1])/det;
+   const y=(rows[0][0]*rows[1][2]-rows[1][0]*rows[0][2])/det;
+   if(/\blarger\b|\bgreater\b/.test(s))return Math.max(x,y);
+   if(/\bsmaller\b|\blesser\b/.test(s))return Math.min(x,y);
+   if(/\bfind y\b|\bwhat is y\b|\bsolve for y\b/.test(s))return y;
+   return x;}
+  return null;},
+ /* 2 polynomial_equation */
+ ()=>{if((m=s.match(new RegExp('([+-]?\\d*(?:\\.\\d+)?)\\s*x\\^2\\s*([+-]\\s*\\d*(?:\\.\\d+)?)?\\s*x?\\s*([+-]\\s*\\d+(?:\\.\\d+)?)?\\s*(?:=\\s*0)?')))&&s.includes('x^2')){
+   const a=m[1]===''||m[1]==='+'?1:m[1]==='-'?-1:+m[1];
+   const b=m[2]?+(m[2].replace(/\s/g,'')===''||m[2].replace(/\s/g,'')==='+'?1:
+     m[2].replace(/\s/g,'')==='-'?-1:m[2].replace(/\s/g,'')):0;
+   const c=m[3]?+m[3].replace(/\s/g,''):0;
+   if(/discriminant/.test(s))return b*b-4*a*c;
+   if(/sum of (?:the )?roots/.test(s))return -b/a;
+   if(/product of (?:the )?roots/.test(s))return c/a;
+   if(!s.includes('='))return null;
+   const disc=b*b-4*a*c;if(disc<0)return null;
+   const r1=(-b-Math.sqrt(disc))/(2*a),r2=(-b+Math.sqrt(disc))/(2*a);
+   if(/larger|greater|bigger/.test(s))return Math.max(r1,r2);
+   if(/smaller|lesser|least/.test(s))return Math.min(r1,r2);
+   if(Math.abs(r1-r2)<1e-12)return r1;
+   return null;} /* ambiguous two roots: decline (Rust) */
+  if(s.includes('x')&&s.includes('=')&&!s.includes('^')&&/^(solve|find)\b|for x/.test(s)){
+   const parts=s.replace(/^(solve|find)\s+/,'').replace(/\s+for x\.?$/,'')
+    .split('=');
+   if(parts.length===2){const l=m2Poly(parts[0].replace(/[^0-9x+\-*/(). ]/g,'')),
+     r=m2Poly(parts[1].replace(/[^0-9x+\-*/(). ]/g,''));
+    if(l&&r&&(l.a-r.a)!==0)return (r.b-l.b)/(l.a-r.a);}}
+  return null;},
+ /* 3 exponents_logs */
+ ()=>{if((m=s.match(new RegExp('log\\s+base\\s+'+N+'\\s+of\\s+'+N)))||
+      (m=s.match(new RegExp('log_\\{?'+N+'\\}?\\s*\\(?\\s*'+N))))
+   return Math.log(m2n(m[2]))/Math.log(m2n(m[1]));
+  if((m=s.match(new RegExp('\\bln\\s*\\(?\\s*'+N))))return Math.log(m2n(m[1]));
+  if((m=s.match(new RegExp('\\blog\\s*\\(\\s*'+N+'\\s*\\)'))))
+   return Math.log10(m2n(m[1]));
+  if((m=s.match(new RegExp('square root of\\s+'+N)))||
+     (m=s.match(new RegExp('sqrt\\s*\\(?\\s*'+N))))return Math.sqrt(m2n(m[1]));
+  if((m=s.match(new RegExp('cube root of\\s+'+N))))return Math.cbrt(m2n(m[1]));
+  if((m=s.match(new RegExp(N+'\\s*\\^\\s*x\\s*=\\s*'+N))))
+   return Math.log(m2n(m[2]))/Math.log(m2n(m[1]));
+  if((m=s.match(new RegExp(N+'\\s+to the power of\\s+'+N))))
+   return Math.pow(m2n(m[1]),m2n(m[2]));
+  if((m=s.match(new RegExp(N+'\\s+squared\\b'))))return m2n(m[1])**2;
+  if((m=s.match(new RegExp(N+'\\s+cubed\\b'))))return m2n(m[1])**3;
+  if((m=s.match(new RegExp(N+'\\s*\\^\\s*(-?\\d+(?:\\.\\d+)?)')))&&
+     /what|calculate|evaluate|value|solve|find|=/.test(s))
+   return Math.pow(m2n(m[1]),+m[2]);
+  return null;},
+ /* 4 probability_combinatorics */
+ ()=>{if((m=s.match(new RegExp(N+'\\s+choose\\s+'+N)))||
+      (m=(m=s.match(new RegExp('choose\\s+'+N+'\\s+(?:from|out of)\\s+'+N)))?[null,m[2],m[1]]:null)||
+      (m=(m=s.match(new RegExp('committee of\\s+'+N+'[^.]*chosen from\\s+'+N)))?[null,m[2],m[1]]:null)||
+      (m=s.match(/c\((\d+),\s*(\d+)\)/)))
+   return m2choose(m2n(m[1]),m2n(m[2]));
+  if((m=s.match(new RegExp('permutations?[^0-9]*of\\s+'+N+'[^.]*taken\\s+'+N)))||
+     (m=s.match(/p\((\d+),\s*(\d+)\)/))){
+   const n=m2n(m[1]),k=m2n(m[2]);
+   return m2fact(n)!=null&&m2fact(n-k)?m2fact(n)/m2fact(n-k):null;}
+  if((m=s.match(new RegExp('factorial of\\s+'+N)))||
+     (m=s.match(/(\d+)!/)))return m2fact(m2n(m[1]));
+  if((m=s.match(new RegExp('ways can\\s+'+N+'\\s+\\w+ be arranged'))) ||
+     (m=s.match(new RegExp('arrange\\s+'+N+'\\s+\\w+'))))
+   return m2fact(m2n(m[1]));
+  if(/probability/.test(s)){
+   const colors=[...s.matchAll(/(\d+(?:\.\d+)?)\s+(red|blue|green|yellow|black|white|orange|purple|pink|brown)\b/g)];
+   if(colors.length>=2){const asked=s.match(/drawing an?\s+(red|blue|green|yellow|black|white|orange|purple|pink|brown)/);
+    if(asked){const total=colors.reduce((a,c)=>a+ +c[1],0);
+     const hit=colors.find(c=>c[2]===asked[1]);
+     if(hit&&total)return +hit[1]/total;}}
+   if((m=s.match(/(?:two|2) dice[^.]*sum (?:of )?(\d+)|sum (?:of )?(\d+)[^.]*two dice|rolling[^.]*sum (?:of )?(\d+)/))){
+    const target=+(m[1]||m[2]||m[3]);let fav=0;
+    for(let i=1;i<=6;i++)for(let j=1;j<=6;j++)if(i+j===target)fav++;
+    return fav/36;}
+   if(/ace/.test(s)&&/deck|card/.test(s))return 4/52;
+   if(/die|dice/.test(s)){
+    if(/even/.test(s))return 0.5;if(/odd/.test(s))return 0.5;
+    if((m=s.match(/rolling an?\s+(\d)/)))return 1/6;}
+   if(/coin|heads|tails/.test(s)){
+    if(/twice|two flips|both/.test(s))return 0.25;
+    return 0.5;}}
+  return null;},
+ /* 5 sequences */
+ ()=>{if((m=s.match(new RegExp('arithmetic sequence[^.]*first term\\s+'+N+'[^.]*common difference\\s+'+N+'[\\s\\S]*?(\\d+)(?:st|nd|rd|th) term'))))
+   return m2n(m[1])+(+m[3]-1)*m2n(m[2]);
+  if((m=s.match(new RegExp('geometric sequence[^.]*first term\\s+'+N+'[^.]*common ratio\\s+'+N+'[\\s\\S]*?(\\d+)(?:st|nd|rd|th) term'))))
+   return m2n(m[1])*Math.pow(m2n(m[2]),+m[3]-1);
+  if((m=s.match(new RegExp('a1\\s*=\\s*'+N+'[,\\s]+d\\s*=\\s*'+N+'[,\\s]+n\\s*=\\s*(\\d+)'))))
+   return m2n(m[1])+(+m[3]-1)*m2n(m[2]);
+  if((m=s.match(new RegExp('a1\\s*=\\s*'+N+'[,\\s]+r\\s*=\\s*'+N+'[,\\s]+n\\s*=\\s*(\\d+)'))))
+   return m2n(m[1])*Math.pow(m2n(m[2]),+m[3]-1);
+  if((m=s.match(/sum of (?:the )?(?:integers|numbers) from\s+(-?\d+)\s+to\s+(-?\d+)/))||
+     (m=s.match(/sum\s+(?:of\s+)?(?:numbers\s+)?(-?\d+)\s*(?:to|\.\.)\s*(-?\d+)/))){
+   const a=+m[1],b=+m[2],n=b-a+1;return n*(a+b)/2;}
+  if((m=s.match(/sum of the first\s+(\d+)\s+(positive integers|integers|numbers|even numbers|odd numbers)/))){
+   const n=+m[1];
+   if(/even/.test(m[2]))return n*(n+1);
+   if(/odd/.test(m[2]))return n*n;
+   return n*(n+1)/2;}
+  if((m=s.match(/next (?:term|number)[^.]*?(-?\d+(?:\.\d+)?(?:\s*,\s*-?\d+(?:\.\d+)?){2,})/))){
+   const xs=m[1].split(',').map(x=>+x),d=xs[1]-xs[0];
+   if(xs.every((v,i)=>i===0||Math.abs(v-xs[i-1]-d)<1e-9))
+    return xs[xs.length-1]+d;
+   if(xs[0]!==0){const r=xs[1]/xs[0];
+    if(xs.every((v,i)=>i===0||Math.abs(v/xs[i-1]-r)<1e-9))
+     return xs[xs.length-1]*r;}}
+  return null;},
+ /* 6 geometry */
+ ()=>{const piCoeff=/in terms of pi/.test(s)?1:Math.PI;
+  if((m=s.match(new RegExp('supplement of an?\\s+'+N))))return 180-m2n(m[1]);
+  if((m=s.match(new RegExp('complement of an?\\s+'+N))))return 90-m2n(m[1]);
+  const sides={triangle:3,quadrilateral:4,pentagon:5,hexagon:6,heptagon:7,
+   octagon:8,nonagon:9,decagon:10};
+  if((m=s.match(/(triangle|quadrilateral|pentagon|hexagon|heptagon|octagon|nonagon|decagon)/))&&
+     /interior angle/.test(s)){
+   const n=sides[m[1]],sum=(n-2)*180;
+   return /each|one interior|an interior/.test(s)?sum/n:sum;}
+  if((m=s.match(/regular polygon with\s+(\d+)\s+sides/))&&/interior angle/.test(s)){
+   const n=+m[1];return /sum/.test(s)?(n-2)*180:(n-2)*180/n;}
+  if((m=s.match(new RegExp('circle[^.]*radius\\s+'+N)))||
+     (m=s.match(new RegExp('radius\\s+'+N+'[^.]*circle')))){
+   const r=m2n(m[1]);
+   if(/circumference/.test(s))return 2*piCoeff*r;
+   if(/area/.test(s))return piCoeff*r*r;}
+  if((m=s.match(new RegExp('circle[^.]*diameter\\s+'+N)))){
+   const r=m2n(m[1])/2;
+   if(/circumference/.test(s))return 2*piCoeff*r;
+   if(/area/.test(s))return piCoeff*r*r;}
+  if((m=s.match(new RegExp('cylinder[^.]*radius\\s+'+N+'[^.]*height\\s+'+N)))){
+   if(/volume/.test(s))return piCoeff*m2n(m[1])**2*m2n(m[2]);}
+  if((m=s.match(new RegExp('sphere[^.]*radius\\s+'+N)))){
+   if(/volume/.test(s))return 4/3*piCoeff*m2n(m[1])**3;
+   if(/surface/.test(s))return 4*piCoeff*m2n(m[1])**2;}
+  if((m=s.match(new RegExp('rectangle[^.]*length\\s+'+N+'[^.]*width\\s+'+N)))||
+     (m=s.match(new RegExp('rectangle[^.]*'+N+'[^.]*?'+N)))){
+   const a=m2n(m[1]),b=m2n(m[2]);
+   if(/perimeter/.test(s))return 2*(a+b);
+   if(/area/.test(s))return a*b;}
+  if((m=s.match(new RegExp('square[^.]*side\\s+'+N)))){
+   const a=m2n(m[1]);
+   if(/perimeter/.test(s))return 4*a;
+   if(/area/.test(s))return a*a;}
+  if((m=s.match(new RegExp('triangle[^.]*base\\s+'+N+'[^.]*height\\s+'+N)))){
+   if(/area/.test(s))return 0.5*m2n(m[1])*m2n(m[2]);}
+  if((m=s.match(new RegExp('legs? of\\s+'+N+'\\s+and\\s+'+N)))&&/hypotenuse/.test(s))
+   return Math.hypot(m2n(m[1]),m2n(m[2]));
+  if((m=s.match(new RegExp('cube[^.]*side\\s+'+N)))){
+   const a=m2n(m[1]);
+   if(/surface/.test(s))return 6*a*a;
+   if(/volume/.test(s))return a**3;}
+  if((m=s.match(new RegExp('box[^.]*length\\s+'+N+'[^.]*width\\s+'+N+'[^.]*height\\s+'+N)))){
+   if(/volume/.test(s))return m2n(m[1])*m2n(m[2])*m2n(m[3]);}
+  return null;},
+ /* 7 unit_conversion */
+ ()=>{if((m=s.match(new RegExp(N+'\\s*(?:degrees?\\s*)?c(?:elsius)?\\b[^.]*?(?:to|in)\\s*(?:degrees?\\s*)?f'))))
+   return m2n(m[1])*9/5+32;
+  if((m=s.match(new RegExp(N+'\\s*(?:degrees?\\s*)?f(?:ahrenheit)?\\b[^.]*?(?:to|in)\\s*(?:degrees?\\s*)?c'))))
+   return (m2n(m[1])-32)*5/9;
+  const U={km:['m',1000],kilometer:['m',1000],kilometers:['m',1000],
+   m:['m',1],meter:['m',1],meters:['m',1],metre:['m',1],metres:['m',1],
+   cm:['m',0.01],centimeter:['m',0.01],centimeters:['m',0.01],
+   mm:['m',0.001],millimeter:['m',0.001],millimeters:['m',0.001],
+   mi:['m',1609.344],mile:['m',1609.344],miles:['m',1609.344],
+   ft:['m',0.3048],foot:['m',0.3048],feet:['m',0.3048],
+   in:['m',0.0254],inch:['m',0.0254],inches:['m',0.0254],
+   yard:['m',0.9144],yards:['m',0.9144],yd:['m',0.9144],
+   kg:['kg',1],kilogram:['kg',1],kilograms:['kg',1],
+   g:['kg',0.001],gram:['kg',0.001],grams:['kg',0.001],
+   lb:['kg',0.45359237],lbs:['kg',0.45359237],pound:['kg',0.45359237],
+   pounds:['kg',0.45359237],ounce:['kg',0.028349523125],
+   ounces:['kg',0.028349523125],oz:['kg',0.028349523125],
+   h:['s',3600],hour:['s',3600],hours:['s',3600],hr:['s',3600],
+   min:['s',60],minute:['s',60],minutes:['s',60],
+   s:['s',1],second:['s',1],seconds:['s',1],sec:['s',1],
+   day:['s',86400],days:['s',86400],week:['s',604800],weeks:['s',604800],
+   l:['L',1],liter:['L',1],liters:['L',1],litre:['L',1],litres:['L',1],
+   ml:['L',0.001],milliliter:['L',0.001],milliliters:['L',0.001],
+   gallon:['L',3.785411784],gallons:['L',3.785411784],
+   cent:['$',0.01],cents:['$',0.01],dollar:['$',1],dollars:['$',1],
+   dozen:['count',12],egg:['count',1],eggs:['count',1],
+   item:['count',1],items:['count',1]};
+  const conv=(v,from,to)=>U[from]&&U[to]&&U[from][0]===U[to][0]
+   ?v*U[from][1]/U[to][1]:null;
+  if((m=s.match(new RegExp('how many\\s+([a-z]+)\\s+(?:are\\s+)?in\\s+'+N+'\\s*([a-z]+)'))))
+   return conv(m2n(m[2]),m[3],m[1]);
+  if((m=s.match(new RegExp('(?:convert\\s+)?'+N+'\\s*([a-z]+)\\s+(?:in|to)\\s+([a-z]+)'))))
+   return conv(m2n(m[1]),m[2],m[3]);
+  return null;},
+ /* 8 remainder_divisibility */
+ ()=>{if((m=s.match(new RegExp('remainder when\\s+'+N+'\\s+is divided by\\s+'+N)))||
+     (m=s.match(new RegExp(N+'\\s*(?:mod|%)\\s*'+N))))
+   return m2n(m[1])%m2n(m[2]);
+  if((m=s.match(new RegExp('(?:gcd|greatest common (?:divisor|factor))[^0-9]*'+N+'\\s+and\\s+'+N)))){
+   let a=Math.abs(m2n(m[1])),b=Math.abs(m2n(m[2]));
+   while(b)[a,b]=[b,a%b];return a;}
+  if((m=s.match(new RegExp('(?:lcm|least common multiple)[^0-9]*'+N+'\\s+and\\s+'+N)))){
+   let a=m2n(m[1]),b=m2n(m[2]),x=a,y=b;while(y)[x,y]=[y,x%y];
+   return a*b/x;}
+  if((m=s.match(new RegExp(N+'\\s+\\w+ are packed in boxes of\\s+'+N)))){
+   if(/left over|remaining|remainder/.test(s))return m2n(m[1])%m2n(m[2]);
+   if(/full boxes|how many boxes/.test(s))
+    return Math.floor(m2n(m[1])/m2n(m[2]));}
+  if((m=s.match(new RegExp('how many numbers between\\s+'+N+'\\s+and\\s+'+N+'\\s+are divisible by\\s+'+N)))){
+   const a=m2n(m[1]),b=m2n(m[2]),d=m2n(m[3]);
+   return Math.floor(b/d)-Math.floor((a-1)/d);}
+  if((m=s.match(new RegExp('how many factors does\\s+'+N+'\\s+have')))){
+   const n=m2n(m[1]);let c=0;
+   for(let i=1;i<=n;i++)if(n%i===0)c++;return c;}
+  if((m=s.match(/sum of the digits of\s+(\d+)/)))
+   return m[1].split('').reduce((a,c)=>a+ +c,0);
+  return null;},
+ /* 9 mixture */
+ ()=>{if(!/solution|mixture|concentration/.test(s))return null;
+  if((m=s.match(new RegExp('how many liters of an?\\s+'+N+'%\\s*solution must be added to\\s+'+N+'\\s*liters of an?\\s+'+N+'%[^.]*to get an?\\s+'+N+'%')))){
+   const p1=m2n(m[1]),v2=m2n(m[2]),p2=m2n(m[3]),pt=m2n(m[4]);
+   return v2*(p2-pt)/(pt-p1);}
+  if((m=s.match(new RegExp('water is added to\\s+'+N+'\\s*liters of an?\\s+'+N+'%[^.]*to get an?\\s+'+N+'%')))){
+   const v=m2n(m[1]),p=m2n(m[2]),pt=m2n(m[3]);
+   return v*p/pt-v;}
+  if((m=s.match(new RegExp(N+'\\s*(?:liters?|l|kg|ml)\\s+of an?\\s+'+N+'%[^.]*?'+N+'\\s*(?:liters?|l|kg|ml)\\s+of an?\\s+'+N+'%')))){
+   const v1=m2n(m[1]),p1=m2n(m[2]),v2=m2n(m[3]),p2=m2n(m[4]);
+   return (v1*p1+v2*p2)/(v1+v2);}
+  return null;},
+ /* 10 interest */
+ ()=>{if(!/interest|invested|compounded/.test(s))return null;
+  const pct=s.match(new RegExp(N+'\\s*%'));
+  const years=s.match(new RegExp(N+'\\s*years'));
+  const nums=m2nums(s).filter(v=>!(pct&&v===m2n(pct[1]))&&
+   !(years&&v===m2n(years[1])));
+  if(!pct||!years||!nums.length)return null;
+  const principal=nums[0],rate=m2n(pct[1])/100,t=m2n(years[1]);
+  if(/compound/.test(s)){
+   const total=principal*Math.pow(1+rate,t);
+   return /interest (?:is )?earned|how much interest/.test(s)
+    ?total-principal:total;}
+  const interest=principal*rate*t;
+  return /total|amount/.test(s)&&!/how much interest|interest earned/.test(s)
+   ?principal+interest:interest;},
+ /* 11 age */
+ ()=>{if(!/\bold\b|\bage\b|\bages\b|twice[\s\S]*sum|sum[\s\S]*twice/.test(s))return null;
+  const mult=/twice as old|double[^.]*old|\btwice\b/.test(s)?2:
+   /three times as old|thrice as old/.test(s)?3:
+   (m=s.match(new RegExp(N+'\\s+times as old')))?m2n(m[1]):
+   (m=s.match(new RegExp(N+'\\s+times older')))?m2n(m[1]):null;
+  const olderWords=['father','mother','parent','grandfather','grandmother',
+   'grandpa','grandma','older','elder','man','woman'];
+  const youngerWords=['son','daughter','child','younger','boy','girl','kid',
+   'baby','brother','sister'];
+  const question=s.split('.').pop();
+  const askedSide=()=>{const rel=s.indexOf('as old as');
+   if(rel>=0){const before=s.slice(0,rel).split(/\s+/).filter(Boolean);
+    const subj=[...before].reverse().find(w=>/^[a-z]+$/.test(w)&&
+     !['is','was','will','be','twice','times','as','old'].includes(w)&&
+     isNaN(+w));
+    const obj=s.slice(rel+9).split(/\s+/).find(w=>/^[a-z]+$/.test(w));
+    if(subj&&obj&&subj!==obj){
+     if(new RegExp('\\b'+subj+'\\b').test(question))return true;
+     if(new RegExp('\\b'+obj+'\\b').test(question))return false;}}
+   const rel2=s.indexOf('older than');
+   if(rel2>=0){const before=s.slice(0,rel2).split(/\s+/).filter(Boolean);
+    const subj=[...before].reverse().find(w=>/^[a-z]+$/.test(w)&&
+     !['is','was','years','year','older','than'].includes(w)&&isNaN(+w));
+    const obj=s.slice(rel2+10).split(/\s+/).find(w=>/^[a-z]+$/.test(w)&&
+     !['his','her','their','the','a','an'].includes(w));
+    if(subj&&obj&&subj!==obj){
+     if(new RegExp('\\b'+subj+'\\b').test(question))return true;
+     if(new RegExp('\\b'+obj+'\\b').test(question))return false;}}
+   const rel3=s.match(/\b(\w+) is (?:twice|\d+ times) (?:as old as )?(\w+)\b/);
+   if(rel3&&rel3[1]!==rel3[2]){
+    if(new RegExp('\\b'+rel3[1]+'\\b').test(question))return true;
+    if(new RegExp('\\b'+rel3[2]+'\\b').test(question))return false;}
+   if(olderWords.some(w=>new RegExp('\\b'+w+'\\b').test(question)))
+    return true;
+   if(youngerWords.some(w=>new RegExp('\\b'+w+'\\b').test(question)))
+    return false;
+   return null;};
+  const ns=m2nums(s);
+  if(mult!=null){
+   const shiftM=s.match(new RegExp('(?:in|after)\\s+'+N+'\\s+years'))||
+    s.match(new RegExp(N+'\\s+years ago'));
+   if(shiftM){const t=m2n(shiftM[1]);
+    const others=ns.filter(v=>Math.abs(v-t)>1e-12&&Math.abs(v-mult)>1e-12);
+    if(others.length===1&&mult>1){const olderNow=others[0];
+     const youngerNow=/years ago/.test(s)?(olderNow-t)/mult+t
+      :(olderNow+t)/mult-t;
+     if(youngerNow>=0)return askedSide()===true?olderNow:youngerNow;
+     return null;}}
+   if(/sum|together|combined|total/.test(s)){
+    const sums=ns.filter(v=>Math.abs(v-mult)>1e-12);
+    if(sums.length===1){const younger=sums[0]/(mult+1),older=mult*younger;
+     const side=askedSide();
+     return side===true?older:side===false?younger:null;}}
+   if(/difference/.test(s)&&mult>1){
+    const diffs=ns.filter(v=>Math.abs(v-mult)>1e-12);
+    if(diffs.length===1){const younger=diffs[0]/(mult-1),older=mult*younger;
+     const side=askedSide();
+     return side===true?older:side===false?younger:null;}}
+   const others=ns.filter(v=>Math.abs(v-mult)>1e-12);
+   if(others.length===1&&!/sum|together|difference/.test(s))
+    return mult*others[0];}
+  const gapM=s.match(new RegExp(N+'\\s+years? older than'))||
+   s.match(new RegExp(N+'\\s+years? younger than'));
+  if(gapM){const d=m2n(gapM[1]);
+   if(/sum|together|combined|total/.test(s)){
+    const sums=ns.filter(v=>Math.abs(v-d)>1e-12);
+    if(sums.length===1){const older=(sums[0]+d)/2,younger=(sums[0]-d)/2;
+     if(younger<0)return null;
+     const side=askedSide();
+     return side===true?older:side===false?younger:null;}}
+   const others=ns.filter(v=>Math.abs(v-d)>1e-12);
+   if(others.length===1){
+    if(/older than/.test(s))return others[0]+d;
+    if(/younger than/.test(s))return others[0]-d;}}
+  if(/ages sum|sum of their ages|together/.test(s)&&ns.length===2)
+   return Math.abs(ns[0]-ns[1]);
+  if(ns.length===2){const age=ns[0],shift=ns[1];
+   if(/will/.test(s)&&new RegExp('in\\s+'+shift+'\\s+years').test(s))
+    return age+shift;
+   if(new RegExp(shift+'\\s+years ago').test(s))return age-shift;}
+  return null;},
+ /* 12 consecutive_integers */
+ ()=>{if(!/consecutive/.test(s))return null;
+  const step=/\beven\b|\bodd\b/.test(s)?2:1;
+  const countM=s.match(new RegExp(N+'\\s+consecutive'));
+  if(!countM)return null;const count=m2n(countM[1]);
+  if(Math.floor(count)!==count||count<2||count>1000)return null;
+  const others=m2nums(s).filter(v=>Math.abs(v-count)>1e-12);
+  const question=s.split('.').pop();
+  if(/product/.test(s)&&count===2&&others.length===1){
+   const disc=step*step+4*others[0];if(disc<0)return null;
+   const n=(-step+Math.sqrt(disc))/2;
+   if(Math.abs(n-Math.round(n))>1e-9)return null;
+   if(/larger|greater|bigger/.test(question))return n+step;
+   if(/smaller|lesser|smallest/.test(question))return n;
+   return null;}
+  if(/smallest|first/.test(s)&&/sum|total/.test(question)&&others.length===1)
+   return count*others[0]+step*count*(count-1)/2;
+  if(/sum|add up to|total/.test(s)&&others.length===1){
+   const first=(others[0]-step*count*(count-1)/2)/count;
+   if(Math.abs(first-Math.round(first))>1e-9)return null;
+   if(step===2){const wantEven=/\beven\b/.test(s);
+    if(wantEven!==(((Math.round(first)%2)+2)%2===0))return null;}
+   if(/largest|larger|greater|biggest|bigger|last/.test(question))
+    return first+step*(count-1);
+   if(/middle/.test(question))
+    return count%2===1?first+step*(count-1)/2:null;
+   if(/smallest|smaller|lesser|first|least/.test(question))return first;
+   return null;}
+  return null;},
+ /* 13 sum_difference */
+ ()=>{const question=s.split('.').pop();
+  if((m=s.match(new RegExp('sum (?:to|is)\\s+'+N+'[^.]*difference is\\s+'+N)))||
+     (m=s.match(new RegExp('sum[^0-9]*'+N+'[^.]*difference[^0-9]*'+N)))){
+   const sum=m2n(m[1]),diff=m2n(m[2]);
+   if(/larger|greater|bigger|more/.test(question))return (sum+diff)/2;
+   if(/smaller|lesser|fewer|less|smallest/.test(question))
+    return (sum-diff)/2;
+   return null;}
+  if((m=s.match(new RegExp('together\\s+(\\w+)\\s+and\\s+(\\w+)\\s+have\\s+'+N+'[\\s\\S]*?\\b(\\w+)\\s+has\\s+'+N+'\\s+more than\\s+(\\w+)')))){
+   const total=m2n(m[3]),diff=m2n(m[5]),moreName=m[4];
+   const larger=(total+diff)/2,smaller=(total-diff)/2;
+   if(new RegExp('\\b'+moreName+'\\b').test(question))return larger;
+   const other=m[6];
+   if(new RegExp('\\b'+other+'\\b').test(question))return smaller;
+   return null;}
+  if((m=s.match(new RegExp(N+'\\s+more than[^.]*together[^0-9]*'+N)))&&
+     /larger|more/.test(question))
+   return (m2n(m[2])+m2n(m[1]))/2;
+  return null;},
+ /* 14 ratio */
+ ()=>{if((m=s.match(new RegExp('ratio[^0-9]*'+N+'\\s*:\\s*'+N+'[\\s\\S]*?total[^0-9]*'+N)))||
+     (m=s.match(new RegExp('ratio[^0-9]*'+N+'\\s*:\\s*'+N+'[\\s\\S]*?'+N+'\\s+\\w+ in total')))){
+   const a=m2n(m[1]),b=m2n(m[2]),t=m2n(m[3]),question=s.split('.').pop();
+   if(/larger|greater|bigger/.test(question))return t*Math.max(a,b)/(a+b);
+   if(/smaller|lesser/.test(question))return t*Math.min(a,b)/(a+b);
+   if(/second/.test(question))return t*b/(a+b);
+   return t*a/(a+b);}
+  return null;},
+ /* 15 percent */
+ ()=>{if((m=s.match(new RegExp('what percent of\\s+'+N+'\\s+is\\s+'+N))))
+   return m2n(m[2])/m2n(m[1])*100;
+  if((m=s.match(new RegExp(N+'\\s+is what percent of\\s+'+N))))
+   return m2n(m[1])/m2n(m[2])*100;
+  if((m=s.match(new RegExp('after an?\\s+'+N+'%\\s+(increase|decrease)[^.]*?(?:price is|is)\\s+\\$?'+N)))){
+   const pct=m2n(m[1])/100;
+   return m2n(m[3])/(m[2]==='increase'?1+pct:1-pct);}
+  if((m=s.match(new RegExp(N+'%\\s+of a number is\\s+'+N))))
+   return m2n(m[2])/(m2n(m[1])/100);
+  if((m=s.match(new RegExp('(?:increase|increased)\\s+\\$?'+N+'\\s+by\\s+'+N+'\\s*(?:%|percent)'))))
+   return m2n(m[1])*(1+m2n(m[2])/100);
+  if((m=s.match(new RegExp('(?:decrease|decreased|reduce|reduced)\\s+\\$?'+N+'\\s+by\\s+'+N+'\\s*(?:%|percent)'))))
+   return m2n(m[1])*(1-m2n(m[2])/100);
+  if((m=s.match(new RegExp('from\\s+'+N+'\\s+to\\s+'+N)))){
+   const a=m2n(m[1]),b=m2n(m[2]);
+   if(/percent (?:increase|decrease|change)/.test(s))
+    return /decrease/.test(s)?(a-b)/a*100:(b-a)/a*100;}
+  if((m=s.match(new RegExp('\\$?'+N+'[^.]*?'+N+'\\s*%\\s*(?:off|discount)'))) ||
+     (m=(m=s.match(new RegExp(N+'\\s*%\\s*(?:off|discount)[^.]*?\\$?'+N)))?[null,m[2],m[1]]:null)){
+   const price=m2n(m[1]),pct=m2n(m[2])/100;
+   return /discount amount|how much is the discount|save/.test(s)
+    ?price*pct:price*(1-pct);}
+  if((m=s.match(new RegExp('\\$?'+N+'[^.]*?(?:plus|with)\\s+'+N+'\\s*%\\s*tax'))))
+   return m2n(m[1])*(1+m2n(m[2])/100);
+  if((m=s.match(new RegExp(N+'\\s*%\\s+of\\s+\\$?'+N))))
+   return m2n(m[1])/100*m2n(m[2]);
+  return null;},
+ /* 16 fraction */
+ ()=>{const fracWords={half:1/2,halves:1/2,third:1/3,thirds:1/3,
+   quarter:1/4,quarters:1/4,fourth:1/4,fourths:1/4,fifth:1/5,fifths:1/5,
+   sixth:1/6,sixths:1/6,seventh:1/7,sevenths:1/7,eighth:1/8,eighths:1/8,
+   ninth:1/9,ninths:1/9,tenth:1/10,tenths:1/10};
+  const left=/left|remain/.test(s);
+  if((m=s.match(new RegExp('(\\d+)\\s+(\\d+)\\/(\\d+)\\s+of\\s+'+N)))){
+   const f=+m[1]+ +m[2]/+m[3];return left?(1-f)*m2n(m[4]):f*m2n(m[4]);}
+  if((m=s.match(new RegExp('(\\d+)\\/(\\d+)\\s+of a number is\\s+'+N))))
+   return m2n(m[3])/(+m[1]/+m[2]);
+  if((m=s.match(new RegExp('(\\d+)\\/(\\d+)\\s+of\\s+'+N)))){
+   const f=+m[1]/+m[2];return left?(1-f)*m2n(m[3]):f*m2n(m[3]);}
+  if((m=s.match(new RegExp('(\\d+|one|two|three|four|five|six|seven|eight|nine|ten)\\s+(halves|thirds|quarters|fourths|fifths|sixths|sevenths|eighths|ninths|tenths)\\s+of\\s+'+N)))){
+   const wordNum={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,
+    eight:8,nine:9,ten:10};
+   const f=(wordNum[m[1]]||+m[1])*fracWords[m[2]];
+   return left?(1-f)*m2n(m[3]):f*m2n(m[3]);}
+  if((m=s.match(new RegExp('(?:a|an|1)\\s+(half|third|quarter|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\\s+of\\s+'+N)))||
+     (m=s.match(new RegExp('\\b(half|third|quarter)\\s+of\\s+'+N)))){
+   const f=fracWords[m[1]];
+   return left?(1-f)*m2n(m[2]):f*m2n(m[2]);}
+  return null;},
+ /* 17 work_rates */
+ ()=>{if((m=s.match(new RegExp('fill[^.]*?in\\s+'+N+'\\s*hours?[^.]*empty[^.]*?in\\s+'+N+'\\s*hours?')))){
+   const x=m2n(m[1]),y=m2n(m[2]);return 1/(1/x-1/y);}
+  if((m=s.match(new RegExp('in\\s+'+N+'\\s*hours?[\\s\\S]*?in\\s+'+N+'\\s*hours?[\\s\\S]*?together'))) ||
+     (m=s.match(new RegExp(N+'\\s*hours?[\\s\\S]*?'+N+'\\s*hours?[\\s\\S]*?together')))){
+   const x=m2n(m[1]),y=m2n(m[2]);
+   return /empty|drain/.test(s)?1/(1/x-1/y):1/(1/x+1/y);}
+  if((m=s.match(new RegExp(N+'\\s+\\w+ per hour[^.]*in\\s+'+N+'\\s*hours?'))))
+   return m2n(m[1])*m2n(m[2]);
+  return null;},
+ /* 18 distance_rate_time */
+ ()=>{const speedM=s.match(new RegExp(N+'\\s*(?:mph|km/h|kilometers per hour|miles per hour|km per hour)'));
+  const timeM=s.match(new RegExp('for\\s+'+N+'\\s*(hours?|minutes?)'))||
+   s.match(new RegExp(N+'\\s*(hours?|minutes?)'));
+  const distM=s.match(new RegExp(N+'\\s*(?:miles|kilometers|km)\\b'));
+  if((m=s.match(new RegExp(N+'\\s*(?:miles|kilometers|km) apart[^.]*toward each other at\\s+'+N+'\\s*mph and\\s+'+N+'\\s*mph'))))
+   return m2n(m[1])/(m2n(m[2])+m2n(m[3]));
+  if(speedM&&timeM&&/far|distance|travel|go|cover|drive|moving|train|car/.test(s)&&
+     !/how long|how many hours|time/.test(s.split('.').pop())){
+   const t=m2n(timeM[1])*(/minute/.test(timeM[2])?1/60:1);
+   return m2n(speedM[1])*t;}
+  if(distM&&speedM&&/how long|time|take|hours/.test(s))
+   return m2n(distM[1])/m2n(speedM[1]);
+  if((m=s.match(new RegExp('average speed[^.]*'+N+'\\s*(?:km|miles|kilometers)[^.]*'+N+'\\s*hours?'))) ||
+     (m=s.match(new RegExp('travels?\\s+'+N+'\\s*(?:miles|kilometers|km) in\\s+'+N+'\\s*hours?[^.]*speed'))))
+   return m2n(m[1])/m2n(m[2]);
+  if(distM&&timeM&&/speed/.test(s))
+   return m2n(distM[1])/(m2n(timeM[1])*(/minute/.test(timeM[2])?1/60:1));
+  return null;},
+ /* 19 change_remainder */
+ ()=>{if((m=s.match(new RegExp('buys?\\s+'+N+'\\s+\\w+ at\\s+\\$?'+N+'\\s+each and an?\\s+\\w+ for\\s+\\$?'+N+'[\\s\\S]*?pays? with\\s+\\$?'+N)))&&/change/.test(s))
+   return m2n(m[4])-m2n(m[1])*m2n(m[2])-m2n(m[3]);
+  if((m=s.match(new RegExp('buys?\\s+'+N+'\\s+.*?at\\s+\\$?'+N+'\\s+each[^.]*pays?\\s+(?:with\\s+)?\\$?'+N)))&&/change/.test(s))
+   return m2n(m[3])-m2n(m[1])*m2n(m[2]);
+  if((m=s.match(new RegExp('costs?\\s+\\$?'+N+'[\\s\\S]*?pay with\\s+\\$?'+N)))&&/change/.test(s))
+   return m2n(m[2])-m2n(m[1]);
+  if((m=s.match(new RegExp('has\\s+\\$?'+N+'[^.]*buys?\\s+'+N+'\\s+\\w+ at\\s+\\$?'+N+'\\s+(?:dollars\\s+)?each')))&&/left/.test(s))
+   return m2n(m[1])-m2n(m[2])*m2n(m[3]);
+  if((m=s.match(new RegExp('starts with\\s+'+N+'\\s+\\w+,\\s*uses\\s+'+N+'[^,]*and\\s+'+N+'[^.]*sells the remainder for\\s+\\$?'+N+'\\s+each'))))
+   return (m2n(m[1])-m2n(m[2])-m2n(m[3]))*m2n(m[4]);
+  if((m=s.match(new RegExp('has\\s+'+N+'\\s+\\w+,\\s*gives away\\s+'+N+'[^.]*buys\\s+'+N+'\\s+more'))))
+   return m2n(m[1])-m2n(m[2])+m2n(m[3]);
+  if((m=s.match(new RegExp('needs\\s+'+N+'\\s+\\w+ and has\\s+'+N))))
+   return m2n(m[1])-m2n(m[2]);
+  return null;},
+ /* 20 statistics */
+ ()=>{if((m=s.match(/(mean|average|median|range|mode) of\s+([^?.]+)/))){
+   const xs=m2nums(m[2]);if(xs.length<2)return null;
+   if(m[1]==='mean'||m[1]==='average')
+    return xs.reduce((a,b)=>a+b,0)/xs.length;
+   if(m[1]==='median'){const sorted=xs.slice().sort((a,b)=>a-b);
+    return sorted.length%2?sorted[(sorted.length-1)/2]
+     :(sorted[sorted.length/2-1]+sorted[sorted.length/2])/2;}
+   if(m[1]==='range')return Math.max(...xs)-Math.min(...xs);
+   if(m[1]==='mode'){const counts={};let best=xs[0],bestC=0;
+    xs.forEach(x=>{counts[x]=(counts[x]||0)+1;
+     if(counts[x]>bestC){bestC=counts[x];best=x;}});return best;}}
+  return null;},
+ /* 21 verbal_algebra */
+ ()=>{if((m=s.match(new RegExp('(?:twice|2 times) a number\\s+(plus|minus)\\s+'+N+'\\s+(?:is|equals)\\s+'+N)))){
+   return m[1]==='plus'?(m2n(m[3])-m2n(m[2]))/2:(m2n(m[3])+m2n(m[2]))/2;}
+  if((m=s.match(new RegExp(N+'\\s+times a number\\s+(plus|minus)\\s+'+N+'\\s+(?:is|equals)\\s+'+N)))){
+   const k=m2n(m[1]);
+   return m[2]==='plus'?(m2n(m[4])-m2n(m[3]))/k:(m2n(m[4])+m2n(m[3]))/k;}
+  if((m=s.match(new RegExp('a number\\s+(plus|minus)\\s+'+N+'\\s+(?:is|equals)\\s+'+N))))
+   return m[1]==='plus'?m2n(m[3])-m2n(m[2]):m2n(m[3])+m2n(m[2]);
+  if((m=s.match(new RegExp('sum of\\s+'+N+'\\s+and\\s+'+N))))return m2n(m[1])+m2n(m[2]);
+  if((m=s.match(new RegExp('difference (?:between|of)\\s+'+N+'\\s+and\\s+'+N))))
+   return Math.abs(m2n(m[1])-m2n(m[2]));
+  if((m=s.match(new RegExp('product of\\s+'+N+'\\s+and\\s+'+N))))return m2n(m[1])*m2n(m[2]);
+  if((m=s.match(new RegExp('quotient of\\s+'+N+'\\s+and\\s+'+N))))return m2n(m[1])/m2n(m[2]);
+  return null;},
+ /* 22 each_per_totals */
+ ()=>{if((m=s.match(new RegExp(N+'\\s+\\w+ are shared equally among\\s+'+N))))
+   return m2n(m[1])/m2n(m[2]);
+  if((m=s.match(new RegExp(N+'\\s+items? cost\\s+\\$?'+N)))&&/per item|each/.test(s))
+   return m2n(m[2])/m2n(m[1]);
+  if((m=s.match(new RegExp(N+'\\s+\\w+ cost\\s+\\$?'+N)))&&/each|per|one/.test(s))
+   return m2n(m[2])/m2n(m[1]);
+  if((m=s.match(new RegExp('each\\s+\\w+ costs?\\s+\\$?'+N+'\\s*(?:dollars)?[\\s\\S]*?\\b'+N+'\\s+\\w+'))))
+   return m2n(m[1])*m2n(m[2]);
+  if((m=s.match(new RegExp(N+'\\s+[a-z ]*?per\\s+\\w+[\\s\\S]*?'+N+'\\s+\\w+')))&&/total|needed|how many/.test(s))
+   return m2n(m[1])*m2n(m[2]);
+  if((m=s.match(new RegExp(N+'\\s+(?:boxes|bags|groups|classes|\\w+) with\\s+'+N+'\\s+\\w+ in each'))) ||
+     (m=s.match(new RegExp(N+'\\s+(?:boxes|bags|groups|classes)[^.]*'+N+'\\s+(?:in each|per|each)'))))
+   return m2n(m[1])*m2n(m[2]);
+  if((m=s.match(new RegExp('buys?\\s+'+N+'\\s+.*?at\\s+\\$?'+N+'\\s+each')))&&/total|cost|pay/.test(s))
+   return m2n(m[1])*m2n(m[2]);
+  return null;},
+ /* 23 arithmetic_expression */
+ ()=>{const expr=s.replace(/^(what is|calculate|compute|evaluate|solve|find)\s+/,'')
+   .replace(/\?+$/,'').replace(/\.$/,'').trim();
+  if(/^[-+*/%^().\d\s]+$/.test(expr)&&/\d\s*[-+*/%^]\s*\d|\(/.test(expr))
+   return m2Eval(expr);
+  return null;},
+ ];
+ for(const h of handlers){const v=h();
+  if(v!=null&&isFinite(v)&&Math.abs(v)<1e15){
+   const r=Math.round(v);return Math.abs(v-r)<1e-9?r:v;}}
+ return null;
+}
+
+	function numericTarget(question) { return numericTarget2Full(question); }
 
 	/* -------------------------------------------------------- sketches */
 	/* pseudo_sweep_ml.rs: Bloom / Count-Min / HyperLogLog / MinHash.
@@ -892,7 +1447,7 @@
 
 	var api = {
 		version: '0.2.0',
-		numericTarget: numericTarget, evalExpr: evalExpr, choose: choose,
+		numericTarget: numericTarget, numericTarget2: numericTarget2Full, evalExpr: evalExpr, choose: choose,
 		BloomFilter: BloomFilter, CountMinSketch: CountMinSketch,
 		HyperLogLog: HyperLogLog, MinHash: MinHash, hash64: hash64,
 		dungGrounded: dungGrounded, dSeparated: dSeparated,

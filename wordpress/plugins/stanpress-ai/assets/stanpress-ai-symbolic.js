@@ -7,12 +7,14 @@
  * pseudo_symbolic2.rs (ontology, MegaHAL, symbolic TTT/JEPA, CfC,
  * reservoir RLS, dense DEQ, local Forward-Forward),
  * paradigms_dynamics.rs / paradigms_memory.rs / paradigms_planning.rs /
- * paradigms_training.rs (CPU math; RESEARCH ABLATIONS, not product paths),
+ * paradigms_training.rs (CPU math + full ablation harness reports;
+ * RESEARCH ABLATIONS, not product paths),
  * pseudo_abstract.rs (interval abstract interpretation),
- * pseudo_everywhere.rs (surfaces, fact store, route_cheapest, dedupe;
- * client-side parts only), pseudo_structured.rs (entailment/BoolQ/WiC/
+ * pseudo_everywhere.rs (all surfaces: attribution/registry, code
+ * transforms, fact store, route_cheapest, seedify advisors, dedupe,
+ * refusal_audit, curriculum_order, checklists), pseudo_structured.rs (entailment/BoolQ/WiC/
  * tracking ballots), pseudo_code2.rs (Python code-body templates),
- * pseudo_math2.rs handlers not already in stanpress-ai-reason.js,
+ * pseudo_math2.rs (all 23 handlers; same in reason module),
  * pseudo_sweep_reason.rs pending (AGM, linear SCM, vote/stable/Vickrey/
  * fair division, Dinic/Hungarian/centrality/coloring/clique/cover),
  * pseudo_equality.rs / pseudo_formal.rs / pseudo_foundations.rs
@@ -472,106 +474,374 @@ class SymbolicJepa{
    if(s>bestS){bestS=s;best=w;}}
   return best?[best,bestS]:null;}
 }
-/* Reservoir / echo-state with RLS readout + disjoint-coordinate widening. */
+/* ---- pseudo_symbolic2.rs full-scale structures (exact constants) ----
+   Reservoir: RESERVOIR_FAN_IN=3, RESERVOIR_FORGETTING=0.99,
+   RESERVOIR_RIDGE=1e-2, MAX_RESERVOIR_WIDTH=128,
+   MAX_RESERVOIR_STATE_BYTES=256*1024, VERIFIED_SURPRISE_STREAK=4,
+   VERIFIED_SURPRISE_THRESHOLD=0.25 (pseudo_symbolic2.rs:502-508).
+   CfC: LIQUID_WIDTH=8, LIQUID_HORIZONS=[0.25,1,4] (:820-821).
+   DEQ: DEQ_WIDTH=16, DEQ_SYMBOLIC_LANES=2, iterations 4..=32 (:955-959).
+   FF: FF_WIDTH=16, FF_LAYERS=2, FF_MARGIN=0.25, FF_LEARNING_RATE=0.003,
+   teacher caps 64/4/64 (:1293-1298). */
+const RESERVOIR_FAN_IN=3,RESERVOIR_FORGETTING=0.99,RESERVOIR_RIDGE=1e-2,
+ MAX_RESERVOIR_WIDTH=128,MAX_RESERVOIR_STATE_BYTES=256*1024,
+ VERIFIED_SURPRISE_STREAK=4,VERIFIED_SURPRISE_THRESHOLD=0.25;
+const LIQUID_WIDTH=8,LIQUID_HORIZONS=[0.25,1,4];
+const DEQ_WIDTH=16,DEQ_SYMBOLIC_LANES=2,DEQ_CFC_LANES_PER_HORIZON=7,
+ DEQ_MIN_ITERATIONS=4,DEQ_MAX_ITERATIONS=32;
+const FF_WIDTH=16,FF_LAYERS=2,FF_MARGIN=0.25,FF_LEARNING_RATE=0.003,
+ FF_MAX_TEACHER_POSITIONS=64,FF_MAX_TEACHER_CANDIDATES=4,
+ FF_MAX_TEACHER_PIECE_BYTES=64;
+function crc32(bytes){let crc=0xffffffff; /* agent_memory.rs:609 */
+ for(const b of bytes){crc^=b;
+  for(let i=0;i<8;i++)crc=(crc&1)?(crc>>>1)^0xedb88320:crc>>>1;}
+ return (~crc)>>>0;}
+/* Reservoir / echo-state: 3 fixed recurrent edges/unit, deterministic
+   taps [0.55,-0.30,0.15], offsets [1,n/3,2n/3], win=((i*17+5)%31-15)/15,
+   advance tanh(0.7*state+0.3*drive), RLS covariance I/ridge, lambda=0.99,
+   symmetrised covariance, disjoint doubling growth to 128. */
 class Reservoir{
- constructor(n,seed){this.n=n||64;const r=rng(seed||42);
-  this.W=Array.from({length:this.n},()=>Array.from({length:this.n},
-   ()=>r.next()<0.1?r.gauss()*0.9:0));
-  this.Win=Array.from({length:this.n},()=>r.gauss());
+ constructor(n){this.n=n==null?32:n;
+  if(!(this.n>0&&this.n<=MAX_RESERVOIR_WIDTH))
+   throw new RangeError('reservoir width out of bounds');
+  this.source=[];this.w=[];
+  const offsets=[1,Math.max(1,Math.floor(this.n/3)),
+   Math.max(1,Math.floor(2*this.n/3))],taps=[0.55,-0.30,0.15];
+  for(let i=0;i<this.n;i++)for(let tap=0;tap<RESERVOIR_FAN_IN;tap++){
+   this.source.push((i+offsets[tap])%this.n);
+   const sign=((i*(tap+3)+tap)%5<2)?-1:1;
+   this.w.push(taps[tap]*sign);}
+  this.win=Array.from({length:this.n},(_,i)=>(((i*17+5)%31)-15)/15);
+  this.Win=this.win;this.lambda=RESERVOIR_FORGETTING;
   this.state=new Float32Array(this.n);this.readout=new Float32Array(this.n);
-  this.P=Array.from({length:this.n},(_,i)=>Array.from({length:this.n},
-   (_,j)=>i===j?100:0));this.lambda=0.999;}
- resetRls(){this.P=Array.from({length:this.n},(_,i)=>Array.from({length:this.n},
-  (_,j)=>i===j?100:0));}
- advance(u){const next=new Float32Array(this.n);
-  for(let i=0;i<this.n;i++){let s=this.Win[i]*u;
-   for(let j=0;j<this.n;j++)s+=this.W[i][j]*this.state[j];
-   next[i]=Math.tanh(s);}
+  this.covariance=new Float32Array(this.n*this.n);
+  this.verifiedSurpriseStreak=0;this.lastError=0;this.resetRls();}
+ resetRls(){this.readout.fill(0);this.covariance.fill(0);
+  const precision=1/RESERVOIR_RIDGE;
+  for(let i=0;i<this.n;i++)this.covariance[i*this.n+i]=precision;}
+ advance(input){const next=new Float32Array(this.n);
+  for(let i=0;i<this.n;i++){let drive=this.win[i]*input;
+   const edge=i*RESERVOIR_FAN_IN;
+   for(let tap=0;tap<RESERVOIR_FAN_IN;tap++)
+    drive+=this.w[edge+tap]*this.state[this.source[edge+tap]];
+   next[i]=Math.tanh(0.7*this.state[i]+0.3*drive);}
   this.state=next;return next;}
- step(u){this.advance(u);return dot(this.readout,this.state);}
- learnOne(u,target){this.advance(u);const x=this.state;
-  const Px=this.P.map(row=>dot(row,x));
-  const denom=this.lambda+dot(x,Px);
-  const gain=Px.map(v=>v/denom);
-  const err=target-dot(this.readout,x);
-  for(let i=0;i<this.n;i++)this.readout[i]+=gain[i]*err;
-  for(let i=0;i<this.n;i++)for(let j=0;j<this.n;j++)
-   this.P[i][j]=(this.P[i][j]-gain[i]*Px[j])/this.lambda;
-  return err;}
- observeVerified(u,target){return this.learnOne(u,target);}
- growDisjoint(extra){/* widen into fresh coordinates, old state untouched */
-  const add=Math.min(extra||16,256-this.n);if(add<=0)return 0;
-  const r=rng(777+this.n);
-  for(let i=0;i<add;i++){this.W.push(new Array(this.n+add).fill(0));
-   this.Win.push(r.gauss());}
-  this.W.forEach(row=>{while(row.length<this.n+add)row.push(0);});
-  const st=new Float32Array(this.n+add);st.set(this.state);this.state=st;
-  const ro=new Float32Array(this.n+add);ro.set(this.readout);this.readout=ro;
-  this.n+=add;this.resetRls();return add;}
- toBytes(){return new TextEncoder().encode(JSON.stringify(
-  {n:this.n,state:[...this.state],readout:[...this.readout]}));}
- static fromBytes(bytes){try{const o=JSON.parse(new TextDecoder().decode(bytes));
-  const r=new Reservoir(o.n);r.state=Float32Array.from(o.state);
-  r.readout=Float32Array.from(o.readout);return r;}catch(e){return null;}}
- residentBytes(){return this.n*this.n*4+this.n*12;}
+ step(input){this.advance(input);return dot(this.readout,this.state);}
+ /* Returns the pre-update prediction (Rust learn_one), not the error. */
+ learnOne(input,target){this.advance(input);
+  const prediction=dot(this.readout,this.state),px=new Float32Array(this.n);
+  for(let i=0;i<this.n;i++){let s=0;
+   for(let j=0;j<this.n;j++)s+=this.covariance[i*this.n+j]*this.state[j];
+   px[i]=s;}
+  const denom=Math.max(RESERVOIR_FORGETTING+dot(this.state,px),1e-6);
+  const gain=Array.from(px,v=>v/denom),error=target-prediction;
+  this.lastError=error;
+  for(let i=0;i<this.n;i++)this.readout[i]+=gain[i]*error;
+  for(let i=0;i<this.n;i++)for(let j=0;j<this.n;j++){
+   const idx=i*this.n+j;
+   this.covariance[idx]=(this.covariance[idx]-gain[i]*px[j])/
+    RESERVOIR_FORGETTING;}
+  for(let i=0;i<this.n;i++)for(let j=i+1;j<this.n;j++){
+   const avg=0.5*(this.covariance[i*this.n+j]+this.covariance[j*this.n+i]);
+   this.covariance[i*this.n+j]=avg;this.covariance[j*this.n+i]=avg;}
+  return prediction;}
+ observeVerified(input,target){const prediction=this.learnOne(input,target);
+  const surprise=(target-prediction)**2;
+  if(isFinite(surprise)&&surprise>VERIFIED_SURPRISE_THRESHOLD)
+   this.verifiedSurpriseStreak++;
+  else this.verifiedSurpriseStreak=0;
+  if(this.verifiedSurpriseStreak>=VERIFIED_SURPRISE_STREAK){
+   this.verifiedSurpriseStreak=0;return this.growDisjoint()>0;}
+  return false;}
+ growDisjoint(){if(this.n>=MAX_RESERVOIR_WIDTH)return 0;
+  const oldN=this.n,newN=Math.min(oldN*2,MAX_RESERVOIR_WIDTH),
+   block=newN-oldN,
+   offsets=[1,Math.max(1,Math.floor(block/3)),
+    Math.max(1,Math.floor(2*block/3))],taps=[0.55,-0.30,0.15];
+  for(let i=oldN;i<newN;i++){const local=i-oldN;
+   for(let tap=0;tap<RESERVOIR_FAN_IN;tap++){
+    this.source.push(oldN+(local+offsets[tap])%block);
+    const sign=((i*(tap+3)+tap)%5<2)?-1:1;
+    this.w.push(taps[tap]*sign);}
+   this.win.push((((i*17+5)%31)-15)/15);}
+  const state=new Float32Array(newN);state.set(this.state);this.state=state;
+  const readout=new Float32Array(newN);readout.set(this.readout);
+  this.readout=readout;
+  const covariance=new Float32Array(newN*newN);
+  for(let i=0;i<oldN;i++)
+   covariance.set(this.covariance.subarray(i*oldN,(i+1)*oldN),i*newN);
+  const precision=1/RESERVOIR_RIDGE;
+  for(let i=oldN;i<newN;i++)covariance[i*newN+i]=precision;
+  this.covariance=covariance;this.n=newN;return block;}
+ trainReadout(series){this.state.fill(0);this.verifiedSurpriseStreak=0;
+  this.resetRls();for(const [input,target] of series)
+   this.learnOne(input,target);}
+ /* Binary RLSRSV1\0 + n + streak + source u32s + f32 arrays + crc32. */
+ toBytes(){const floats=this.w.length+this.win.length+this.state.length+
+   this.readout.length+this.covariance.length;
+  const out=new Uint8Array(8+8+this.source.length*4+floats*4+4);
+  const view=new DataView(out.buffer);let pos=0;
+  out.set(new TextEncoder().encode('RLSRSV1\0'),0);pos=8;
+  view.setUint32(pos,this.n,true);pos+=4;
+  view.setUint32(pos,this.verifiedSurpriseStreak,true);pos+=4;
+  for(const s of this.source){view.setUint32(pos,s,true);pos+=4;}
+  for(const values of [this.w,this.win,this.state,this.readout,
+      this.covariance])
+   for(const v of values){view.setFloat32(pos,v,true);pos+=4;}
+  view.setUint32(pos,crc32(out.subarray(0,pos)),true);
+  return out;}
+ static fromBytes(bytes){try{
+   bytes=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);
+   if(bytes.length>MAX_RESERVOIR_STATE_BYTES||bytes.length<20)return null;
+   const body=bytes.subarray(0,bytes.length-4);
+   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+   if(crc32(body)!==view.getUint32(bytes.length-4,true))return null;
+   if(new TextDecoder().decode(bytes.subarray(0,8))!=='RLSRSV1\0')
+    return null;
+   let pos=8;const n=view.getUint32(pos,true);pos+=4;
+   if(n===0||n>MAX_RESERVOIR_WIDTH)return null;
+   const streak=view.getUint32(pos,true);pos+=4;
+   if(streak>=VERIFIED_SURPRISE_STREAK)return null;
+   const source=[];
+   for(let i=0;i<n*RESERVOIR_FAN_IN;i++){
+    const v=view.getUint32(pos,true);pos+=4;
+    if(v>=n)return null;source.push(v);}
+   const readF32s=count=>{const values=[];
+    for(let i=0;i<count;i++){const v=view.getFloat32(pos,true);pos+=4;
+     if(!isFinite(v))throw new Error('non-finite');values.push(v);}
+    return values;};
+   const w=readF32s(n*RESERVOIR_FAN_IN),win=readF32s(n),
+    state=readF32s(n),readout=readF32s(n),covariance=readF32s(n*n);
+   if(pos!==body.length)return null;
+   const r=new Reservoir(n);r.source=source;r.w=w;r.win=win;r.Win=win;
+   r.state=Float32Array.from(state);r.readout=Float32Array.from(readout);
+   r.covariance=Float32Array.from(covariance);
+   r.verifiedSurpriseStreak=streak;return r;}catch(e){return null;}}
+ residentBytes(){return this.source.length*8+(this.w.length+this.win.length+
+  this.state.length+this.readout.length+this.covariance.length)*4;}
 }
-/* CfC cell: input-dependent timescales, multiple horizons. */
+/* CfC: 4 dense 8x8 matrices (input/recurrent/tau-input/tau-recurrent),
+   coeff(i,scale)=(((i*13+7)%17)-8)*scale/8, scales .12/.08/.16/.06 with
+   offsets 0/5/9/3, bias 0, tau_bias 0.5, state [3][8] over horizons
+   [0.25,1,4]; tau=softplus(tau_raw) clamp .05..100 (raw if >20),
+   alpha=exp(-dt*horizon/tau), next=alpha*prev+(1-alpha)*tanh(drive).
+   step returns per-horizon RMS. */
 class CfcCell{
- constructor(width){this.width=width||32;this.states=new Float32Array(this.width);
-  const r=rng(99);this.W=Array.from({length:this.width},()=>r.gauss()*0.5);
-  this.tau=Array.from({length:this.width},(_,i)=>0.5+ (i%8));}
- step(x,gains){for(let i=0;i<this.width;i++){
-   const g=gains?gains[i%gains.length]:1;
-   const alpha=1-Math.exp(-g/this.tau[i]);
-   this.states[i]+=(Math.tanh(this.W[i]*x)-this.states[i])*alpha;}
+ constructor(){this.width=LIQUID_WIDTH;this.horizons=LIQUID_HORIZONS.slice();
+  const coeff=(i,scale)=>(((i*13+7)%17)-8)*scale/8;
+  const matrix=(offset,scale)=>Array.from(
+   {length:LIQUID_WIDTH*LIQUID_WIDTH},(_,i)=>coeff(i+offset,scale));
+  this.inputWeights=matrix(0,0.12);this.recurrentWeights=matrix(5,0.08);
+  this.tauInputWeights=matrix(9,0.16);
+  this.tauRecurrentWeights=matrix(3,0.06);
+  this.bias=new Array(LIQUID_WIDTH).fill(0);
+  this.tauBias=new Array(LIQUID_WIDTH).fill(0.5);
+  this.states=LIQUID_HORIZONS.map(()=>new Float32Array(LIQUID_WIDTH));}
+ step(input,dt){let gains=null;
+  if(Array.isArray(dt)||dt instanceof Float32Array){gains=dt;dt=1;}
+  dt=clamp(dt==null?1:dt,1e-4,10);
+  const x=new Float32Array(LIQUID_WIDTH);
+  if(typeof input==='number')x.fill(input);
+  else for(let i=0;i<LIQUID_WIDTH;i++)x[i]=input&&input[i]!=null?input[i]:0;
+  if(gains)for(let i=0;i<LIQUID_WIDTH;i++)
+   x[i]*=clamp(gains[i%gains.length],0.875,1.25);
+  LIQUID_HORIZONS.forEach((horizon,h)=>{
+   const previous=Float32Array.from(this.states[h]);
+   const next=Float32Array.from(previous);
+   for(let unit=0;unit<LIQUID_WIDTH;unit++){
+    const row=unit*LIQUID_WIDTH;let drive=this.bias[unit],
+     tauRaw=this.tauBias[unit];
+    for(let j=0;j<LIQUID_WIDTH;j++){
+     drive+=this.inputWeights[row+j]*x[j]+
+      this.recurrentWeights[row+j]*previous[j];
+     tauRaw+=this.tauInputWeights[row+j]*x[j]+
+      this.tauRecurrentWeights[row+j]*previous[j];}
+    const tau=clamp(tauRaw>20?tauRaw:Math.log1p(Math.exp(tauRaw)),0.05,100);
+    const alpha=Math.exp(-dt*horizon/tau);
+    next[unit]=alpha*previous[unit]+(1-alpha)*Math.tanh(drive);}
+   this.states[h]=next;});
+  const rms=s=>Math.sqrt(dot(s,s)/LIQUID_WIDTH);
+  return this.states.map(rms);}
+ observeText(text){this.observeTextModulated(text,
+  new Array(LIQUID_WIDTH).fill(1));return this.states;}
+ observeTextModulated(text,featureGains){
+  const tokens=String(text).split(/\s+/).filter(Boolean).slice(0,256);
+  for(const token of tokens){
+   const features=new Float32Array(LIQUID_WIDTH),
+    count=new Array(LIQUID_WIDTH).fill(0),
+    bytes=new TextEncoder().encode(token).subarray(0,64);
+   bytes.forEach((byte,i)=>{const slot=i%LIQUID_WIDTH;
+    features[slot]+=(byte-127.5)/127.5;count[slot]++;});
+   for(let i=0;i<LIQUID_WIDTH;i++)if(count[i]>0)
+    features[i]=features[i]/count[i]*
+     clamp(featureGains[i]==null?1:featureGains[i],0.875,1.25);
+   this.step(features,1);}
   return this.states;}
- observeText(text){for(const w of toks(text))
-   this.step((Number(hashStr(w)%1000n)/1000)-0.5);return this.states;}
- observeTextModulated(text,gains){for(const w of toks(text))
-   this.step((Number(hashStr(w)%1000n)/1000)-0.5,gains);return this.states;}
- surpriseThresholdScale(surprise){return clamp(1+surprise,0.5,3);}
+ surpriseThresholdScale(){const rms=s=>Math.sqrt(dot(s,s)/LIQUID_WIDTH);
+  return clamp(1+0.2*(rms(this.states[2])-rms(this.states[0])),0.8,1.2);}
+ residentBytes(){return (this.inputWeights.length+
+  this.recurrentWeights.length+this.tauInputWeights.length+
+  this.tauRecurrentWeights.length+this.bias.length+
+  this.tauBias.length)*4;}
 }
-/* Dense DEQ: damped fixed-point solve, bounded iterations. */
+/* Dense DEQ: recurrent w=(((r*7+c*11)%13)-6)*0.002, input
+   w=(((r*5+c*3+2)%11)-5)*0.012, damped 0.5 fixed point, residual =
+   max |next-state| on final iteration, symbolic hint lanes = last 2. */
 class DenseDeq{
- constructor(width){this.width=width||32;this.iterations=24;
-  const r=rng(1234);
-  this.W=Array.from({length:this.width},()=>Array.from({length:this.width},
-   ()=>r.gauss()*0.8/Math.sqrt(this.width)));
-  this.b=Array.from({length:this.width},()=>r.gauss()*0.1);}
- setIterations(n){if(n<1||n>64)return false;this.iterations=n;return true;}
- solve(input){let z=new Float32Array(this.width);
-  for(let it=0;it<this.iterations;it++){const next=new Float32Array(this.width);
-   for(let i=0;i<this.width;i++){let s=this.b[i]+(input?input[i%input.length]:0);
-    for(let j=0;j<this.width;j++)s+=this.W[i][j]*z[j];
-    next[i]=0.5*z[i]+0.5*Math.tanh(s);} // damping
-   z=next;}
-  return z;}
- residentBytes(){return this.width*this.width*4;}
+ constructor(){this.width=DEQ_WIDTH;this.iterations=DEQ_MIN_ITERATIONS;
+  this.residual=0;
+  this.recurrentWeights=Array.from({length:DEQ_WIDTH*DEQ_WIDTH},(_,i)=>{
+   const row=Math.floor(i/DEQ_WIDTH),col=i%DEQ_WIDTH;
+   return (((row*7+col*11)%13)-6)*0.002;});
+  this.inputWeights=Array.from({length:DEQ_WIDTH*DEQ_WIDTH},(_,i)=>{
+   const row=Math.floor(i/DEQ_WIDTH),col=i%DEQ_WIDTH;
+   return (((row*5+col*3+2)%11)-5)*0.012;});}
+ setIterations(n){if(!Number.isInteger(n)||n<DEQ_MIN_ITERATIONS||
+   n>DEQ_MAX_ITERATIONS)return false;this.iterations=n;return true;}
+ solveWithMicrocall(input,microcall){
+  const base=new Float32Array(DEQ_WIDTH);
+  for(let i=0;i<DEQ_WIDTH;i++)base[i]=input&&input[i]!=null?input[i]:0;
+  let state=new Float32Array(DEQ_WIDTH),residual=0;
+  for(let iteration=0;iteration<this.iterations;iteration++){
+   const stepInput=Float32Array.from(base);
+   const hint=microcall?microcall(iteration,state):null;
+   if(hint)for(let i=0;i<DEQ_SYMBOLIC_LANES;i++)
+    stepInput[DEQ_WIDTH-DEQ_SYMBOLIC_LANES+i]=hint[i];
+   const next=new Float32Array(DEQ_WIDTH);residual=0;
+   for(let row=0;row<DEQ_WIDTH;row++){const offset=row*DEQ_WIDTH;
+    let recurrent=0,injected=0;
+    for(let j=0;j<DEQ_WIDTH;j++){
+     recurrent+=this.recurrentWeights[offset+j]*state[j];
+     injected+=this.inputWeights[offset+j]*stepInput[j];}
+    next[row]=0.5*state[row]+0.5*Math.tanh(recurrent+injected);
+    residual=Math.max(residual,Math.abs(next[row]-state[row]));}
+   state=next;}
+  this.residual=residual;return [state,residual];}
+ solve(input,microcall){return this.solveWithMicrocall(input,microcall)[0];}
+ residentBytes(){return (this.recurrentWeights.length+
+  this.inputWeights.length+1)*4;}
 }
-/* Local Forward-Forward: goodness = sum of squares, verified pairs only. */
+/* Local Forward-Forward: 2 layers of 16x16, w=(((r*11+c*7+layer*5)%17)-8)
+   *0.012, biases 0.05, ReLU, goodness=mean square of final activation,
+   per-layer logistic gate vs margin 0.25, lr 0.003/width, clamp +-2. */
 class LocalForwardForward{
- constructor(dim){this.dim=dim||64;const r=rng(555);
-  this.weights=Array.from({length:this.dim},()=>r.gauss()*0.1);
-  this.biases=new Float32Array(this.dim);
+ constructor(){this.dim=FF_WIDTH;this.width=FF_WIDTH;this.layers=FF_LAYERS;
+  this.weights=Array.from({length:FF_LAYERS},(_,layer)=>
+   Array.from({length:FF_WIDTH*FF_WIDTH},(_,i)=>{
+    const row=Math.floor(i/FF_WIDTH),col=i%FF_WIDTH;
+    return (((row*11+col*7+layer*5)%17)-8)*0.012;}));
+  this.biases=Array.from({length:FF_LAYERS},()=>
+   new Array(FF_WIDTH).fill(0.05));
   this.positiveUpdates=0;this.negativeUpdates=0;}
- features(text){const v=new Float32Array(this.dim);
-  for(const w of toks(text)){const r=rng(Number(hashStr(w)%2147483647n));
-   for(let i=0;i<8;i++)v[r.below(this.dim)]+=1;}
-  const n=norm(v)||1;for(let i=0;i<this.dim;i++)v[i]/=n;return v;}
- goodness(text){const f=this.features(text);let s=0;
-  for(let i=0;i<this.dim;i++){const h=Math.tanh(this.weights[i]*f[i]+this.biases[i]);s+=h*h;}
-  return s;}
- updateSample(text,label){const f=this.features(text),lr=0.05;
-  for(let i=0;i<this.dim;i++){const h=Math.tanh(this.weights[i]*f[i]+this.biases[i]);
-   const grad=label*2*h*(1-h*h);
-   this.weights[i]+=lr*grad*f[i];this.biases[i]+=lr*grad;}
-  if(label>0)this.positiveUpdates++;else this.negativeUpdates++;}
- learnPair(query,answerText){this.updateSample(query+' '+answerText,1);
-  this.updateSample(query+' unrelated wrong answer text',-1);return true;}
- learnSoftCandidates(query,candidates){candidates.forEach((c,i)=>
-  this.updateSample(query+' '+c,i===0?1:-1));return true;}
+ static features(bytes){const features=new Float32Array(FF_WIDTH),
+   counts=new Array(FF_WIDTH).fill(0);
+  const data=typeof bytes==='string'?new TextEncoder().encode(bytes):bytes;
+  Array.from(data).slice(0,256).forEach((byte,index)=>{
+   const slot=(index+byte)%FF_WIDTH;
+   features[slot]+=(byte-127.5)/127.5;counts[slot]++;});
+  for(let slot=0;slot<FF_WIDTH;slot++)
+   if(counts[slot]>0)features[slot]/=counts[slot];
+  return features;}
+ features(bytes){return LocalForwardForward.features(bytes);}
+ _input(input){if(typeof input==='string'||input instanceof Uint8Array)
+   return LocalForwardForward.features(input);
+  const out=new Float32Array(FF_WIDTH);
+  for(let i=0;i<FF_WIDTH;i++)out[i]=input&&input[i]!=null?input[i]:0;
+  return out;}
+ goodness(input){let activation=this._input(input);
+  for(let layer=0;layer<FF_LAYERS;layer++){
+   const next=new Float32Array(FF_WIDTH);
+   for(let unit=0;unit<FF_WIDTH;unit++){const row=unit*FF_WIDTH;
+    let value=this.biases[layer][unit];
+    for(let j=0;j<FF_WIDTH;j++)
+     value+=this.weights[layer][row+j]*activation[j];
+    next[unit]=Math.max(0,value);}
+   activation=next;}
+  return dot(activation,activation)/FF_WIDTH;}
+ updateSample(input,positive,strength){
+  strength=strength==null?1:(isFinite(strength)?clamp(strength,0,1):0);
+  if(strength===0)return;
+  const isPositive=positive===true||positive>0;
+  let activation=this._input(input);
+  const direction=isPositive?1:-1;
+  for(let layer=0;layer<FF_LAYERS;layer++){
+   const next=new Float32Array(FF_WIDTH);
+   for(let unit=0;unit<FF_WIDTH;unit++){const row=unit*FF_WIDTH;
+    let value=this.biases[layer][unit];
+    for(let j=0;j<FF_WIDTH;j++)
+     value+=this.weights[layer][row+j]*activation[j];
+    next[unit]=Math.max(0,value);}
+   const goodness=dot(next,next)/FF_WIDTH;
+   const gate=isPositive?1/(1+Math.exp(goodness-FF_MARGIN))
+    :1/(1+Math.exp(FF_MARGIN-goodness));
+   const scale=direction*FF_LEARNING_RATE*strength*gate/FF_WIDTH;
+   for(let unit=0;unit<FF_WIDTH;unit++){const row=unit*FF_WIDTH;
+    for(let col=0;col<FF_WIDTH;col++){const index=row+col;
+     this.weights[layer][index]=clamp(this.weights[layer][index]+
+      scale*next[unit]*activation[col],-2,2);}
+    this.biases[layer][unit]=clamp(this.biases[layer][unit]+
+     scale*next[unit],-2,2);}
+   activation=next;}
+  if(isPositive)this.positiveUpdates++;else this.negativeUpdates++;}
+ learnPair(query,answer){const enc=new TextEncoder();
+  const q=enc.encode(String(query).trim()).subarray(0,128),
+   a=enc.encode(String(answer).trim()).subarray(0,127);
+  const positive=[...q,32,...a];
+  let corrupted=Array.from(a).reverse();
+  if(corrupted.length===a.length&&corrupted.every((v,i)=>v===a[i])&&
+     corrupted.length)corrupted[corrupted.length-1]^=1;
+  const negative=[...q,32,...corrupted];
+  this.updateSample(LocalForwardForward.features(positive),true,1);
+  this.updateSample(LocalForwardForward.features(negative),false,1);
+  return true;}
+ /* Rust topk shape: [[ [piece,probability], ... ], ...]; legacy string
+    candidate list (first positive, rest negative) also accepted. */
+ learnSoftCandidates(query,topk){
+  if(topk&&topk.length&&typeof topk[0]==='string'){
+   topk.forEach((c,i)=>this.updateSample(
+    LocalForwardForward.features(
+     [...new TextEncoder().encode(String(query)+' '+c)]),i===0,1));
+   return topk.length;}
+  const prompt=Array.from(
+   new TextEncoder().encode(String(query).trim()).subarray(0,64));
+  let prefix=[],updates=0;
+  for(const candidates of (topk||[]).slice(0,FF_MAX_TEACHER_POSITIONS)){
+   for(const [piece,probability] of
+       candidates.slice(0,FF_MAX_TEACHER_CANDIDATES)){
+    const pieceBytes=new TextEncoder().encode(String(piece));
+    if(!isFinite(probability)||probability<0||probability>1||
+       !pieceBytes.length||pieceBytes.length>FF_MAX_TEACHER_PIECE_BYTES)
+     continue;
+    let sample=[...prompt,32,...prefix.slice(0,127)];
+    sample=sample.concat(Array.from(pieceBytes)
+     .slice(0,Math.max(0,256-sample.length)));
+    this.updateSample(LocalForwardForward.features(sample),true,probability);
+    if(probability>0)updates++;}
+   const first=candidates[0];
+   if(first&&isFinite(first[1])&&first[1]>=0&&first[1]<=1){
+    const greedy=new TextEncoder().encode(String(first[0]));
+    if(greedy.length<=FF_MAX_TEACHER_PIECE_BYTES)
+     prefix=prefix.concat(Array.from(greedy)
+      .slice(0,Math.max(0,127-prefix.length)));}}
+  return updates;}
  hasVerifiedUpdates(){return this.positiveUpdates>0&&this.negativeUpdates>0;}
- residentBytes(){return this.dim*8;}
+ state(){return{weights:this.weights.map(w=>w.slice()),
+  biases:this.biases.map(b=>b.slice()),
+  positive_updates:this.positiveUpdates,
+  negative_updates:this.negativeUpdates};}
+ static fromState(state){try{
+   if(state.weights.some(l=>l.length!==FF_WIDTH*FF_WIDTH)||
+      state.biases.some(l=>l.length!==FF_WIDTH)||
+      [...state.weights.flat(),...state.biases.flat()]
+       .some(v=>!isFinite(v)||Math.abs(v)>2))return null;
+   const ff=new LocalForwardForward();
+   ff.weights=state.weights.map(w=>w.slice());
+   ff.biases=state.biases.map(b=>b.slice());
+   ff.positiveUpdates=state.positive_updates||0;
+   ff.negativeUpdates=state.negative_updates||0;return ff;}
+  catch(e){return null;}}
+ residentBytes(){return (this.weights.flat().length+
+  this.biases.flat().length)*4;}
 }
 /* Specialist routing / hypernetwork modulation (bounded gains). */
 function specialistRouteWeights(query,mechanism){
@@ -587,7 +857,7 @@ function specialistRouteWeights(query,mechanism){
 function specialistFeatureGains(query,mechanism){
  const w=specialistRouteWeights(query,mechanism);
  const neutral=w.every(v=>Math.abs(v-1/3)<1e-9);
- return Array.from({length:32},(_,i)=>neutral?1:
+ return Array.from({length:LIQUID_WIDTH},(_,i)=>neutral?1:
   clamp(0.875+0.375*w[i%3],0.875,1.25));}
 function modulateDeqInput(vec,weights){
  for(let i=0;i<vec.length;i++)
@@ -600,7 +870,15 @@ function solverMicrocallHint(query,iteration,scale){
  return clamp((scale||0)*0.24,-0.06,0.06);}
 function forwardForwardHint(ff,query,candidate){
  if(!ff.hasVerifiedUpdates())return 0;
- return clamp((ff.goodness(query+' '+candidate)-1)*0.01,-0.06,0.06);}
+ const enc=new TextEncoder();
+ const q=enc.encode(String(query)).subarray(0,128),
+  a=enc.encode(String(candidate)).subarray(0,127);
+ const positive=[...q,32,...a],
+  negative=[...q,32,...Array.from(a).reverse()];
+ const pos=clamp(ff.goodness(LocalForwardForward.features(positive)),0,1e6),
+  neg=clamp(ff.goodness(LocalForwardForward.features(negative)),0,1e6);
+ if(!isFinite(pos)||!isFinite(neg))return 0;
+ return clamp(0.05*(pos-neg)/(1+pos+neg),-0.05,0.05);}
 const looksLikeMarkdown=s=>/^\s*[-*#>]|\n\s*[-*]\s/.test(String(s));
 function isNaturalizableResponse(text,mechanism){
  const t=String(text).trim();
@@ -711,7 +989,7 @@ class Koopman{
 function rk4(f,x,dt){const k1=f(x),k2=f(x.map((v,i)=>v+dt/2*k1[i])),
  k3=f(x.map((v,i)=>v+dt/2*k2[i])),k4=f(x.map((v,i)=>v+dt*k3[i]));
  return x.map((v,i)=>v+dt/6*(k1[i]+2*k2[i]+2*k3[i]+k4[i]));}
-const pendulumDeriv=x=>[x[1],-9.81*Math.sin(x[0])];
+const pendulumDeriv=x=>[x[1],-Math.sin(x[0])-0.1*x[1]]; /* paradigms_dynamics.rs:1253 */
 class DiagonalSsm{
  constructor(n){this.a=Array.from({length:n},(_,i)=>-(0.5+i*0.3));
   this.b=new Array(n).fill(1);this.c=new Array(n).fill(1/n);
@@ -987,25 +1265,825 @@ class Adam{
 function quantize(values,bits){const levels=(1<<(bits||4))-1;
  const mx=Math.max(...values.map(Math.abs),1e-9);
  return values.map(v=>Math.round((v/mx*0.5+0.5)*levels)/levels*2*mx-mx);}
-function evolutionStrategies(objective,dim,iters,seed){
- const r=rng(seed||17);let x=new Float32Array(dim);
- let best=objective(x);
- for(let it=0;it<(iters||100);it++){const sigma=0.5/(1+it*0.05);
-  const cand=Float32Array.from(x,v=>v+r.gauss()*sigma);
-  const val=objective(cand);
-  if(val>best){best=val;x=cand;}}
- return{x,best,researchAblation:true};}
-function curriculumAblation(docs){const order=curriculumOrder(docs);
- return{order,researchAblation:true};}
-function syntheticAblation(teacher,inputs){
- return{labels:inputs.map(teacher),researchAblation:true};}
-function modAblation(budget,arms){const per=Math.floor(budget/arms);
- return{perArm:per,total:per*arms,researchAblation:true};}
-function sparseAblation(values,k){const idx=values.map((v,i)=>[Math.abs(v),i])
+/* ---- paradigms harness reports (full-scale ports) ----
+   paradigms_dynamics.rs ablate_predictive_coding / ablate_active_inference
+   / ablate_koopman / ablate_ode_ssm / ablate_ebm and
+   paradigms_training.rs run_es_ablation / run_curriculum_ablation /
+   run_synthetic_ablation / run_mod_ablation / run_sparse_ablation,
+   with the Rust seeds, budgets, regimes and report fields. Research
+   ablations, not product paths. JS f64 arithmetic: report values track
+   Rust f32 closely but are not bit-identical. */
+class ParadigmsRng{ /* splitmix64, paradigms_dynamics.rs:44 */
+ constructor(seed){this.state=BigInt(seed>>>0);}
+ nextU64(){const M=(1n<<64n)-1n;
+  this.state=(this.state+0x9e3779b97f4a7c15n)&M;let z=this.state;
+  z=((z^(z>>30n))*0xbf58476d1ce4e5b9n)&M;
+  z=((z^(z>>27n))*0x94d049bb133111ebn)&M;return (z^(z>>31n))&M;}
+ below(n){return Number(this.nextU64()%BigInt(n));}
+ unit(){return Number(this.nextU64()>>40n)/(1<<24);}
+ gauss(){const u1=Math.max(Number(this.nextU64()>>11n)/9007199254740992,1e-12);
+  const u2=Number(this.nextU64()>>11n)/9007199254740992;
+  return Math.sqrt(-2*Math.log(u1))*Math.cos(2*Math.PI*u2);}
+ shuffle(idx){for(let i=idx.length-1;i>=1;i--){
+  const j=this.below(i+1);[idx[i],idx[j]]=[idx[j],idx[i]];}return idx;}}
+class TrainingRng{ /* paradigms_training.rs:19 (seed+golden, Box-Muller) */
+ constructor(seed){this.state=(BigInt(seed>>>0)+0x9e3779b97f4a7c15n)&
+   ((1n<<64n)-1n);this.spare=null;}
+ nextU64(){const M=(1n<<64n)-1n;
+  this.state=(this.state+0x9e3779b97f4a7c15n)&M;let z=this.state;
+  z=((z^(z>>30n))*0xbf58476d1ce4e5b9n)&M;
+  z=((z^(z>>27n))*0x94d049bb133111ebn)&M;return (z^(z>>31n))&M;}
+ uniform(){return Number(this.nextU64()>>40n)/(1<<24);}
+ normal(){if(this.spare!=null){const v=this.spare;this.spare=null;return v;}
+  let u1=this.uniform();if(u1<1e-12)u1=1e-12;const u2=this.uniform();
+  const r=Math.sqrt(-2*Math.log(u1)),t=2*Math.PI*u2;
+  this.spare=r*Math.sin(t);return r*Math.cos(t);}
+ below(n){return Number(this.nextU64()%BigInt(n));}
+ shuffle(v){for(let i=v.length-1;i>=1;i--){
+  const j=this.below(i+1);[v[i],v[j]]=[v[j],v[i]];}return v;}}
+const pMse=(a,b)=>{let s=0;for(let i=0;i<a.length;i++)s+=(a[i]-b[i])**2;
+ return s/Math.max(1,a.length);};
+function pSolveLinear(aIn,bIn,n,m){const a=aIn.slice(),b=bIn.slice();
+ for(let col=0;col<n;col++){let piv=col;
+  for(let r=col+1;r<n;r++)if(Math.abs(a[r*n+col])>Math.abs(a[piv*n+col]))piv=r;
+  if(piv!==col){for(let c=0;c<n;c++)
+    [a[col*n+c],a[piv*n+c]]=[a[piv*n+c],a[col*n+c]];
+   for(let c=0;c<m;c++)[b[col*m+c],b[piv*m+c]]=[b[piv*m+c],b[col*m+c]];}
+  const d=a[col*n+col];if(Math.abs(d)<1e-12)continue;
+  for(let r=col+1;r<n;r++){const f=a[r*n+col]/d;if(!f)continue;
+   for(let c=col;c<n;c++)a[r*n+c]-=f*a[col*n+c];
+   for(let c=0;c<m;c++)b[r*m+c]-=f*b[col*m+c];}}
+ const x=new Array(n*m).fill(0);
+ for(let col=n-1;col>=0;col--){const d=a[col*n+col];
+  if(Math.abs(d)<1e-12)continue;
+  for(let c=0;c<m;c++){let s=b[col*m+c];
+   for(let k=col+1;k<n;k++)s-=a[col*n+k]*x[k*m+c];
+   x[col*m+c]=s/d;}}
+ return x;}
+function pRidgeFit(xs,ys,lambda){const dx=xs[0].length,dy=ys[0].length,n=dx+1;
+ const ata=new Array(n*n).fill(0),aty=new Array(n*dy).fill(0);
+ xs.forEach((x,idx)=>{const y=ys[idx];
+  for(let i=0;i<n;i++){const xi=i<dx?x[i]:1;
+   for(let j=0;j<n;j++)ata[i*n+j]+=xi*(j<dx?x[j]:1);
+   for(let c=0;c<dy;c++)aty[i*dy+c]+=xi*y[c];}});
+ for(let i=0;i<dx;i++)ata[i*n+i]+=lambda;
+ const sol=pSolveLinear(ata,aty,n,dy),w=new Array(dx*dy);
+ for(let i=0;i<dx;i++)for(let c=0;c<dy;c++)w[i*dy+c]=sol[i*dy+c];
+ return [w,Array.from({length:dy},(_,c)=>sol[dx*dy+c])];}
+function pLinApply(w,bias,x,dy){const out=bias.slice();
+ x.forEach((xi,i)=>{for(let c=0;c<dy;c++)out[c]+=w[i*dy+c]*xi;});
+ return out;}
+const pSoftmax=logits=>{const mx=Math.max(...logits);
+ const e=logits.map(l=>Math.exp(l-mx)),s=e.reduce((a,b)=>a+b,0);
+ return e.map(v=>v/s);};
+const pArgmax=v=>{let best=0;for(let i=1;i<v.length;i++)
+ if(v[i]>v[best])best=i;return best;};
+class DynMlp{ /* paradigms_dynamics.rs:226 flat-param tanh MLP + Adam */
+ constructor(nIn,hid,nOut,seed){this.nIn=nIn;this.hid=hid;this.nOut=nOut;
+  const rng=new ParadigmsRng(seed);
+  const s1=Math.sqrt(2/(nIn+hid)),s2=Math.sqrt(2/(hid+nOut));
+  this.p=[];
+  for(let i=0;i<hid*nIn;i++)this.p.push(rng.gauss()*s1);
+  for(let i=0;i<hid;i++)this.p.push(0);
+  for(let i=0;i<nOut*hid;i++)this.p.push(rng.gauss()*s2);
+  for(let i=0;i<nOut;i++)this.p.push(0);
+  this.m=new Array(this.p.length).fill(0);
+  this.v=new Array(this.p.length).fill(0);this.t=0;}
+ params(){return this.p.length;} bytes(){return this.params()*4;}
+ macs(){return this.hid*this.nIn+this.nOut*this.hid;}
+ offB1(){return this.hid*this.nIn;}
+ offW2(){return this.offB1()+this.hid;}
+ offB2(){return this.offW2()+this.nOut*this.hid;}
+ forward(x){const h=new Array(this.hid);
+  for(let i=0;i<this.hid;i++){let a=this.p[this.offB1()+i];
+   for(let j=0;j<this.nIn;j++)a+=this.p[i*this.nIn+j]*x[j];
+   h[i]=Math.tanh(a);}
+  const out=new Array(this.nOut);
+  for(let i=0;i<this.nOut;i++){let a=this.p[this.offB2()+i];
+   for(let j=0;j<this.hid;j++)a+=this.p[this.offW2()+i*this.hid+j]*h[j];
+   out[i]=a;}
+  return{x:Array.from(x),h,out};}
+ predict(x){return this.forward(x).out;}
+ backwardAccum(cache,dout,grad){const dh=new Array(this.hid).fill(0);
+  for(let i=0;i<this.nOut;i++){grad[this.offB2()+i]+=dout[i];
+   for(let j=0;j<this.hid;j++){
+    grad[this.offW2()+i*this.hid+j]+=dout[i]*cache.h[j];
+    dh[j]+=dout[i]*this.p[this.offW2()+i*this.hid+j];}}
+  for(let i=0;i<this.hid;i++){const da=dh[i]*(1-cache.h[i]*cache.h[i]);
+   grad[this.offB1()+i]+=da;
+   for(let j=0;j<this.nIn;j++)grad[i*this.nIn+j]+=da*cache.x[j];}}
+ adamStep(grad,lr){this.t++;const b1=0.9,b2=0.999;
+  const bc1=1-Math.pow(b1,this.t),bc2=1-Math.pow(b2,this.t);
+  for(let i=0;i<this.p.length;i++){const g=grad[i];
+   this.m[i]=b1*this.m[i]+0.1*g;this.v[i]=b2*this.v[i]+0.001*g*g;
+   this.p[i]-=lr*(this.m[i]/bc1)/(Math.sqrt(this.v[i]/bc2)+1e-8);}}
+ trainMse(xs,ys,epochs,batch,lr,seed){const rng=new ParadigmsRng(seed);
+  const idx=xs.map((_,i)=>i);
+  for(let e=0;e<epochs;e++){rng.shuffle(idx);
+   for(let s=0;s<idx.length;s+=batch){const chunk=idx.slice(s,s+batch);
+    const grad=new Array(this.p.length).fill(0);
+    for(const i of chunk){const cache=this.forward(xs[i]);
+     const dout=cache.out.map((o,c)=>
+      2*(o-ys[i][c])/(this.nOut*chunk.length));
+     this.backwardAccum(cache,dout,grad);}
+    this.adamStep(grad,lr);}}
+  return xs.reduce((sum,x,i)=>sum+pMse(this.predict(x),ys[i]),0)/xs.length;}
+ trainCe(xs,labels,epochs,batch,lr,seed){const rng=new ParadigmsRng(seed);
+  const idx=xs.map((_,i)=>i);
+  for(let e=0;e<epochs;e++){rng.shuffle(idx);
+   for(let s=0;s<idx.length;s+=batch){const chunk=idx.slice(s,s+batch);
+    const grad=new Array(this.p.length).fill(0);
+    for(const i of chunk){const cache=this.forward(xs[i]);
+     const probs=pSoftmax(cache.out);
+     const dout=probs.map((p,c)=>(p-(c===labels[i]?1:0))/chunk.length);
+     this.backwardAccum(cache,dout,grad);}
+    this.adamStep(grad,lr);}}}}
+class DynPredictiveCoder{ /* paradigms_dynamics.rs:441 */
+ constructor(obs,latent,lambda,seed){this.obs=obs;this.latent=latent;
+  this.lambda=lambda;const rng=new ParadigmsRng(seed);
+  this.w=Array.from({length:obs*latent},
+   ()=>rng.gauss()/Math.sqrt(latent));
+  for(let j=0;j<latent;j++){let norm=0;
+   for(let i=0;i<obs;i++)norm+=this.w[i*latent+j]**2;
+   norm=Math.sqrt(norm);
+   for(let i=0;i<obs;i++)this.w[i*latent+j]/=Math.max(norm,1e-9);}
+  let v=Array.from({length:latent},()=>rng.gauss()),lip=1;
+  for(let iter=0;iter<200;iter++){const wv=this.generate(v);
+   const nv=new Array(latent).fill(0);
+   for(let i=0;i<obs;i++)for(let j=0;j<latent;j++)
+    nv[j]+=this.w[i*latent+j]*wv[i];
+   lip=Math.sqrt(nv.reduce((s,x)=>s+x*x,0));
+   v=nv.map(x=>x/Math.max(lip,1e-9));}
+  this.step=1/Math.max(lip,1e-6);}
+ generate(z){const out=new Array(this.obs).fill(0);
+  for(let i=0;i<this.obs;i++)for(let j=0;j<this.latent;j++)
+   out[i]+=this.w[i*this.latent+j]*z[j];return out;}
+ params(){return this.w.length;} bytes(){return this.params()*4;}
+ macs(iters){return iters*2*this.obs*this.latent;}
+ freeEnergy(x,z){const pred=this.generate(z);let err=0,prior=0;
+  x.forEach((a,i)=>err+=0.5*(a-pred[i])**2);
+  z.forEach(v=>prior+=this.lambda*Math.abs(v));return err+prior;}
+ infer(x,iters){let z=new Array(this.latent).fill(0),y=z.slice(),t=1;
+  for(let iter=0;iter<iters;iter++){const pred=this.generate(y);
+   const grad=new Array(this.latent).fill(0);
+   for(let i=0;i<this.obs;i++){const e=pred[i]-x[i];
+    for(let j=0;j<this.latent;j++)grad[j]+=this.w[i*this.latent+j]*e;}
+   const thr=this.lambda*this.step,zNew=new Array(this.latent);
+   for(let j=0;j<this.latent;j++){const u=y[j]-this.step*grad[j];
+    zNew[j]=Math.sign(u)*Math.max(Math.abs(u)-thr,0);}
+   const tNew=0.5*(1+Math.sqrt(1+4*t*t)),mom=(t-1)/tNew;
+   y=zNew.map((v,j)=>v+mom*(v-z[j]));z=zNew;t=tNew;}
+  return [z,this.freeEnergy(x,z)];}}
+function pcSample(pc,rng,sparsity,amp,noise){
+ const z=Array.from({length:pc.latent},
+  ()=>rng.unit()<sparsity?rng.gauss()*amp:0);
+ const clean=pc.generate(z);
+ return [z,clean,clean.map(c=>c+rng.gauss()*noise)];}
+function ablatePredictiveCoding(){ /* paradigms_dynamics.rs:597 */
+ const obs=32,latent=16,noise=0.30;
+ const pc0=new DynPredictiveCoder(obs,latent,noise*noise/0.5,0x9c01);
+ let rng=new ParadigmsRng(0x9c02);const xs=[],zs=[];
+ for(let i=0;i<4000;i++){const [z,,noisy]=pcSample(pc0,rng,0.15,1.5,noise);
+  xs.push(noisy);zs.push(z);}
+ const [encW,encB]=pRidgeFit(xs,zs,1.0);
+ const encoderBytes=(encW.length+encB.length)*4;
+ const spec=[['in-dist (p=.15, amp=1.5, noise=.30)',0.15,1.5,noise,1],
+  ['OOD denser/louder (p=.40, amp=3.0)',0.40,3.0,noise,1],
+  ['OOD heavy noise (noise=.80, lambda stale)',0.15,1.5,0.80,1],
+  ['OOD heavy noise, lambda rescaled by sigma^2',0.15,1.5,0.80,
+   (0.80/noise)**2]];
+ const regimes=[],iterCurve=[];
+ spec.forEach(([name,p,amp,nz,lamScale],ri)=>{
+  const pc=new DynPredictiveCoder(obs,latent,
+   noise*noise/0.5*lamScale,0x9c01);
+  rng=new ParadigmsRng(0x9c10+ri);const n=300;
+  let pcZ=0,pcD=0,encZ=0,encD=0;const curve=[0,0,0,0];
+  for(let i=0;i<n;i++){const [z,clean,noisy]=pcSample(pc,rng,p,amp,nz);
+   const [zHat]=pc.infer(noisy,80);
+   pcZ+=pMse(zHat,z);pcD+=pMse(pc.generate(zHat),clean);
+   const zEnc=pLinApply(encW,encB,noisy,latent);
+   encZ+=pMse(zEnc,z);encD+=pMse(pc.generate(zEnc),clean);
+   if(ri===0)[1,5,20,80].forEach((iters,ci)=>{
+    curve[ci]+=pMse(pc.infer(noisy,iters)[0],z);});}
+  regimes.push([name,pcZ/n,pcD/n,encZ/n,encD/n]);
+  if(ri===0)[1,5,20,80].forEach((iters,ci)=>
+   iterCurve.push([iters,curve[ci]/n]));});
+ return{pc_bytes:pc0.bytes(),encoder_bytes:encoderBytes,
+  pc_macs_80:pc0.macs(80),encoder_macs:obs*latent,regimes,
+  iter_curve:iterCurve,researchAblation:true};}
+class DynActiveInference{ /* paradigms_dynamics.rs:687 */
+ constructor(priorMu,priorVar,sigmaObs,beta){this.mu=priorMu.slice();
+  this.var=priorVar.slice();this.sigmaObs=sigmaObs;this.beta=beta;
+  this.pulls=new Array(priorMu.length).fill(0);}
+ infoGain(a){return 0.5*Math.log(1+this.var[a]/(this.sigmaObs**2));}
+ efe(a){return -this.mu[a]-this.beta*this.infoGain(a);}
+ selectEfe(){let best=0;for(let a=1;a<this.mu.length;a++)
+  if(this.efe(a)<this.efe(best))best=a;return best;}
+ selectGreedy(){return pArgmax(this.mu);}
+ selectUcb(c){const t=this.pulls.reduce((a,b)=>a+b,0);
+  let best=0,bestV=-Infinity;
+  for(let a=0;a<this.mu.length;a++){
+   const bonus=this.pulls[a]===0?Infinity:
+    c*Math.sqrt(Math.log(t+1)/this.pulls[a]);
+   const v=this.mu[a]+bonus;
+   if(v>bestV){bestV=v;best=a;}}return best;}
+ observe(a,reward){const so2=this.sigmaObs**2;
+  const k=this.var[a]/(this.var[a]+so2);
+  this.mu[a]+=k*(reward-this.mu[a]);this.var[a]*=1-k;this.pulls[a]++;}
+ bytes(){return (this.mu.length+this.var.length)*4;}}
+function runBandit(episodes,horizon,priorMu,priorVar,gen,policy,beta,seed){
+ const rng=new ParadigmsRng(seed);
+ let cum=0,regret=0,identified=0;
+ for(let ep=0;ep<episodes;ep++){const trueMu=gen(rng);
+  const bestMu=Math.max(...trueMu),bestArm=pArgmax(trueMu);
+  const agent=new DynActiveInference(priorMu,priorVar,1,beta);
+  for(let step=0;step<horizon;step++){
+   const a=policy==='greedy'?agent.selectGreedy():
+    policy==='ucb'?agent.selectUcb(1):agent.selectEfe();
+   const reward=trueMu[a]+rng.gauss();
+   cum+=reward;regret+=bestMu-trueMu[a];agent.observe(a,reward);}
+  if(agent.selectGreedy()===bestArm)identified++;}
+ return{name:policy==='efe'?'EFE beta='+beta:policy,
+  cum_reward:cum/episodes,regret:regret/episodes,
+  best_identified:identified/episodes};}
+function ablateActiveInference(){ /* paradigms_dynamics.rs:819 */
+ const k=8,episodes=400;
+ const priorMu=new Array(k).fill(0),priorVar=new Array(k).fill(1);
+ const genA=rng=>Array.from({length:k},()=>rng.gauss());
+ const explore=[runBandit(episodes,60,priorMu,priorVar,genA,'greedy',0,0xa101),
+  runBandit(episodes,60,priorMu,priorVar,genA,'ucb',0,0xa101)];
+ for(const beta of [0.5,1,2,4,8])
+  explore.push(runBandit(episodes,60,priorMu,priorVar,genA,'efe',beta,0xa101));
+ const priorMuB=new Array(k).fill(0);priorMuB[0]=0.8;
+ const priorVarB=new Array(k).fill(1);priorVarB[0]=0.01;
+ const genB=rng=>{const v=Array.from({length:k},()=>rng.gauss()*0.7);
+  v[0]=0.8;return v;};
+ const exploit=[runBandit(episodes,15,priorMuB,priorVarB,genB,'greedy',0,0xa102),
+  runBandit(episodes,15,priorMuB,priorVarB,genB,'ucb',0,0xa102)];
+ for(const beta of [1,2,4])
+  exploit.push(runBandit(episodes,15,priorMuB,priorVarB,genB,'efe',beta,0xa102));
+ return{bytes:new DynActiveInference(priorMu,priorVar,1,0).bytes(),
+  explore_regime:explore,exploit_regime:exploit,researchAblation:true};}
+function dynKoopmanLift(x){const [a,b]=x;
+ return [1,a,b,a*a,a*b,b*b,a**3,a*a*b,a*b*b,b**3];}
+class DynKoopman{ /* paradigms_dynamics.rs:919 EDMD */
+ constructor(liftDim,k){this.liftDim=liftDim;this.k=k;}
+ static fit(pairs,lambda){const n=dynKoopmanLift(pairs[0][0]).length;
+  const ata=new Array(n*n).fill(0),aty=new Array(n*n).fill(0);
+  for(const [px,py] of pairs){const x=dynKoopmanLift(px),y=dynKoopmanLift(py);
+   for(let i=0;i<n;i++)for(let j=0;j<n;j++){
+    ata[i*n+j]+=x[i]*x[j];aty[i*n+j]+=x[i]*y[j];}}
+  for(let i=0;i<n;i++)ata[i*n+i]+=lambda;
+  const kt=pSolveLinear(ata,aty,n,n),k=new Array(n*n);
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++)k[i*n+j]=kt[j*n+i];
+  return new DynKoopman(n,k);}
+ params(){return this.k.length;} bytes(){return this.params()*4;}
+ macsPerStep(){return this.liftDim*this.liftDim;}
+ stepLatent(z){const n=this.liftDim,out=new Array(n).fill(0);
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++)out[i]+=this.k[i*n+j]*z[j];
+  return out;}
+ rollout(x0,steps){let z=dynKoopmanLift(x0);const traj=[];
+  for(let s=0;s<steps;s++){z=this.stepLatent(z);traj.push([z[1],z[2]]);}
+  return traj;}
+ rolloutRelift(x0,steps){let x=x0.slice();const traj=[];
+  for(let s=0;s<steps;s++){const z=this.stepLatent(dynKoopmanLift(x));
+   x=[z[1],z[2]];traj.push(x.slice());}return traj;}}
+function genTransitions(step,nTraj,trajLen,radius,seed){
+ const rng=new ParadigmsRng(seed),pairs=[];
+ for(let t=0;t<nTraj;t++){const ang=rng.unit()*2*Math.PI;
+  const r=radius*(0.4+0.6*rng.unit());
+  let x=[r*Math.cos(ang),r*Math.sin(ang)];
+  for(let s=0;s<trajLen;s++){const y=step(x);pairs.push([x,y]);x=y;}}
+ return pairs;}
+function rolloutMse(step,predictTraj,radius,steps,seed){
+ const rng=new ParadigmsRng(seed),n=60;let total=0;
+ for(let t=0;t<n;t++){const ang=rng.unit()*2*Math.PI;
+  const r=radius*(0.5+0.5*rng.unit());
+  const x0=[r*Math.cos(ang),r*Math.sin(ang)];
+  const pred=predictTraj(x0,steps);let x=x0,err=0;
+  for(let s=0;s<steps;s++){x=step(x);err+=pMse(pred[s],x);}
+  total+=err/steps;}
+ return total/n;}
+function ablateKoopman(){ /* paradigms_dynamics.rs:1075 */
+ const duffing=x=>rk4(s=>[s[1],-s[0]-0.3*s[0]**3-0.05*s[1]],x,0.1);
+ const switching=x=>{const [a,b]=x,gain=a*b>0?1.35:0.75;
+  return [Math.tanh(gain*(0.85*a-0.55*b))*1.4,
+   Math.tanh(gain*(0.55*a+0.85*b))*1.4];};
+ const systems=[['Duffing oscillator (smooth)',duffing,1.6],
+  ['saturated switching map (kinked)',switching,1.4]];
+ const out=[];let kb=0,mb=0,km=0,mm=0;
+ systems.forEach(([name,step,radius],si)=>{
+  const pairs=genTransitions(step,200,40,radius,0xb001+si);
+  const koop=DynKoopman.fit(pairs,1e-3);
+  const xs=pairs.map(p=>p[0]),ys=pairs.map(p=>p[1]);
+  const mlp=new DynMlp(2,20,2,0xb100+si);
+  mlp.trainMse(xs,ys,60,64,0.01,0xb200+si);
+  kb=koop.bytes();mb=mlp.bytes();km=koop.macsPerStep();mm=mlp.macs();
+  const testPairs=genTransitions(step,40,25,radius,0xb300+si);
+  const k1=testPairs.reduce((s,[x,y])=>s+pMse(koop.rollout(x,1)[0],y),0)/
+   testPairs.length;
+  const m1=testPairs.reduce((s,[x,y])=>s+pMse(mlp.predict(x),y),0)/
+   testPairs.length;
+  const kRoll=rolloutMse(step,(x0,s)=>koop.rollout(x0,s),radius,50,0xb400);
+  const kRelift=rolloutMse(step,(x0,s)=>koop.rolloutRelift(x0,s),radius,50,0xb400);
+  const mRoll=rolloutMse(step,(x0,s)=>{let x=x0.slice();const traj=[];
+   for(let i=0;i<s;i++){x=mlp.predict(x);traj.push(x.slice());}
+   return traj;},radius,50,0xb400);
+  out.push([name,k1,kRoll,kRelift,m1,mRoll]);});
+ return{koopman_bytes:kb,mlp_bytes:mb,koopman_macs:km,mlp_macs:mm,
+  systems:out,researchAblation:true};}
+class DynDiagonalSsm{ /* paradigms_dynamics.rs:1174 */
+ constructor(hDim,uDim,yDim,seed){this.hDim=hDim;this.uDim=uDim;
+  this.yDim=yDim;const rng=new ParadigmsRng(seed);
+  this.a=Array.from({length:hDim},(_,i)=>{
+   const t=i/Math.max(1,hDim-1);
+   return Math.exp(Math.log(0.2)+t*(Math.log(3)-Math.log(0.2)));});
+  this.b=Array.from({length:hDim*uDim},()=>rng.gauss()*0.7);
+  this.c=Array.from({length:yDim*hDim},()=>rng.gauss()*0.5);}
+ params(){return this.a.length+this.b.length+this.c.length;}
+ bytes(){return this.params()*4;}
+ stepExact(h,u,dt){const out=new Array(this.hDim);
+  for(let i=0;i<this.hDim;i++){const decay=Math.exp(-this.a[i]*dt);
+   const gain=(1-decay)/this.a[i];let bu=0;
+   for(let j=0;j<this.uDim;j++)bu+=this.b[i*this.uDim+j]*u[j];
+   out[i]=decay*h[i]+gain*bu;}return out;}
+ stepDiscrete(h,u){return this.stepExact(h,u,1);}
+ stepDiscreteDt(h,u,dtFixed){return this.stepExact(h,u,dtFixed);}
+ readout(h){const out=new Array(this.yDim).fill(0);
+  for(let i=0;i<this.yDim;i++)for(let j=0;j<this.hDim;j++)
+   out[i]+=this.c[i*this.hDim+j]*h[j];return out;}}
+function ablateOdeSsm(){ /* paradigms_dynamics.rs:1259 */
+ const ssm=new DynDiagonalSsm(8,3,2,0xc001);
+ const ssmSpec=[['fixed dt=1.0',()=>1,1],
+  ['irregular dt~logU[0.05,3]',
+   rng=>Math.exp(Math.log(0.05)+rng.unit()*(Math.log(3)-Math.log(0.05))),
+   Math.sqrt(0.05*3)],
+  ['shifted dt~logU[0.02,0.3] (fast sampling)',
+   rng=>Math.exp(Math.log(0.02)+rng.unit()*(Math.log(0.3)-Math.log(0.02))),
+   Math.sqrt(0.02*0.3)]];
+ const ssmRegimes=[];
+ ssmSpec.forEach(([name,dtGen,dtRecal],ri)=>{
+  const rng=new ParadigmsRng(0xc100+ri);
+  let exactErr=0,discErr=0,recalErr=0,count=0;
+  for(let traj=0;traj<40;traj++){
+   let hTrue=new Array(8).fill(0),hDisc=new Array(8).fill(0),
+    hRecal=new Array(8).fill(0);
+   for(let step=0;step<60;step++){const dt=dtGen(rng);
+    const u=Array.from({length:3},()=>rng.gauss());
+    hTrue=ssm.stepExact(hTrue,u,dt);
+    hDisc=ssm.stepDiscrete(hDisc,u);
+    hRecal=ssm.stepDiscreteDt(hRecal,u,dtRecal);
+    const yTrue=ssm.readout(hTrue);
+    exactErr+=pMse(ssm.readout(hTrue),yTrue);
+    discErr+=pMse(ssm.readout(hDisc),yTrue);
+    recalErr+=pMse(ssm.readout(hRecal),yTrue);count++;}}
+  ssmRegimes.push([name,exactErr/count,discErr/count,recalErr/count]);});
+ let rng=new ParadigmsRng(0xc201);const xs=[],ys=[];
+ for(let traj=0;traj<300;traj++){
+  let s=[rng.gauss()*1.4,rng.gauss()*1.4];
+  for(let step=0;step<40;step++){ys.push(pendulumDeriv(s));xs.push(s.slice());
+   s=rk4(pendulumDeriv,s,0.05);}}
+ for(let i=0;i<4000;i++){const s=[rng.gauss()*1.8,rng.gauss()*1.8];
+  ys.push(pendulumDeriv(s));xs.push(s);}
+ const mlp=new DynMlp(2,48,2,0xc202);
+ mlp.trainMse(xs,ys,120,64,0.01,0xc203);
+ const dt0=0.15;
+ const nodeSpec=[['fixed dt=0.15 (nominal)',()=>dt0,25],
+  ['irregular dt~U[0.05,0.25] (mean=nominal)',
+   r=>0.05+r.unit()*0.20,25],
+  ['shifted dt~U[0.25,0.5] (coarser, same T)',
+   r=>0.25+r.unit()*0.25,10]];
+ const nodeRegimes=[];
+ nodeSpec.forEach(([name,dtGen,steps],ri)=>{
+  const r=new ParadigmsRng(0xc300+ri);
+  let eRk4=0,eEuler=0,eDisc=0;const nTraj=60;
+  for(let traj=0;traj<nTraj;traj++){
+   const s0=[r.gauss()*1.2,r.gauss()*1.2];
+   const dts=Array.from({length:steps},()=>dtGen(r));
+   let sTrue=s0.slice(),sRk4=s0.slice(),sEuler=s0.slice(),sDisc=s0.slice();
+   let a1=0,a2=0,a3=0;
+   for(const dt of dts){
+    for(let sub=0;sub<20;sub++)sTrue=rk4(pendulumDeriv,sTrue,dt/20);
+    sRk4=rk4(s=>mlp.predict(s),sRk4,dt);
+    let d=mlp.predict(sEuler);
+    sEuler=sEuler.map((v,i)=>v+dt*d[i]);
+    d=mlp.predict(sDisc);
+    sDisc=sDisc.map((v,i)=>v+dt0*d[i]);
+    a1+=pMse(sRk4,sTrue);a2+=pMse(sEuler,sTrue);a3+=pMse(sDisc,sTrue);}
+   eRk4+=a1/dts.length;eEuler+=a2/dts.length;eDisc+=a3/dts.length;}
+  nodeRegimes.push([name,eRk4/nTraj,eEuler/nTraj,eDisc/nTraj]);});
+ return{ssm_bytes:ssm.bytes(),ssm_regimes:ssmRegimes,
+  node_bytes:mlp.bytes(),node_macs_per_eval:mlp.macs(),
+  node_regimes:nodeRegimes,researchAblation:true};}
+class DynEbm{ /* paradigms_dynamics.rs:1409 */
+ constructor(ctxDim,candDim,hid,seed){this.ctxDim=ctxDim;
+  this.candDim=candDim;this.scorer=new DynMlp(ctxDim+candDim,hid,1,seed);}
+ compat(ctx,cand){return this.scorer.predict([...ctx,...cand])[0];}
+ energy(ctx,cand){return -this.compat(ctx,cand);}
+ rerankBest(ctx,cands){return pArgmax(cands.map(c=>this.compat(ctx,c)));}
+ bytes(){return this.scorer.bytes();}
+ trainContrastive(data,epochs,batch,lr,seed){
+  const rng=new ParadigmsRng(seed),idx=data.map((_,i)=>i);
+  for(let e=0;e<epochs;e++){rng.shuffle(idx);
+   for(let s=0;s<idx.length;s+=batch){const chunk=idx.slice(s,s+batch);
+    const grad=new Array(this.scorer.p.length).fill(0);
+    for(const i of chunk){const [ctx,cands,label]=data[i];
+     const caches=cands.map(c=>this.scorer.forward([...ctx,...c]));
+     const probs=pSoftmax(caches.map(c=>c.out[0]));
+     caches.forEach((cache,ci)=>{
+      const d=(probs[ci]-(ci===label?1:0))/chunk.length;
+      this.scorer.backwardAccum(cache,[d],grad);});}
+    this.scorer.adamStep(grad,lr);}}}}
+function ablateEbm(){ /* paradigms_dynamics.rs:1513 */
+ const ctxDim=8,candDim=8,poolSize=64;
+ let rng=new ParadigmsRng(0xd001);
+ const pool=Array.from({length:poolSize},
+  ()=>Array.from({length:candDim},()=>rng.gauss()));
+ const trueCompat=(ctx,cand)=>{let d=0,dist=0;
+  ctx.forEach((a,i)=>{d+=a*cand[i];dist+=(a-cand[i])**2;});
+  return d-0.3*dist;};
+ const bestCandidate=(ctx,p)=>pArgmax(p.map(c=>trueCompat(ctx,c)));
+ const clfXs=[],clfLabels=[];rng=new ParadigmsRng(0xd002);
+ for(let i=0;i<6000;i++){
+  const ctx=Array.from({length:ctxDim},()=>rng.gauss());
+  clfLabels.push(bestCandidate(ctx,pool));clfXs.push(ctx);}
+ const clf=new DynMlp(ctxDim,7,poolSize,0xd003);
+ clf.trainCe(clfXs,clfLabels,40,64,0.01,0xd004);
+ const ebmData=[];rng=new ParadigmsRng(0xd005);
+ for(let i=0;i<6000;i++){
+  const ctx=Array.from({length:ctxDim},()=>rng.gauss());
+  const best=bestCandidate(ctx,pool),cands=[pool[best]];
+  while(cands.length<16){const j=rng.below(poolSize);
+   if(j!==best)cands.push(pool[j]);}
+  const order=cands.map((_,j)=>j);rng.shuffle(order);
+  ebmData.push([ctx,order.map(j=>cands[j]),order.indexOf(0)]);}
+ const ebm=new DynEbm(ctxDim,candDim,32,0xd006);
+ ebm.trainContrastive(ebmData,30,32,0.01,0xd007);
+ const n=500;let ebmOk=0,clfOk=0;rng=new ParadigmsRng(0xd100);
+ for(let i=0;i<n;i++){
+  const ctx=Array.from({length:ctxDim},()=>rng.gauss());
+  const truth=bestCandidate(ctx,pool);
+  if(ebm.rerankBest(ctx,pool)===truth)ebmOk++;
+  if(pArgmax(clf.predict(ctx))===truth)clfOk++;}
+ rng=new ParadigmsRng(0xd200);
+ const novelPool=Array.from({length:poolSize},
+  ()=>Array.from({length:candDim},()=>rng.gauss()));
+ let ebmOk2=0,clfOk2=0;
+ for(let i=0;i<n;i++){
+  const ctx=Array.from({length:ctxDim},()=>rng.gauss());
+  const truth=bestCandidate(ctx,novelPool);
+  if(ebm.rerankBest(ctx,novelPool)===truth)ebmOk2++;
+  const proto=pool[pArgmax(clf.predict(ctx))];
+  const dists=novelPool.map(c=>-c.reduce(
+   (sum,a,j)=>sum+(a-proto[j])**2,0));
+  if(pArgmax(dists)===truth)clfOk2++;}
+ const shiftedPool=pool.map(c=>c.map(v=>v+2.5));
+ rng=new ParadigmsRng(0xd300);
+ const ebmScores=[],clfScores=[],labels=[];
+ for(let trial=0;trial<500;trial++){
+  const ctx=Array.from({length:ctxDim},()=>rng.gauss());
+  const noMatch=trial%2===1,presented=noMatch?shiftedPool:pool;
+  ebmScores.push(Math.min(...presented.map(c=>ebm.energy(ctx,c))));
+  clfScores.push(-Math.max(...pSoftmax(clf.predict(ctx))));
+  labels.push(noMatch);}
+ rng=new ParadigmsRng(0xd400);
+ const eScores=[],cScores=[],oodLabels=[];
+ for(let trial=0;trial<500;trial++){
+  const ood=trial%2===1,scale=ood?3:1;
+  const ctx=Array.from({length:ctxDim},()=>rng.gauss()*scale);
+  eScores.push(Math.min(...pool.map(c=>ebm.energy(ctx,c))));
+  cScores.push(-Math.max(...pSoftmax(clf.predict(ctx))));
+  oodLabels.push(ood);}
+ return{ebm_bytes:ebm.bytes(),clf_bytes:clf.bytes(),
+  ebm_macs_per_candidate:ebm.scorer.macs(),clf_macs:clf.macs(),
+  pool_size:poolSize,in_pool_ebm_acc:ebmOk/n,in_pool_clf_acc:clfOk/n,
+  novel_ebm_acc:ebmOk2/n,novel_clf_fallback_acc:clfOk2/n,
+  abstain_auroc_ebm:auroc(ebmScores,labels),
+  abstain_auroc_clf:auroc(clfScores,labels),
+  ood_ctx_auroc_ebm:auroc(eScores,oodLabels),
+  ood_ctx_auroc_clf:auroc(cScores,oodLabels),researchAblation:true};}
+/* ---- paradigms_training.rs ---- */
+class TrainMlp{ /* :79 ReLU MLP, optional top-k, SGD */
+ constructor(din,hid,topk,seed){this.din=din;this.hid=hid;this.topk=topk;
+  const r=new TrainingRng(seed);
+  const s1=Math.sqrt(2/din),s2=Math.sqrt(2/hid);
+  this.w1=Array.from({length:hid*din},()=>r.normal()*s1);
+  this.b1=new Array(hid).fill(0);
+  this.w2=Array.from({length:hid},()=>r.normal()*s2);this.b2=0;}
+ params(){return this.w1.length+this.b1.length+this.w2.length+1;}
+ bytesF32(){return this.params()*4;}
+ activeMacs(){const a=Math.min(this.topk==null?this.hid:this.topk,this.hid);
+  return a*this.din+a;}
+ hidden(x){const z=new Array(this.hid);
+  for(let h=0;h<this.hid;h++){let s=this.b1[h];
+   for(let i=0;i<this.din;i++)s+=this.w1[h*this.din+i]*x[i];z[h]=s;}
+  const act=z.map(v=>Math.max(0,v));
+  if(this.topk!=null&&this.topk<this.hid){
+   const idx=act.map((_,i)=>i).sort((a,b)=>act[b]-act[a]);
+   const keep=new Set(idx.slice(0,this.topk));
+   for(let h=0;h<this.hid;h++)if(!keep.has(h))act[h]=0;}
+  return [z,act];}
+ predict(x){const [,act]=this.hidden(x);
+  return act.reduce((s,a,h)=>s+a*this.w2[h],0)+this.b2;}
+ lossOne(x,y){const e=this.predict(x)-y;return 0.5*e*e;}
+ mse(xs,ys){return xs.reduce((s,x,i)=>s+(this.predict(x)-ys[i])**2,0)/
+  ys.length;}
+ trainOne(x,y,lr){const [z,act]=this.hidden(x);
+  const out=act.reduce((s,a,h)=>s+a*this.w2[h],0)+this.b2;
+  const err=clamp(out-y,-2,2),dh=new Array(this.hid).fill(0);
+  for(let h=0;h<this.hid;h++){if(act[h]>0)dh[h]=err*this.w2[h];
+   this.w2[h]-=lr*err*act[h];}
+  this.b2-=lr*err;
+  for(let h=0;h<this.hid;h++)if(dh[h]!==0&&z[h]>0){
+   for(let i=0;i<this.din;i++)this.w1[h*this.din+i]-=lr*dh[h]*x[i];
+   this.b1[h]-=lr*dh[h];}
+  return err;}
+ liveUnitFraction(xs){const live=new Array(this.hid).fill(false);
+  for(const x of xs){const [,act]=this.hidden(x);
+   act.forEach((v,h)=>{if(v>0)live[h]=true;});}
+  return live.filter(Boolean).length/this.hid;}}
+class TrainAdam{constructor(dim){this.m=new Array(dim).fill(0);
+  this.v=new Array(dim).fill(0);this.t=0;}
+ step(theta,grad,lr){this.t++;
+  const bc1=1-Math.pow(0.9,this.t),bc2=1-Math.pow(0.999,this.t);
+  for(let i=0;i<theta.length;i++){
+   this.m[i]=0.9*this.m[i]+0.1*grad[i];
+   this.v[i]=0.999*this.v[i]+0.001*grad[i]*grad[i];
+   theta[i]-=lr*(this.m[i]/bc1)/(Math.sqrt(this.v[i]/bc2)+1e-8);}}}
+function esOptimize(init,cfg,budgetEvals,seed,loss){
+ const dim=init.length,theta=init.slice(),adam=new TrainAdam(dim);
+ const rng=new TrainingRng(seed),pairs=Math.floor(cfg.pop/2);
+ let evals=0;
+ while(evals+cfg.pop<=budgetEvals){
+  const eps=Array.from({length:pairs},
+   ()=>Array.from({length:dim},()=>rng.normal()));
+  const fit=[];
+  for(const e of eps){
+   fit.push(loss(theta.map((t,j)=>t+cfg.sigma*e[j])));
+   fit.push(loss(theta.map((t,j)=>t-cfg.sigma*e[j])));}
+  evals+=cfg.pop;
+  const order=fit.map((_,i)=>i).sort((a,b)=>fit[a]-fit[b]);
+  const util=new Array(cfg.pop);
+  order.forEach((idx,rank)=>util[idx]=rank/(cfg.pop-1)-0.5);
+  const grad=new Array(dim).fill(0);
+  eps.forEach((e,i)=>{const c=(util[2*i]-util[2*i+1])/pairs;
+   for(let j=0;j<dim;j++)grad[j]+=c*e[j];});
+  adam.step(theta,grad,cfg.lr);}
+ return [theta,evals];}
+function fdGd(init,epsFd,lr,budgetEvals,loss){
+ const dim=init.length,theta=init.slice(),adam=new TrainAdam(dim);
+ let evals=0;
+ while(evals+2*dim<=budgetEvals){const grad=new Array(dim);
+  for(let i=0;i<dim;i++){const orig=theta[i];
+   theta[i]=orig+epsFd;const lp=loss(theta);
+   theta[i]=orig-epsFd;const lm=loss(theta);
+   theta[i]=orig;grad[i]=(lp-lm)/(2*epsFd);}
+  evals+=2*dim;adam.step(theta,grad,lr);}
+ return [theta,evals];}
+class RoutingProblem{ /* paradigms_training.rs:332 */
+ constructor(k,dim,xs,ys){this.k=k;this.dim=dim;this.xs=xs;this.ys=ys;
+  this.capFrac=1;this.quantStep=0.25;}
+ static teacher(k,dim,seed){const r=new TrainingRng(seed);
+  return Array.from({length:k},()=>{
+   const v=Array.from({length:dim},()=>r.normal());
+   const norm=Math.sqrt(v.reduce((s,x)=>s+x*x,0));
+   return v.map(x=>x/norm);});}
+ static gen(n,k,dim,seed,teacher){const r=new TrainingRng(seed);
+  const xs=[],ys=[];
+  for(let i=0;i<n;i++){
+   let x=Array.from({length:dim},()=>r.normal());
+   const norm=Math.sqrt(x.reduce((s,v)=>s+v*v,0));
+   x=x.map(v=>v/norm);
+   const scores=teacher.map(t=>x.reduce((s,v,j)=>s+v*t[j],0));
+   ys.push(pArgmax(scores));xs.push(x);}
+  return new RoutingProblem(k,dim,xs,ys);}
+ quantize(theta){return theta.map(
+  v=>Math.round(v/this.quantStep)*this.quantStep);}
+ deployedError(theta){const q=this.quantize(theta),n=this.xs.length;
+  const cap=Math.ceil(n/this.k*this.capFrac),assign=[];
+  this.xs.forEach((x,idx)=>{const scores=[];
+   for(let e=0;e<this.k;e++){let s=0;
+    for(let i=0;i<this.dim;i++)s+=x[i]*q[e*this.dim+i];scores.push(s);}
+   const best=pArgmax(scores);
+   const second=Math.max(...scores.filter((_,e)=>e!==best));
+   assign.push([best,scores[best]-second,best===this.ys[idx]]);});
+  let errors=0;
+  for(let e=0;e<this.k;e++){
+   const mine=assign.filter(a=>a[0]===e).sort((a,b)=>a[1]-b[1]);
+   mine.forEach((a,rank)=>{
+    if(rank<mine.length-cap||!a[2])errors++;});}
+  return errors/n;}
+ deployedLoss(theta){const reg=theta.reduce((s,v)=>s+v*v,0)/theta.length;
+  return this.deployedError(theta)+0.001*reg;}
+ ceLossGrad(theta){const n=this.xs.length;
+  const grad=new Array(theta.length).fill(0);let loss=0;
+  this.xs.forEach((x,idx)=>{const y=this.ys[idx],scores=[];
+   for(let e=0;e<this.k;e++){let s=0;
+    for(let i=0;i<this.dim;i++)s+=x[i]*theta[e*this.dim+i];
+    scores.push(s);}
+   const mx=Math.max(...scores),exps=scores.map(s=>Math.exp(s-mx));
+   const z=exps.reduce((a,b)=>a+b,0);
+   loss-=Math.log(exps[y]/z);
+   for(let e=0;e<this.k;e++){const p=exps[e]/z-(e===y?1:0);
+    for(let i=0;i<this.dim;i++)grad[e*this.dim+i]+=p*x[i]/n;}});
+  return [loss/n,grad];}}
+function runEsAblation(seed){ /* paradigms_training.rs:483 */
+ const k=4,dim=16,n=1024;
+ const teacher=RoutingProblem.teacher(k,dim,4242);
+ const train=RoutingProblem.gen(n,k,dim,seed,teacher);
+ const test=RoutingProblem.gen(2000,k,dim,seed+100000,teacher);
+ const budget=4096,r=new TrainingRng(seed+7);
+ const init=Array.from({length:k*dim},()=>r.normal()*0.5);
+ const [esTheta,esEvals]=esOptimize(init,{pop:32,sigma:0.2,lr:0.03},
+  budget,seed+11,t=>train.deployedLoss(t));
+ const [fdTheta,fdEvals]=fdGd(init,0.2,0.03,budget,
+  t=>train.deployedLoss(t));
+ const ceSteps=Math.floor(budget/3);
+ const ceTheta=init.slice(),adam=new TrainAdam(k*dim);
+ for(let i=0;i<ceSteps;i++)adam.step(ceTheta,train.ceLossGrad(ceTheta)[1],0.03);
+ const hybTheta0=init.slice(),hybAdam=new TrainAdam(k*dim);
+ for(let i=0;i<Math.floor(budget/6);i++)
+  hybAdam.step(hybTheta0,train.ceLossGrad(hybTheta0)[1],0.03);
+ const [hybTheta]=esOptimize(hybTheta0,{pop:32,sigma:0.05,lr:0.01},
+  Math.floor(budget/2),seed+13,t=>train.deployedLoss(t));
+ const [extraTheta]=esOptimize(ceTheta,{pop:32,sigma:0.05,lr:0.01},
+  Math.floor(budget/2),seed+17,t=>train.deployedLoss(t));
+ const qdim=32,qr=new TrainingRng(seed+21);
+ const mat=Array.from({length:qdim*qdim},()=>qr.normal());
+ const xstar=Array.from({length:qdim},()=>qr.normal());
+ const aMat=(i,j)=>{let s=0;
+  for(let t=0;t<qdim;t++)s+=mat[i*qdim+t]*mat[j*qdim+t];
+  return s/qdim+(i===j?0.1:0);};
+ const quadLoss=th=>{const d=th.map((t,i)=>t-xstar[i]);let acc=0;
+  for(let i=0;i<qdim;i++)for(let j=0;j<qdim;j++)acc+=d[i]*aMat(i,j)*d[j];
+  return 0.5*acc;};
+ const qinit=new Array(qdim).fill(0);
+ const [qEs]=esOptimize(qinit,{pop:32,sigma:0.1,lr:0.03},
+  budget,seed+31,quadLoss);
+ const qGd=qinit.slice();
+ for(let step=0;step<budget;step++){
+  const d=qGd.map((t,i)=>t-xstar[i]),g=new Array(qdim).fill(0);
+  for(let i=0;i<qdim;i++)for(let j=0;j<qdim;j++)g[i]+=aMat(i,j)*d[j];
+  for(let i=0;i<qdim;i++)qGd[i]-=0.3*g[i];}
+ return{budget_evals:budget,init_test_err:test.deployedError(init),
+  es_test_err:test.deployedError(esTheta),es_evals:esEvals,
+  fd_test_err:test.deployedError(fdTheta),fd_evals:fdEvals,
+  ce_test_err:test.deployedError(ceTheta),ce_steps:ceSteps,
+  ce_es_test_err:test.deployedError(hybTheta),
+  ce_plus_es_extra_err:test.deployedError(extraTheta),
+  quad_es:quadLoss(qEs),quad_gd:quadLoss(qGd),researchAblation:true};}
+class TeacherTask{ /* paradigms_training.rs:614 */
+ constructor(din){this.din=din;
+  const mk=seed=>{const r=new TrainingRng(seed);
+   return Array.from({length:din},()=>r.normal());};
+  this.w=mk(99);this.u=mk(98);this.v=mk(97);}
+ label(x){const dot=a=>x.reduce((s,v,i)=>s+v*a[i],0);
+  return Math.tanh(dot(this.w)/4+0.7*Math.tanh(dot(this.u)*dot(this.v)/8));}
+ gen(levels,seed){const r=new TrainingRng(seed),xs=[],ys=[];
+  for(const d of levels){const act=Math.min(4+3*d,this.din);
+   const x=Array.from({length:this.din},
+    (_,i)=>i<act?r.normal():0).map(v=>v+r.normal()*0.15*d);
+   ys.push(this.label(x));xs.push(x);}
+  return [xs,ys];}}
+function runCurriculumAblation(seed){ /* :670 */
+ const task=new TeacherTask(16),n=3000;
+ const levels=Array.from({length:n},(_,i)=>Math.floor(i/(n/5)));
+ const [xs,ys]=task.gen(levels,seed);
+ const [xte,yte]=task.gen(new Array(2000).fill(4),seed+50000);
+ const checkpoints=[500,1500,3000,6000,9000];
+ const runLr=(firstOrder,lr)=>{const model=new TrainMlp(16,32,null,5);
+  const curve=[];let steps=0;
+  for(let epoch=0;epoch<3;epoch++){
+   const order=epoch===0?firstOrder.slice():
+    new TrainingRng(1000+epoch).shuffle(
+     Array.from({length:n},(_,i)=>i));
+   for(const i of order){model.trainOne(xs[i],ys[i],lr);steps++;
+    if(checkpoints.includes(steps))curve.push(model.mse(xte,yte));}}
+  return curve;};
+ const curr=Array.from({length:n},(_,i)=>i)
+  .sort((a,b)=>levels[a]-levels[b]);
+ const shuf=new TrainingRng(seed+3).shuffle(
+  Array.from({length:n},(_,i)=>i));
+ const anti=Array.from({length:n},(_,i)=>i)
+  .sort((a,b)=>levels[b]-levels[a]);
+ const highCurr=runLr(curr,0.05),highShuf=runLr(shuf,0.05);
+ return{steps:9000,model_bytes:new TrainMlp(16,32,null,5).bytesF32(),
+  curriculum:runLr(curr,0.02),shuffled:runLr(shuf,0.02),
+  anti:runLr(anti,0.02),
+  high_lr_curriculum_final:highCurr[highCurr.length-1],
+  high_lr_shuffled_final:highShuf[highShuf.length-1],
+  researchAblation:true};}
+function runSyntheticAblation(seed){ /* :733 */
+ const task=new TeacherTask(16),realN=240,synthN=4000;
+ const [xr,yr0]=task.gen(new Array(realN).fill(4),seed+200);
+ const nr=new TrainingRng(seed+201);
+ const yr=yr0.map(y=>y+nr.normal()*0.15);
+ const [xs,ys]=task.gen(new Array(synthN).fill(4),seed+300);
+ const yShift=ys.map(y=>Math.tanh(0.5*y+0.3));
+ const [xte,yte]=task.gen(new Array(2000).fill(4),seed+50000);
+ const checkpoints=[500,1500,3000,6000];
+ const run=(poolX,poolY)=>{const model=new TrainMlp(16,32,null,5);
+  const r=new TrainingRng(42),curve=[];
+  for(let step=1;step<=6000;step++){
+   const i=r.below(poolY.length);
+   model.trainOne(poolX[i],poolY[i],0.02);
+   if(checkpoints.includes(step))curve.push(model.mse(xte,yte));}
+  return curve;};
+ const xRs=[...xr,...xs];
+ return{steps:6000,real_n:realN,synth_n:synthN,
+  real_only:run(xr,yr),real_plus_synth:run(xRs,[...yr,...ys]),
+  real_plus_shifted:run(xRs,[...yr,...yShift]),synth_only:run(xs,ys),
+  researchAblation:true};}
+function runModAblation(seed,heterogeneous,routerNoise){ /* :803 */
+ const n=3000,dim=16,r=new TrainingRng(seed);
+ const alphas=[0.9,0.45,0.18];
+ const group=new Array(n).fill(1),alpha=new Array(n).fill(0.45);
+ if(heterogeneous)for(let i=0;i<n;i++){const u=r.uniform();
+  group[i]=u<0.5?0:u<0.8?1:2;alpha[i]=alphas[group[i]];}
+ const target=Array.from({length:n},
+  ()=>Array.from({length:dim},()=>r.normal()));
+ const maxDepth=8;
+ const noise=Array.from({length:n},()=>Array.from({length:maxDepth},
+  ()=>Array.from({length:dim},()=>r.normal()*0.02)));
+ const score=Array.from({length:n},
+  (_,i)=>-Math.log(alpha[i])+r.normal()*routerNoise);
+ const run=depths=>{let sse=0;
+  for(let i=0;i<n;i++){const h=new Array(dim).fill(0);
+   for(let t=0;t<depths[i];t++)for(let j=0;j<dim;j++)
+    h[j]+=alpha[i]*(target[i][j]-h[j])+noise[i][t][j];
+   for(let j=0;j<dim;j++)sse+=(h[j]-target[i][j])**2;}
+  return sse/(n*dim);};
+ const order=Array.from({length:n},(_,i)=>i)
+  .sort((a,b)=>score[a]-score[b]);
+ const modDepths=new Array(n);
+ order.forEach((idx,rank)=>{
+  modDepths[idx]=rank<n/2?1:rank<n/2+3*n/10?3:8;});
+ const oracleDepths=group.map(g=>[1,3,8][g]);
+ const randomDepths=new TrainingRng(seed+9).shuffle(modDepths.slice());
+ const fixedDepths=new Array(n).fill(3),deepDepths=new Array(n).fill(8);
+ return{tokens:n,total_steps:fixedDepths.reduce((a,b)=>a+b,0),
+  fixed:run(fixedDepths),mod_router:run(modDepths),
+  oracle:run(oracleDepths),random_alloc:run(randomDepths),
+  fixed_deep_mse:run(deepDepths),
+  fixed_deep_steps:deepDepths.reduce((a,b)=>a+b,0),
+  researchAblation:true};}
+function clusteredTask(n,din,seed){ /* paradigms_training.rs:910 */
+ const clusters=8,centers=[];
+ for(let k=0;k<clusters;k++){const r=new TrainingRng(500+k);
+  const idx=r.shuffle(Array.from({length:din},(_,i)=>i));
+  const c=new Array(din).fill(0);
+  for(const i of idx.slice(0,6))c[i]=r.normal()*1.5;
+  centers.push(c);}
+ const teacher=Array.from({length:clusters},(_,k)=>{
+  const rw=new TrainingRng(700+k),ru=new TrainingRng(800+k);
+  return [Array.from({length:din},()=>rw.normal()),
+   Array.from({length:din},()=>ru.normal())];});
+ const r=new TrainingRng(seed),xs=[],ys=[];
+ for(let i=0;i<n;i++){const c=r.below(clusters);
+  const x=Array.from({length:din},(_,j)=>r.normal()*0.5+centers[c][j]);
+  const [w,u]=teacher[c];
+  const dw=x.reduce((s,v,j)=>s+v*w[j],0);
+  const du=x.reduce((s,v,j)=>s+v*u[j],0);
+  ys.push(Math.tanh(dw/4+0.6*Math.tanh(du/3)));xs.push(x);}
+ return [xs,ys];}
+function runSparseAblation(seed){ /* :945 */
+ const din=32;
+ const [xs,ys]=clusteredTask(6000,din,seed);
+ const [xte,yte]=clusteredTask(2000,din,seed+90000);
+ const [xval,yval]=clusteredTask(1000,din,seed+80000);
+ const arms=[['dense64',64,null],['sparse256/k64',256,64],
+  ['sparse64/k16',64,16],['dense256',256,null],['sparse256/k32',256,32]];
+ return arms.map(([name,hid,topk])=>{let best=null;
+  for(const lr of [0.005,0.01,0.02,0.04,0.08,0.16]){
+   const model=new TrainMlp(din,hid,topk,5),r=new TrainingRng(42);
+   for(let step=0;step<8000;step++){
+    const i=r.below(ys.length);model.trainOne(xs[i],ys[i],lr);}
+   const val=model.mse(xval,yval);
+   if(!best||val<best[0])best=[val,lr,model];}
+  const [,chosenLr,model]=best;
+  return{name,hid,topk,bytes_f32:model.bytesF32(),
+   active_macs:model.activeMacs(),test_mse:model.mse(xte,yte),
+   chosen_lr:chosenLr,live_fraction:model.liveUnitFraction(xte.slice(0,256)),
+   researchAblation:true};});}
+
+/* Legacy names now point at the full Rust harness reports. */
+const evolutionStrategies=(objective,dim,iters,seed)=>{
+ const [theta,evals]=esOptimize(new Array(dim).fill(0),
+  {pop:32,sigma:0.1,lr:0.03},iters||4096,seed||17,
+  t=>-objective(t));
+ return{x:theta,best:objective(theta),evals,researchAblation:true};};
+const curriculumAblation=seed=>runCurriculumAblation(
+ typeof seed==='number'?seed:1);
+const syntheticAblation=seed=>runSyntheticAblation(
+ typeof seed==='number'?seed:1);
+const modAblation=(seed,heterogeneous,routerNoise)=>runModAblation(
+ typeof seed==='number'?seed:1,heterogeneous!==false,
+ routerNoise==null?0.35:routerNoise);
+const sparseAblation=seed=>runSparseAblation(
+ typeof seed==='number'?seed:1);
+function topkMask(values,k){const idx=values.map((v,i)=>[Math.abs(v),i])
   .sort((a,b)=>b[0]-a[0]).slice(0,k).map(p=>p[1]);
- return{active:idx.sort((a,b)=>a-b),
-  output:values.map((v,i)=>idx.includes(i)?v:0),researchAblation:true};}
-function topkMask(values,k){return sparseAblation(values,k).output;}
+ return values.map((v,i)=>idx.includes(i)?v:0);}
 
 /* ================= pseudo_abstract.rs ================= */
 function intervalAnswer(query){
@@ -1072,17 +2150,20 @@ function intervalAnswer(query){
   'integer-interval-abstract-interpretation',1);
 }
 
-/* ================= pseudo_everywhere.rs (client-side) ================= */
+/* ================= pseudo_everywhere.rs (full) ================= */
 const Surface={ALL:['chat','code','tools','search','memory','routing',
- 'seedify','training','gui','api','agents']};
+ 'seedify','training','gui','api','agents'],
+ name:s=>Surface.ALL.includes(s)?s:null};
 function attributionPseudo(surface,mechanism,confidence,residentBytes){
  return{surface,tier:'pseudo-ai',mechanism,confidence,
   expert_wakes:0,resident_bytes:residentBytes||0,latency_us:0};}
-function attributionJson(a){return JSON.stringify({service:'orion-synthexis',
- surface:a.surface,tier:a.tier,mechanism:String(a.mechanism).replace(/"/g,"'"),
- confidence:a.confidence==null?null:+a.confidence.toFixed(3),
- expert_wakes:a.expert_wakes,resident_bytes:a.resident_bytes,
- latency_us:a.latency_us});}
+function attributionJson(a){const conf=a.confidence==null?'null'
+  :Number(a.confidence).toFixed(3);
+ return '{"service":"orion-synthexis","surface":"'+a.surface+
+  '","tier":"'+a.tier+'","mechanism":"'+
+  String(a.mechanism).replace(/"/g,"'")+'","confidence":'+conf+
+  ',"expert_wakes":'+a.expert_wakes+',"resident_bytes":'+
+  a.resident_bytes+',"latency_us":'+a.latency_us+'}';}
 class TierRegistry{
  constructor(){this.bySurface={};this.byMechanism={};this.byTier={};}
  record(a){const s=this.bySurface[a.surface]||(this.bySurface[a.surface]=
@@ -1109,12 +2190,14 @@ class TierRegistry{
 function sortImports(code){const out=[];let block=[];
  const flush=()=>{block.sort();block=[...new Set(block)];
   out.push(...block);block=[];};
- for(const line of String(code).split('\n')){const t=line.trimStart();
+ for(const line of String(code).replace(/\r\n/g,'\n')
+   .replace(/\n$/,'').split('\n')){const t=line.trimStart();
   if(t.startsWith('use ')||t.startsWith('import ')||t.startsWith('from '))
    block.push(line);
   else{flush();out.push(line);}}
  flush();return out.join('\n');}
 function renameIdentifier(code,oldName,newName){
+ if(!oldName)return [String(code),0];
  const re=new RegExp('\\b'+oldName.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b','g');
  let count=0;const out=String(code).replace(re,()=>{count++;return newName;});
  return [out,count];}
@@ -1161,7 +2244,8 @@ class FactStore{
  pruneExpired(todayDay){const before=this.facts.length;
   this.facts=this.facts.filter(f=>f.expiresDay==null||todayDay<=f.expiresDay);
   return before-this.facts.length;}
- residentBytes(){return this.facts.reduce((s,f)=>s+f.key.length+f.value.length+16,0);}
+ residentBytes(){const enc=new TextEncoder();return this.facts.reduce(
+  (s,f)=>s+enc.encode(f.key).length+enc.encode(f.value).length+16,0);}
 }
 function routeCheapest(candidates,bar){
  const ok=candidates.filter(c=>c[1]>=bar).sort((a,b)=>a[2]-b[2]);
@@ -1191,9 +2275,10 @@ function refusalAudit(docs){const pats=["i can't help",'i cannot help',
  'i am unable to'];
  return docs.map((d,i)=>pats.some(p=>d.toLowerCase().includes(p))?i:-1)
   .filter(i=>i>=0);}
-function curriculumOrder(docs){return docs.map((d,i)=>i).sort((a,b)=>{
- const cost=i=>docs[i].length+[...docs[i]]
-  .filter(c=>!/[\w\s]/.test(c)).length*4;
+function curriculumOrder(docs){const enc=new TextEncoder();
+ return docs.map((d,i)=>i).sort((a,b)=>{
+ const cost=i=>enc.encode(docs[i]).length+[...docs[i]]
+  .filter(c=>!/^[A-Za-z0-9]$/.test(c)&&!/\s/.test(c)).length*4;
  return cost(a)-cost(b);});}
 class Checklist{
  constructor(items){this.items=items.map(n=>[n,false]);}
@@ -1415,134 +2500,629 @@ function codeBody2(name,desc,args){
  return null;
 }
 
-/* ================= pseudo_math2.rs (not in reason module) =================
-   Reason module already covers fraction/percent-of, discount, percent
-   change, choose/permute/factorial, sum 1..n, arithmetic sequence nth,
-   work-together, consecutive-sum first term, unit + temperature
-   conversion, bare arithmetic. Below: the remaining handlers. */
-function numericTarget2Extra(question){
- const q=String(question||'').toLowerCase().replace(/\?+$/,'').trim();
- let m;const num=s=>parseFloat(String(s).replace(/,/g,''));
- // polynomial / quadratic equation ax^2+bx+c=0 (root sum/product or roots)
- if((m=q.match(/(-?\d+(?:\.\d+)?)?\s*x\^2\s*([+-]\s*\d+(?:\.\d+)?)?\s*x?\s*([+-]\s*\d+(?:\.\d+)?)?\s*=\s*0/))&&q.includes('x^2')){
-  const a=m[1]?num(m[1]):1,b=m[2]?num(m[2].replace(/\s/g,'')):0,
-   c=m[3]?num(m[3].replace(/\s/g,'')):0;
-  if(/sum of.*roots/.test(q))return -b/a;
-  if(/product of.*roots/.test(q))return c/a;
-  const disc=b*b-4*a*c;if(disc<0)return null;
-  return (-b+Math.sqrt(disc))/(2*a);}
- // linear system x+y=a, x-y=b style (sum/difference)
- if((m=q.match(/sum (?:is|of[^0-9]*is)?\s*(-?[\d,.]+).*difference (?:is)?\s*(-?[\d,.]+)/))||
-    (m=q.match(/x\s*\+\s*y\s*=\s*(-?[\d,.]+).*x\s*-\s*y\s*=\s*(-?[\d,.]+)/))){
-  const s=num(m[1]),d=num(m[2]);
-  return /smaller|y\b/.test(q)&&(q.includes('smaller'))?(s-d)/2:(s+d)/2;}
- // exponents and logs
- if((m=q.match(/log_?(\d+(?:\.\d+)?)\s*\(?\s*([\d,.]+)\)?/)))
-  return Math.log(num(m[2]))/Math.log(num(m[1]));
- if((m=q.match(/(\d+(?:\.\d+)?)\s*\^\s*(-?\d+(?:\.\d+)?)/))&&/what|calculate|evaluate|value/.test(q))
-  return Math.pow(num(m[1]),num(m[2]));
- if((m=q.match(/square root of\s+([\d,.]+)/)))return Math.sqrt(num(m[1]));
- if((m=q.match(/cube root of\s+([\d,.]+)/)))return Math.cbrt(num(m[1]));
- // probability: dice/coin/marble shapes
- if((m=q.match(/probability.*(?:roll|rolling).*sum (?:of )?(\d+)/))){
-  const target=+m[1];let fav=0;
-  for(let i=1;i<=6;i++)for(let j=1;j<=6;j++)if(i+j===target)fav++;
-  return fav/36;}
- if((m=q.match(/(\d+) red.*?(\d+) blue.*?probability.*red/)))
-  return +m[1]/(+m[1]+ +m[2]);
- if(/probability.*heads.*(?:twice|two)/.test(q))return 0.25;
- // geometry
- if((m=q.match(/area of (?:a )?circle.*?radius\s*([\d,.]+)/)))
-  return Math.PI*num(m[1])**2;
- if((m=q.match(/circumference.*?radius\s*([\d,.]+)/)))
-  return 2*Math.PI*num(m[1]);
- if((m=q.match(/area of (?:a )?triangle.*?base\s*([\d,.]+).*?height\s*([\d,.]+)/)))
-  return 0.5*num(m[1])*num(m[2]);
- if((m=q.match(/hypotenuse.*?([\d,.]+).*?([\d,.]+)/))&&/legs|sides/.test(q))
-  return Math.hypot(num(m[1]),num(m[2]));
- if((m=q.match(/perimeter of (?:a )?rectangle.*?([\d,.]+).*?([\d,.]+)/)))
-  return 2*(num(m[1])+num(m[2]));
- if((m=q.match(/area of (?:a )?rectangle.*?([\d,.]+).*?([\d,.]+)/)))
-  return num(m[1])*num(m[2]);
- if((m=q.match(/volume of (?:a )?cube.*?side\s*([\d,.]+)/)))
-  return num(m[1])**3;
- if((m=q.match(/interior angle.*regular polygon.*?(\d+)\s*sides/))||
-    (m=q.match(/regular polygon with\s+(\d+)\s+sides.*interior angle/)))
-  return (+m[1]-2)*180/+m[1];
- // remainder / divisibility
- if((m=q.match(/remainder when\s+([\d,]+)\s+is divided by\s+([\d,]+)/))||
-    (m=q.match(/([\d,]+)\s*(?:mod|%)\s*([\d,]+)/)))
-  return num(m[1])%num(m[2]);
- if((m=q.match(/gcd of\s+([\d,]+)\s+and\s+([\d,]+)/))||
-    (m=q.match(/greatest common (?:divisor|factor).*?([\d,]+).*?([\d,]+)/))){
-  let a=num(m[1]),b=num(m[2]);while(b)[a,b]=[b,a%b];return a;}
- if((m=q.match(/lcm of\s+([\d,]+)\s+and\s+([\d,]+)/))){
-  let a=num(m[1]),b=num(m[2]),x=a,y=b;while(y)[x,y]=[y,x%y];
-  return a*b/x;}
- // mixture: weighted average concentration
- if((m=q.match(/([\d,.]+)\s*(?:liters?|l|kg|ml)?\s*(?:of\s*)?([\d,.]+)%.*?([\d,.]+)\s*(?:liters?|l|kg|ml)?\s*(?:of\s*)?([\d,.]+)%/))&&/mix|solution|concentration/.test(q)){
-  const v1=num(m[1]),p1=num(m[2]),v2=num(m[3]),p2=num(m[4]);
-  return (v1*p1+v2*p2)/(v1+v2);}
- // interest
- if((m=q.match(/simple interest.*?principal\s*\$?([\d,.]+).*?rate\s*([\d,.]+)%.*?(\d+(?:\.\d+)?)\s*years/))||
-    (m=q.match(/\$?([\d,.]+).*?([\d,.]+)%\s*simple interest.*?(\d+(?:\.\d+)?)\s*years/)))
-  return num(m[1])*num(m[2])/100*num(m[3]);
- if((m=q.match(/compound.*?\$?([\d,.]+).*?([\d,.]+)%.*?(\d+(?:\.\d+)?)\s*years/)))
-  return num(m[1])*Math.pow(1+num(m[2])/100,num(m[3]));
- // age problems: A is k times B, sum S -> younger/older
- if((m=q.match(/(\d+(?:\.\d+)?)\s*times as old.*?sum.*?(\d+(?:\.\d+)?)/))||
-    (m=q.match(/ages sum to\s+(\d+(?:\.\d+)?).*?(\d+(?:\.\d+)?)\s*times as old/)&&[null,m[2],m[1]])){
-  const k=num(m[1]),s=num(m[2]);
-  return /younger|son|daughter|child/.test(q)?s/(k+1):s*k/(k+1);}
- // ratio problems
- if((m=q.match(/ratio\s+(\d+)\s*:\s*(\d+).*?total\s*(?:is)?\s*([\d,.]+)/))){
-  const a=+m[1],b=+m[2],t=num(m[3]);
-  return /second|larger/.test(q)&&b>a?t*b/(a+b):t*a/(a+b);}
- // distance rate time
- if((m=q.match(/(?:travels?|drives?|moving).*?([\d,.]+)\s*(?:km\/h|mph|km per hour).*?([\d,.]+)\s*hours/))&&/distance|far/.test(q))
-  return num(m[1])*num(m[2]);
- if((m=q.match(/([\d,.]+)\s*(?:km|miles).*?([\d,.]+)\s*(?:km\/h|mph)/))&&/how long|time/.test(q))
-  return num(m[1])/num(m[2]);
- if((m=q.match(/average speed.*?([\d,.]+)\s*(?:km|miles).*?([\d,.]+)\s*hours/)))
-  return num(m[1])/num(m[2]);
- // change / price per unit / purchase totals / ledger
- if((m=q.match(/buys?\s+(\d+)\s+.*?at\s+\$?([\d,.]+)\s+each.*?pays?\s+(?:with\s+)?\$?([\d,.]+)/))&&/change/.test(q))
-  return num(m[3])-+m[1]*num(m[2]);
- if((m=q.match(/(\d+)\s+.*?cost\s+\$?([\d,.]+).*?(?:each|per|one)/)))
-  return num(m[2])/+m[1];
- if((m=q.match(/buys?\s+(\d+)\s+.*?at\s+\$?([\d,.]+)\s+each/))&&/total|cost|pay/.test(q))
-  return +m[1]*num(m[2]);
- // statistics
- if((m=q.match(/(?:mean|average) of\s+([\d,.\s-]+)/))){
-  const xs=m[1].trim().split(/[\s,]+/).map(Number).filter(isNum);
-  if(xs.length)return xs.reduce((a,b)=>a+b,0)/xs.length;}
- if((m=q.match(/median of\s+([\d,.\s-]+)/))){
-  const xs=m[1].trim().split(/[\s,]+/).map(Number).filter(isNum).sort((a,b)=>a-b);
-  if(xs.length)return xs.length%2?xs[(xs.length-1)/2]
-   :(xs[xs.length/2-1]+xs[xs.length/2])/2;}
- if((m=q.match(/range of\s+([\d,.\s-]+)/))){
-  const xs=m[1].trim().split(/[\s,]+/).map(Number).filter(isNum);
-  if(xs.length)return Math.max(...xs)-Math.min(...xs);}
- // sequences: geometric nth / sum
- if((m=q.match(/geometric.*?a1\s*=\s*(-?[\d.]+).*?r\s*=\s*(-?[\d.]+).*?n\s*=\s*(\d+)/)))
-  return num(m[1])*Math.pow(num(m[2]),+m[3]-1);
- if((m=q.match(/next (?:term|number).*?(-?\d+(?:\.\d+)?(?:\s*,\s*-?\d+(?:\.\d+)?){2,})/))){
-  const xs=m[1].split(',').map(s=>num(s));
-  const d=xs[1]-xs[0];
-  if(xs.every((v,i)=>i===0||Math.abs(v-xs[i-1]-d)<1e-9))
-   return xs[xs.length-1]+d;
-  const r=xs[1]/xs[0];
-  if(xs.every((v,i)=>i===0||Math.abs(v/xs[i-1]-r)<1e-9))
-   return xs[xs.length-1]*r;}
- // verbal algebra / each-per totals
- if((m=q.match(/(\d+)\s+(?:boxes|bags|groups|classes).*?(\d+)\s+(?:in each|per|each)/))&&/total|how many/.test(q))
-  return +m[1]*+m[2];
- if((m=q.match(/twice a number plus\s+([\d,.]+)\s+(?:is|equals)\s+([\d,.]+)/)))
-  return (num(m[2])-num(m[1]))/2;
- if((m=q.match(/a number plus\s+([\d,.]+)\s+(?:is|equals)\s+([\d,.]+)/)))
-  return num(m[2])-num(m[1]);
+/* ================= pseudo_math2.rs (all 23 handlers) ================= */
+/* pseudo_math2.rs numeric_target2: all 23 handlers, Rust order
+   (pseudo_math2.rs:32-55): linear_system, polynomial_equation,
+   exponents_logs, probability_combinatorics, sequences, geometry,
+   unit_conversion, remainder_divisibility, mixture, interest, age,
+   consecutive_integers, sum_difference, ratio, percent, fraction,
+   work_rates, distance_rate_time, change_remainder, statistics,
+   verbal_algebra, each_per_totals, arithmetic_expression.
+   Conservative: decline (null) rather than guess. */
+function m2Normalize(q){
+ let s=String(q||'').toLowerCase();
+ const reps=[['×','*'],['·','*'],['÷','/'],['−','-'],['–','-'],['—','-'],
+  ['²','^2'],['³','^3'],['π',' pi '],['√',' sqrt '],['≤','<='],['≥','>='],
+  ['’',"'"],['£',' $ '],['€',' $ ']];
+ for(const [a,b] of reps)s=s.split(a).join(b);
+ s=s.replace(/([a-z])-([a-z])/g,'$1 $2');
+ const ones={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,
+  eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,
+  fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19};
+ const tens={twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,
+  eighty:80,ninety:90};
+ const ord={first:1,second:2,third:3,fourth:4,fifth:5,sixth:6,seventh:7,
+  eighth:8,ninth:9,tenth:10,eleventh:11,twelfth:12};
+ s=s.replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+(one|two|three|four|five|six|seven|eight|nine)\b/g,
+  (m,a,b)=>String(tens[a]+ones[b]));
+ s=s.replace(/\b(one|two|three|four|five|six|seven|eight|nine)\s+hundred(?:\s+(?:and\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))?\b/g,
+  (m,a,b)=>String(ones[a]*100+(b?(isNaN(+b)?(ones[b]||tens[b]||0):+b):0)));
+ s=s.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b(?!\s+(?:halves|half|thirds|quarters|fourths|fifths|sixths|sevenths|eighths|ninths|tenths)\b)/g,
+  m=>String(ones[m]!=null?ones[m]:tens[m]));
+ s=s.replace(/\b(third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+(term)\b/g,
+  (m,a)=>ord[a]+'th term');
+ return s.trim();}
+const M2N='(-?\\d[\\d,]*(?:\\.\\d+)?(?:/\\d+)?)';
+function m2n(t){if(t==null)return null;t=String(t).replace(/,/g,'');
+ if(t.includes('/')){const p=t.split('/');return +p[0]/+p[1];}return +t;}
+function m2nums(s){return (String(s).match(/-?\d[\d,]*(?:\.\d+)?/g)||[])
+ .map(x=>+x.replace(/,/g,''));}
+function m2fact(n){if(n<0||n>170||Math.floor(n)!==n)return null;
+ let r=1;for(let i=2;i<=n;i++)r*=i;return r;}
+function m2choose(n,k){if(k<0||k>n||Math.floor(n)!==n||Math.floor(k)!==k)
+  return null;k=Math.min(k,n-k);let r=1;
+ for(let i=0;i<k;i++)r=r*(n-i)/(i+1);return Math.round(r);}
+function m2Eval(expr){const s=String(expr).replace(/\s+/g,'');
+ if(!/^[-+*/%^().\d]+$/.test(s)||!/\d/.test(s))return null;let pos=0;
+ function add(){let v=mul();while(s[pos]==='+'||s[pos]==='-'){
+  const op=s[pos++],r=mul();v=op==='+'?v+r:v-r;}return v;}
+ function mul(){let v=pow();while(s[pos]==='*'||s[pos]==='/'||s[pos]==='%'){
+  const op=s[pos++],r=pow();v=op==='*'?v*r:op==='/'?v/r:v%r;}return v;}
+ function pow(){let v=atom();if(s[pos]==='^'){pos++;v=Math.pow(v,pow());}
+  return v;}
+ function atom(){if(s[pos]==='('){pos++;const v=add();
+   if(s[pos]===')')pos++;else return NaN;return v;}
+  if(s[pos]==='-'){pos++;return -atom();}
+  if(s[pos]==='+'){pos++;return atom();}
+  const m=s.slice(pos).match(/^\d+(?:\.\d+)?/);if(!m)return NaN;
+  pos+=m[0].length;return +m[0];}
+ const v=add();return pos===s.length&&isFinite(v)?v:null;}
+/* Linear polynomial in x (degree<=1) for equation solving. */
+function m2Poly(src){const s=String(src).replace(/\s+/g,'');let pos=0;
+ function add(){let v=mul();while(s[pos]==='+'||s[pos]==='-'){
+  const op=s[pos++],r=mul();if(!v||!r)return null;
+  v={a:v.a+(op==='+'?r.a:-r.a),b:v.b+(op==='+'?r.b:-r.b)};}return v;}
+ function mul(){let v=atom();
+  while(s[pos]==='*'||s[pos]==='/'||s[pos]==='('||s[pos]==='x'){
+   let op='*';if(s[pos]==='*'||s[pos]==='/')op=s[pos++];
+   const r=atom();if(!v||!r)return null;
+   if(op==='/'){if(r.a!==0||r.b===0)return null;
+    v={a:v.a/r.b,b:v.b/r.b};}
+   else{if(v.a!==0&&r.a!==0)return null;
+    v={a:v.a*r.b+r.a*v.b,b:v.b*r.b};}}return v;}
+ function atom(){if(s[pos]==='('){pos++;const v=add();
+   if(s[pos]!==')')return null;pos++;return v;}
+  if(s[pos]==='-'){pos++;const v=atom();
+   return v?{a:-v.a,b:-v.b}:null;}
+  if(s[pos]==='+'){pos++;return atom();}
+  if(s[pos]==='x'){pos++;return{a:1,b:0};}
+  const m=s.slice(pos).match(/^\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)?/);
+  if(!m)return null;pos+=m[0].length;return{a:0,b:m2n(m[0])};}
+ const v=add();return v&&pos===s.length?v:null;}
+
+function numericTarget2Full(question){
+ const s=m2Normalize(question).replace(/[?.]+$/,'');if(!s)return null;
+ let m;const N=M2N;
+ const handlers=[
+ /* 1 linear_system */
+ ()=>{const eqs=[...s.matchAll(/([+-]?\d*(?:\.\d+)?)\s*x\s*([+-])\s*(\d*(?:\.\d+)?)\s*y\s*=\s*(-?\d+(?:\.\d+)?)/g)];
+  if(eqs.length>=2){const rows=eqs.slice(0,2).map(e=>[
+    e[1]===''||e[1]==='+'?1:e[1]==='-'?-1:+e[1],
+    (e[2]==='-'?-1:1)*(e[3]===''?1:+e[3]),+e[4]]);
+   const det=rows[0][0]*rows[1][1]-rows[1][0]*rows[0][1];
+   if(!det)return null;
+   const x=(rows[0][2]*rows[1][1]-rows[1][2]*rows[0][1])/det;
+   const y=(rows[0][0]*rows[1][2]-rows[1][0]*rows[0][2])/det;
+   if(/\blarger\b|\bgreater\b/.test(s))return Math.max(x,y);
+   if(/\bsmaller\b|\blesser\b/.test(s))return Math.min(x,y);
+   if(/\bfind y\b|\bwhat is y\b|\bsolve for y\b/.test(s))return y;
+   return x;}
+  return null;},
+ /* 2 polynomial_equation */
+ ()=>{if((m=s.match(new RegExp('([+-]?\\d*(?:\\.\\d+)?)\\s*x\\^2\\s*([+-]\\s*\\d*(?:\\.\\d+)?)?\\s*x?\\s*([+-]\\s*\\d+(?:\\.\\d+)?)?\\s*(?:=\\s*0)?')))&&s.includes('x^2')){
+   const a=m[1]===''||m[1]==='+'?1:m[1]==='-'?-1:+m[1];
+   const b=m[2]?+(m[2].replace(/\s/g,'')===''||m[2].replace(/\s/g,'')==='+'?1:
+     m[2].replace(/\s/g,'')==='-'?-1:m[2].replace(/\s/g,'')):0;
+   const c=m[3]?+m[3].replace(/\s/g,''):0;
+   if(/discriminant/.test(s))return b*b-4*a*c;
+   if(/sum of (?:the )?roots/.test(s))return -b/a;
+   if(/product of (?:the )?roots/.test(s))return c/a;
+   if(!s.includes('='))return null;
+   const disc=b*b-4*a*c;if(disc<0)return null;
+   const r1=(-b-Math.sqrt(disc))/(2*a),r2=(-b+Math.sqrt(disc))/(2*a);
+   if(/larger|greater|bigger/.test(s))return Math.max(r1,r2);
+   if(/smaller|lesser|least/.test(s))return Math.min(r1,r2);
+   if(Math.abs(r1-r2)<1e-12)return r1;
+   return null;} /* ambiguous two roots: decline (Rust) */
+  if(s.includes('x')&&s.includes('=')&&!s.includes('^')&&/^(solve|find)\b|for x/.test(s)){
+   const parts=s.replace(/^(solve|find)\s+/,'').replace(/\s+for x\.?$/,'')
+    .split('=');
+   if(parts.length===2){const l=m2Poly(parts[0].replace(/[^0-9x+\-*/(). ]/g,'')),
+     r=m2Poly(parts[1].replace(/[^0-9x+\-*/(). ]/g,''));
+    if(l&&r&&(l.a-r.a)!==0)return (r.b-l.b)/(l.a-r.a);}}
+  return null;},
+ /* 3 exponents_logs */
+ ()=>{if((m=s.match(new RegExp('log\\s+base\\s+'+N+'\\s+of\\s+'+N)))||
+      (m=s.match(new RegExp('log_\\{?'+N+'\\}?\\s*\\(?\\s*'+N))))
+   return Math.log(m2n(m[2]))/Math.log(m2n(m[1]));
+  if((m=s.match(new RegExp('\\bln\\s*\\(?\\s*'+N))))return Math.log(m2n(m[1]));
+  if((m=s.match(new RegExp('\\blog\\s*\\(\\s*'+N+'\\s*\\)'))))
+   return Math.log10(m2n(m[1]));
+  if((m=s.match(new RegExp('square root of\\s+'+N)))||
+     (m=s.match(new RegExp('sqrt\\s*\\(?\\s*'+N))))return Math.sqrt(m2n(m[1]));
+  if((m=s.match(new RegExp('cube root of\\s+'+N))))return Math.cbrt(m2n(m[1]));
+  if((m=s.match(new RegExp(N+'\\s*\\^\\s*x\\s*=\\s*'+N))))
+   return Math.log(m2n(m[2]))/Math.log(m2n(m[1]));
+  if((m=s.match(new RegExp(N+'\\s+to the power of\\s+'+N))))
+   return Math.pow(m2n(m[1]),m2n(m[2]));
+  if((m=s.match(new RegExp(N+'\\s+squared\\b'))))return m2n(m[1])**2;
+  if((m=s.match(new RegExp(N+'\\s+cubed\\b'))))return m2n(m[1])**3;
+  if((m=s.match(new RegExp(N+'\\s*\\^\\s*(-?\\d+(?:\\.\\d+)?)')))&&
+     /what|calculate|evaluate|value|solve|find|=/.test(s))
+   return Math.pow(m2n(m[1]),+m[2]);
+  return null;},
+ /* 4 probability_combinatorics */
+ ()=>{if((m=s.match(new RegExp(N+'\\s+choose\\s+'+N)))||
+      (m=(m=s.match(new RegExp('choose\\s+'+N+'\\s+(?:from|out of)\\s+'+N)))?[null,m[2],m[1]]:null)||
+      (m=(m=s.match(new RegExp('committee of\\s+'+N+'[^.]*chosen from\\s+'+N)))?[null,m[2],m[1]]:null)||
+      (m=s.match(/c\((\d+),\s*(\d+)\)/)))
+   return m2choose(m2n(m[1]),m2n(m[2]));
+  if((m=s.match(new RegExp('permutations?[^0-9]*of\\s+'+N+'[^.]*taken\\s+'+N)))||
+     (m=s.match(/p\((\d+),\s*(\d+)\)/))){
+   const n=m2n(m[1]),k=m2n(m[2]);
+   return m2fact(n)!=null&&m2fact(n-k)?m2fact(n)/m2fact(n-k):null;}
+  if((m=s.match(new RegExp('factorial of\\s+'+N)))||
+     (m=s.match(/(\d+)!/)))return m2fact(m2n(m[1]));
+  if((m=s.match(new RegExp('ways can\\s+'+N+'\\s+\\w+ be arranged'))) ||
+     (m=s.match(new RegExp('arrange\\s+'+N+'\\s+\\w+'))))
+   return m2fact(m2n(m[1]));
+  if(/probability/.test(s)){
+   const colors=[...s.matchAll(/(\d+(?:\.\d+)?)\s+(red|blue|green|yellow|black|white|orange|purple|pink|brown)\b/g)];
+   if(colors.length>=2){const asked=s.match(/drawing an?\s+(red|blue|green|yellow|black|white|orange|purple|pink|brown)/);
+    if(asked){const total=colors.reduce((a,c)=>a+ +c[1],0);
+     const hit=colors.find(c=>c[2]===asked[1]);
+     if(hit&&total)return +hit[1]/total;}}
+   if((m=s.match(/(?:two|2) dice[^.]*sum (?:of )?(\d+)|sum (?:of )?(\d+)[^.]*two dice|rolling[^.]*sum (?:of )?(\d+)/))){
+    const target=+(m[1]||m[2]||m[3]);let fav=0;
+    for(let i=1;i<=6;i++)for(let j=1;j<=6;j++)if(i+j===target)fav++;
+    return fav/36;}
+   if(/ace/.test(s)&&/deck|card/.test(s))return 4/52;
+   if(/die|dice/.test(s)){
+    if(/even/.test(s))return 0.5;if(/odd/.test(s))return 0.5;
+    if((m=s.match(/rolling an?\s+(\d)/)))return 1/6;}
+   if(/coin|heads|tails/.test(s)){
+    if(/twice|two flips|both/.test(s))return 0.25;
+    return 0.5;}}
+  return null;},
+ /* 5 sequences */
+ ()=>{if((m=s.match(new RegExp('arithmetic sequence[^.]*first term\\s+'+N+'[^.]*common difference\\s+'+N+'[\\s\\S]*?(\\d+)(?:st|nd|rd|th) term'))))
+   return m2n(m[1])+(+m[3]-1)*m2n(m[2]);
+  if((m=s.match(new RegExp('geometric sequence[^.]*first term\\s+'+N+'[^.]*common ratio\\s+'+N+'[\\s\\S]*?(\\d+)(?:st|nd|rd|th) term'))))
+   return m2n(m[1])*Math.pow(m2n(m[2]),+m[3]-1);
+  if((m=s.match(new RegExp('a1\\s*=\\s*'+N+'[,\\s]+d\\s*=\\s*'+N+'[,\\s]+n\\s*=\\s*(\\d+)'))))
+   return m2n(m[1])+(+m[3]-1)*m2n(m[2]);
+  if((m=s.match(new RegExp('a1\\s*=\\s*'+N+'[,\\s]+r\\s*=\\s*'+N+'[,\\s]+n\\s*=\\s*(\\d+)'))))
+   return m2n(m[1])*Math.pow(m2n(m[2]),+m[3]-1);
+  if((m=s.match(/sum of (?:the )?(?:integers|numbers) from\s+(-?\d+)\s+to\s+(-?\d+)/))||
+     (m=s.match(/sum\s+(?:of\s+)?(?:numbers\s+)?(-?\d+)\s*(?:to|\.\.)\s*(-?\d+)/))){
+   const a=+m[1],b=+m[2],n=b-a+1;return n*(a+b)/2;}
+  if((m=s.match(/sum of the first\s+(\d+)\s+(positive integers|integers|numbers|even numbers|odd numbers)/))){
+   const n=+m[1];
+   if(/even/.test(m[2]))return n*(n+1);
+   if(/odd/.test(m[2]))return n*n;
+   return n*(n+1)/2;}
+  if((m=s.match(/next (?:term|number)[^.]*?(-?\d+(?:\.\d+)?(?:\s*,\s*-?\d+(?:\.\d+)?){2,})/))){
+   const xs=m[1].split(',').map(x=>+x),d=xs[1]-xs[0];
+   if(xs.every((v,i)=>i===0||Math.abs(v-xs[i-1]-d)<1e-9))
+    return xs[xs.length-1]+d;
+   if(xs[0]!==0){const r=xs[1]/xs[0];
+    if(xs.every((v,i)=>i===0||Math.abs(v/xs[i-1]-r)<1e-9))
+     return xs[xs.length-1]*r;}}
+  return null;},
+ /* 6 geometry */
+ ()=>{const piCoeff=/in terms of pi/.test(s)?1:Math.PI;
+  if((m=s.match(new RegExp('supplement of an?\\s+'+N))))return 180-m2n(m[1]);
+  if((m=s.match(new RegExp('complement of an?\\s+'+N))))return 90-m2n(m[1]);
+  const sides={triangle:3,quadrilateral:4,pentagon:5,hexagon:6,heptagon:7,
+   octagon:8,nonagon:9,decagon:10};
+  if((m=s.match(/(triangle|quadrilateral|pentagon|hexagon|heptagon|octagon|nonagon|decagon)/))&&
+     /interior angle/.test(s)){
+   const n=sides[m[1]],sum=(n-2)*180;
+   return /each|one interior|an interior/.test(s)?sum/n:sum;}
+  if((m=s.match(/regular polygon with\s+(\d+)\s+sides/))&&/interior angle/.test(s)){
+   const n=+m[1];return /sum/.test(s)?(n-2)*180:(n-2)*180/n;}
+  if((m=s.match(new RegExp('circle[^.]*radius\\s+'+N)))||
+     (m=s.match(new RegExp('radius\\s+'+N+'[^.]*circle')))){
+   const r=m2n(m[1]);
+   if(/circumference/.test(s))return 2*piCoeff*r;
+   if(/area/.test(s))return piCoeff*r*r;}
+  if((m=s.match(new RegExp('circle[^.]*diameter\\s+'+N)))){
+   const r=m2n(m[1])/2;
+   if(/circumference/.test(s))return 2*piCoeff*r;
+   if(/area/.test(s))return piCoeff*r*r;}
+  if((m=s.match(new RegExp('cylinder[^.]*radius\\s+'+N+'[^.]*height\\s+'+N)))){
+   if(/volume/.test(s))return piCoeff*m2n(m[1])**2*m2n(m[2]);}
+  if((m=s.match(new RegExp('sphere[^.]*radius\\s+'+N)))){
+   if(/volume/.test(s))return 4/3*piCoeff*m2n(m[1])**3;
+   if(/surface/.test(s))return 4*piCoeff*m2n(m[1])**2;}
+  if((m=s.match(new RegExp('rectangle[^.]*length\\s+'+N+'[^.]*width\\s+'+N)))||
+     (m=s.match(new RegExp('rectangle[^.]*'+N+'[^.]*?'+N)))){
+   const a=m2n(m[1]),b=m2n(m[2]);
+   if(/perimeter/.test(s))return 2*(a+b);
+   if(/area/.test(s))return a*b;}
+  if((m=s.match(new RegExp('square[^.]*side\\s+'+N)))){
+   const a=m2n(m[1]);
+   if(/perimeter/.test(s))return 4*a;
+   if(/area/.test(s))return a*a;}
+  if((m=s.match(new RegExp('triangle[^.]*base\\s+'+N+'[^.]*height\\s+'+N)))){
+   if(/area/.test(s))return 0.5*m2n(m[1])*m2n(m[2]);}
+  if((m=s.match(new RegExp('legs? of\\s+'+N+'\\s+and\\s+'+N)))&&/hypotenuse/.test(s))
+   return Math.hypot(m2n(m[1]),m2n(m[2]));
+  if((m=s.match(new RegExp('cube[^.]*side\\s+'+N)))){
+   const a=m2n(m[1]);
+   if(/surface/.test(s))return 6*a*a;
+   if(/volume/.test(s))return a**3;}
+  if((m=s.match(new RegExp('box[^.]*length\\s+'+N+'[^.]*width\\s+'+N+'[^.]*height\\s+'+N)))){
+   if(/volume/.test(s))return m2n(m[1])*m2n(m[2])*m2n(m[3]);}
+  return null;},
+ /* 7 unit_conversion */
+ ()=>{if((m=s.match(new RegExp(N+'\\s*(?:degrees?\\s*)?c(?:elsius)?\\b[^.]*?(?:to|in)\\s*(?:degrees?\\s*)?f'))))
+   return m2n(m[1])*9/5+32;
+  if((m=s.match(new RegExp(N+'\\s*(?:degrees?\\s*)?f(?:ahrenheit)?\\b[^.]*?(?:to|in)\\s*(?:degrees?\\s*)?c'))))
+   return (m2n(m[1])-32)*5/9;
+  const U={km:['m',1000],kilometer:['m',1000],kilometers:['m',1000],
+   m:['m',1],meter:['m',1],meters:['m',1],metre:['m',1],metres:['m',1],
+   cm:['m',0.01],centimeter:['m',0.01],centimeters:['m',0.01],
+   mm:['m',0.001],millimeter:['m',0.001],millimeters:['m',0.001],
+   mi:['m',1609.344],mile:['m',1609.344],miles:['m',1609.344],
+   ft:['m',0.3048],foot:['m',0.3048],feet:['m',0.3048],
+   in:['m',0.0254],inch:['m',0.0254],inches:['m',0.0254],
+   yard:['m',0.9144],yards:['m',0.9144],yd:['m',0.9144],
+   kg:['kg',1],kilogram:['kg',1],kilograms:['kg',1],
+   g:['kg',0.001],gram:['kg',0.001],grams:['kg',0.001],
+   lb:['kg',0.45359237],lbs:['kg',0.45359237],pound:['kg',0.45359237],
+   pounds:['kg',0.45359237],ounce:['kg',0.028349523125],
+   ounces:['kg',0.028349523125],oz:['kg',0.028349523125],
+   h:['s',3600],hour:['s',3600],hours:['s',3600],hr:['s',3600],
+   min:['s',60],minute:['s',60],minutes:['s',60],
+   s:['s',1],second:['s',1],seconds:['s',1],sec:['s',1],
+   day:['s',86400],days:['s',86400],week:['s',604800],weeks:['s',604800],
+   l:['L',1],liter:['L',1],liters:['L',1],litre:['L',1],litres:['L',1],
+   ml:['L',0.001],milliliter:['L',0.001],milliliters:['L',0.001],
+   gallon:['L',3.785411784],gallons:['L',3.785411784],
+   cent:['$',0.01],cents:['$',0.01],dollar:['$',1],dollars:['$',1],
+   dozen:['count',12],egg:['count',1],eggs:['count',1],
+   item:['count',1],items:['count',1]};
+  const conv=(v,from,to)=>U[from]&&U[to]&&U[from][0]===U[to][0]
+   ?v*U[from][1]/U[to][1]:null;
+  if((m=s.match(new RegExp('how many\\s+([a-z]+)\\s+(?:are\\s+)?in\\s+'+N+'\\s*([a-z]+)'))))
+   return conv(m2n(m[2]),m[3],m[1]);
+  if((m=s.match(new RegExp('(?:convert\\s+)?'+N+'\\s*([a-z]+)\\s+(?:in|to)\\s+([a-z]+)'))))
+   return conv(m2n(m[1]),m[2],m[3]);
+  return null;},
+ /* 8 remainder_divisibility */
+ ()=>{if((m=s.match(new RegExp('remainder when\\s+'+N+'\\s+is divided by\\s+'+N)))||
+     (m=s.match(new RegExp(N+'\\s*(?:mod|%)\\s*'+N))))
+   return m2n(m[1])%m2n(m[2]);
+  if((m=s.match(new RegExp('(?:gcd|greatest common (?:divisor|factor))[^0-9]*'+N+'\\s+and\\s+'+N)))){
+   let a=Math.abs(m2n(m[1])),b=Math.abs(m2n(m[2]));
+   while(b)[a,b]=[b,a%b];return a;}
+  if((m=s.match(new RegExp('(?:lcm|least common multiple)[^0-9]*'+N+'\\s+and\\s+'+N)))){
+   let a=m2n(m[1]),b=m2n(m[2]),x=a,y=b;while(y)[x,y]=[y,x%y];
+   return a*b/x;}
+  if((m=s.match(new RegExp(N+'\\s+\\w+ are packed in boxes of\\s+'+N)))){
+   if(/left over|remaining|remainder/.test(s))return m2n(m[1])%m2n(m[2]);
+   if(/full boxes|how many boxes/.test(s))
+    return Math.floor(m2n(m[1])/m2n(m[2]));}
+  if((m=s.match(new RegExp('how many numbers between\\s+'+N+'\\s+and\\s+'+N+'\\s+are divisible by\\s+'+N)))){
+   const a=m2n(m[1]),b=m2n(m[2]),d=m2n(m[3]);
+   return Math.floor(b/d)-Math.floor((a-1)/d);}
+  if((m=s.match(new RegExp('how many factors does\\s+'+N+'\\s+have')))){
+   const n=m2n(m[1]);let c=0;
+   for(let i=1;i<=n;i++)if(n%i===0)c++;return c;}
+  if((m=s.match(/sum of the digits of\s+(\d+)/)))
+   return m[1].split('').reduce((a,c)=>a+ +c,0);
+  return null;},
+ /* 9 mixture */
+ ()=>{if(!/solution|mixture|concentration/.test(s))return null;
+  if((m=s.match(new RegExp('how many liters of an?\\s+'+N+'%\\s*solution must be added to\\s+'+N+'\\s*liters of an?\\s+'+N+'%[^.]*to get an?\\s+'+N+'%')))){
+   const p1=m2n(m[1]),v2=m2n(m[2]),p2=m2n(m[3]),pt=m2n(m[4]);
+   return v2*(p2-pt)/(pt-p1);}
+  if((m=s.match(new RegExp('water is added to\\s+'+N+'\\s*liters of an?\\s+'+N+'%[^.]*to get an?\\s+'+N+'%')))){
+   const v=m2n(m[1]),p=m2n(m[2]),pt=m2n(m[3]);
+   return v*p/pt-v;}
+  if((m=s.match(new RegExp(N+'\\s*(?:liters?|l|kg|ml)\\s+of an?\\s+'+N+'%[^.]*?'+N+'\\s*(?:liters?|l|kg|ml)\\s+of an?\\s+'+N+'%')))){
+   const v1=m2n(m[1]),p1=m2n(m[2]),v2=m2n(m[3]),p2=m2n(m[4]);
+   return (v1*p1+v2*p2)/(v1+v2);}
+  return null;},
+ /* 10 interest */
+ ()=>{if(!/interest|invested|compounded/.test(s))return null;
+  const pct=s.match(new RegExp(N+'\\s*%'));
+  const years=s.match(new RegExp(N+'\\s*years'));
+  const nums=m2nums(s).filter(v=>!(pct&&v===m2n(pct[1]))&&
+   !(years&&v===m2n(years[1])));
+  if(!pct||!years||!nums.length)return null;
+  const principal=nums[0],rate=m2n(pct[1])/100,t=m2n(years[1]);
+  if(/compound/.test(s)){
+   const total=principal*Math.pow(1+rate,t);
+   return /interest (?:is )?earned|how much interest/.test(s)
+    ?total-principal:total;}
+  const interest=principal*rate*t;
+  return /total|amount/.test(s)&&!/how much interest|interest earned/.test(s)
+   ?principal+interest:interest;},
+ /* 11 age */
+ ()=>{if(!/\bold\b|\bage\b|\bages\b|twice[\s\S]*sum|sum[\s\S]*twice/.test(s))return null;
+  const mult=/twice as old|double[^.]*old|\btwice\b/.test(s)?2:
+   /three times as old|thrice as old/.test(s)?3:
+   (m=s.match(new RegExp(N+'\\s+times as old')))?m2n(m[1]):
+   (m=s.match(new RegExp(N+'\\s+times older')))?m2n(m[1]):null;
+  const olderWords=['father','mother','parent','grandfather','grandmother',
+   'grandpa','grandma','older','elder','man','woman'];
+  const youngerWords=['son','daughter','child','younger','boy','girl','kid',
+   'baby','brother','sister'];
+  const question=s.split('.').pop();
+  const askedSide=()=>{const rel=s.indexOf('as old as');
+   if(rel>=0){const before=s.slice(0,rel).split(/\s+/).filter(Boolean);
+    const subj=[...before].reverse().find(w=>/^[a-z]+$/.test(w)&&
+     !['is','was','will','be','twice','times','as','old'].includes(w)&&
+     isNaN(+w));
+    const obj=s.slice(rel+9).split(/\s+/).find(w=>/^[a-z]+$/.test(w));
+    if(subj&&obj&&subj!==obj){
+     if(new RegExp('\\b'+subj+'\\b').test(question))return true;
+     if(new RegExp('\\b'+obj+'\\b').test(question))return false;}}
+   const rel2=s.indexOf('older than');
+   if(rel2>=0){const before=s.slice(0,rel2).split(/\s+/).filter(Boolean);
+    const subj=[...before].reverse().find(w=>/^[a-z]+$/.test(w)&&
+     !['is','was','years','year','older','than'].includes(w)&&isNaN(+w));
+    const obj=s.slice(rel2+10).split(/\s+/).find(w=>/^[a-z]+$/.test(w)&&
+     !['his','her','their','the','a','an'].includes(w));
+    if(subj&&obj&&subj!==obj){
+     if(new RegExp('\\b'+subj+'\\b').test(question))return true;
+     if(new RegExp('\\b'+obj+'\\b').test(question))return false;}}
+   const rel3=s.match(/\b(\w+) is (?:twice|\d+ times) (?:as old as )?(\w+)\b/);
+   if(rel3&&rel3[1]!==rel3[2]){
+    if(new RegExp('\\b'+rel3[1]+'\\b').test(question))return true;
+    if(new RegExp('\\b'+rel3[2]+'\\b').test(question))return false;}
+   if(olderWords.some(w=>new RegExp('\\b'+w+'\\b').test(question)))
+    return true;
+   if(youngerWords.some(w=>new RegExp('\\b'+w+'\\b').test(question)))
+    return false;
+   return null;};
+  const ns=m2nums(s);
+  if(mult!=null){
+   const shiftM=s.match(new RegExp('(?:in|after)\\s+'+N+'\\s+years'))||
+    s.match(new RegExp(N+'\\s+years ago'));
+   if(shiftM){const t=m2n(shiftM[1]);
+    const others=ns.filter(v=>Math.abs(v-t)>1e-12&&Math.abs(v-mult)>1e-12);
+    if(others.length===1&&mult>1){const olderNow=others[0];
+     const youngerNow=/years ago/.test(s)?(olderNow-t)/mult+t
+      :(olderNow+t)/mult-t;
+     if(youngerNow>=0)return askedSide()===true?olderNow:youngerNow;
+     return null;}}
+   if(/sum|together|combined|total/.test(s)){
+    const sums=ns.filter(v=>Math.abs(v-mult)>1e-12);
+    if(sums.length===1){const younger=sums[0]/(mult+1),older=mult*younger;
+     const side=askedSide();
+     return side===true?older:side===false?younger:null;}}
+   if(/difference/.test(s)&&mult>1){
+    const diffs=ns.filter(v=>Math.abs(v-mult)>1e-12);
+    if(diffs.length===1){const younger=diffs[0]/(mult-1),older=mult*younger;
+     const side=askedSide();
+     return side===true?older:side===false?younger:null;}}
+   const others=ns.filter(v=>Math.abs(v-mult)>1e-12);
+   if(others.length===1&&!/sum|together|difference/.test(s))
+    return mult*others[0];}
+  const gapM=s.match(new RegExp(N+'\\s+years? older than'))||
+   s.match(new RegExp(N+'\\s+years? younger than'));
+  if(gapM){const d=m2n(gapM[1]);
+   if(/sum|together|combined|total/.test(s)){
+    const sums=ns.filter(v=>Math.abs(v-d)>1e-12);
+    if(sums.length===1){const older=(sums[0]+d)/2,younger=(sums[0]-d)/2;
+     if(younger<0)return null;
+     const side=askedSide();
+     return side===true?older:side===false?younger:null;}}
+   const others=ns.filter(v=>Math.abs(v-d)>1e-12);
+   if(others.length===1){
+    if(/older than/.test(s))return others[0]+d;
+    if(/younger than/.test(s))return others[0]-d;}}
+  if(/ages sum|sum of their ages|together/.test(s)&&ns.length===2)
+   return Math.abs(ns[0]-ns[1]);
+  if(ns.length===2){const age=ns[0],shift=ns[1];
+   if(/will/.test(s)&&new RegExp('in\\s+'+shift+'\\s+years').test(s))
+    return age+shift;
+   if(new RegExp(shift+'\\s+years ago').test(s))return age-shift;}
+  return null;},
+ /* 12 consecutive_integers */
+ ()=>{if(!/consecutive/.test(s))return null;
+  const step=/\beven\b|\bodd\b/.test(s)?2:1;
+  const countM=s.match(new RegExp(N+'\\s+consecutive'));
+  if(!countM)return null;const count=m2n(countM[1]);
+  if(Math.floor(count)!==count||count<2||count>1000)return null;
+  const others=m2nums(s).filter(v=>Math.abs(v-count)>1e-12);
+  const question=s.split('.').pop();
+  if(/product/.test(s)&&count===2&&others.length===1){
+   const disc=step*step+4*others[0];if(disc<0)return null;
+   const n=(-step+Math.sqrt(disc))/2;
+   if(Math.abs(n-Math.round(n))>1e-9)return null;
+   if(/larger|greater|bigger/.test(question))return n+step;
+   if(/smaller|lesser|smallest/.test(question))return n;
+   return null;}
+  if(/smallest|first/.test(s)&&/sum|total/.test(question)&&others.length===1)
+   return count*others[0]+step*count*(count-1)/2;
+  if(/sum|add up to|total/.test(s)&&others.length===1){
+   const first=(others[0]-step*count*(count-1)/2)/count;
+   if(Math.abs(first-Math.round(first))>1e-9)return null;
+   if(step===2){const wantEven=/\beven\b/.test(s);
+    if(wantEven!==(((Math.round(first)%2)+2)%2===0))return null;}
+   if(/largest|larger|greater|biggest|bigger|last/.test(question))
+    return first+step*(count-1);
+   if(/middle/.test(question))
+    return count%2===1?first+step*(count-1)/2:null;
+   if(/smallest|smaller|lesser|first|least/.test(question))return first;
+   return null;}
+  return null;},
+ /* 13 sum_difference */
+ ()=>{const question=s.split('.').pop();
+  if((m=s.match(new RegExp('sum (?:to|is)\\s+'+N+'[^.]*difference is\\s+'+N)))||
+     (m=s.match(new RegExp('sum[^0-9]*'+N+'[^.]*difference[^0-9]*'+N)))){
+   const sum=m2n(m[1]),diff=m2n(m[2]);
+   if(/larger|greater|bigger|more/.test(question))return (sum+diff)/2;
+   if(/smaller|lesser|fewer|less|smallest/.test(question))
+    return (sum-diff)/2;
+   return null;}
+  if((m=s.match(new RegExp('together\\s+(\\w+)\\s+and\\s+(\\w+)\\s+have\\s+'+N+'[\\s\\S]*?\\b(\\w+)\\s+has\\s+'+N+'\\s+more than\\s+(\\w+)')))){
+   const total=m2n(m[3]),diff=m2n(m[5]),moreName=m[4];
+   const larger=(total+diff)/2,smaller=(total-diff)/2;
+   if(new RegExp('\\b'+moreName+'\\b').test(question))return larger;
+   const other=m[6];
+   if(new RegExp('\\b'+other+'\\b').test(question))return smaller;
+   return null;}
+  if((m=s.match(new RegExp(N+'\\s+more than[^.]*together[^0-9]*'+N)))&&
+     /larger|more/.test(question))
+   return (m2n(m[2])+m2n(m[1]))/2;
+  return null;},
+ /* 14 ratio */
+ ()=>{if((m=s.match(new RegExp('ratio[^0-9]*'+N+'\\s*:\\s*'+N+'[\\s\\S]*?total[^0-9]*'+N)))||
+     (m=s.match(new RegExp('ratio[^0-9]*'+N+'\\s*:\\s*'+N+'[\\s\\S]*?'+N+'\\s+\\w+ in total')))){
+   const a=m2n(m[1]),b=m2n(m[2]),t=m2n(m[3]),question=s.split('.').pop();
+   if(/larger|greater|bigger/.test(question))return t*Math.max(a,b)/(a+b);
+   if(/smaller|lesser/.test(question))return t*Math.min(a,b)/(a+b);
+   if(/second/.test(question))return t*b/(a+b);
+   return t*a/(a+b);}
+  return null;},
+ /* 15 percent */
+ ()=>{if((m=s.match(new RegExp('what percent of\\s+'+N+'\\s+is\\s+'+N))))
+   return m2n(m[2])/m2n(m[1])*100;
+  if((m=s.match(new RegExp(N+'\\s+is what percent of\\s+'+N))))
+   return m2n(m[1])/m2n(m[2])*100;
+  if((m=s.match(new RegExp('after an?\\s+'+N+'%\\s+(increase|decrease)[^.]*?(?:price is|is)\\s+\\$?'+N)))){
+   const pct=m2n(m[1])/100;
+   return m2n(m[3])/(m[2]==='increase'?1+pct:1-pct);}
+  if((m=s.match(new RegExp(N+'%\\s+of a number is\\s+'+N))))
+   return m2n(m[2])/(m2n(m[1])/100);
+  if((m=s.match(new RegExp('(?:increase|increased)\\s+\\$?'+N+'\\s+by\\s+'+N+'\\s*(?:%|percent)'))))
+   return m2n(m[1])*(1+m2n(m[2])/100);
+  if((m=s.match(new RegExp('(?:decrease|decreased|reduce|reduced)\\s+\\$?'+N+'\\s+by\\s+'+N+'\\s*(?:%|percent)'))))
+   return m2n(m[1])*(1-m2n(m[2])/100);
+  if((m=s.match(new RegExp('from\\s+'+N+'\\s+to\\s+'+N)))){
+   const a=m2n(m[1]),b=m2n(m[2]);
+   if(/percent (?:increase|decrease|change)/.test(s))
+    return /decrease/.test(s)?(a-b)/a*100:(b-a)/a*100;}
+  if((m=s.match(new RegExp('\\$?'+N+'[^.]*?'+N+'\\s*%\\s*(?:off|discount)'))) ||
+     (m=(m=s.match(new RegExp(N+'\\s*%\\s*(?:off|discount)[^.]*?\\$?'+N)))?[null,m[2],m[1]]:null)){
+   const price=m2n(m[1]),pct=m2n(m[2])/100;
+   return /discount amount|how much is the discount|save/.test(s)
+    ?price*pct:price*(1-pct);}
+  if((m=s.match(new RegExp('\\$?'+N+'[^.]*?(?:plus|with)\\s+'+N+'\\s*%\\s*tax'))))
+   return m2n(m[1])*(1+m2n(m[2])/100);
+  if((m=s.match(new RegExp(N+'\\s*%\\s+of\\s+\\$?'+N))))
+   return m2n(m[1])/100*m2n(m[2]);
+  return null;},
+ /* 16 fraction */
+ ()=>{const fracWords={half:1/2,halves:1/2,third:1/3,thirds:1/3,
+   quarter:1/4,quarters:1/4,fourth:1/4,fourths:1/4,fifth:1/5,fifths:1/5,
+   sixth:1/6,sixths:1/6,seventh:1/7,sevenths:1/7,eighth:1/8,eighths:1/8,
+   ninth:1/9,ninths:1/9,tenth:1/10,tenths:1/10};
+  const left=/left|remain/.test(s);
+  if((m=s.match(new RegExp('(\\d+)\\s+(\\d+)\\/(\\d+)\\s+of\\s+'+N)))){
+   const f=+m[1]+ +m[2]/+m[3];return left?(1-f)*m2n(m[4]):f*m2n(m[4]);}
+  if((m=s.match(new RegExp('(\\d+)\\/(\\d+)\\s+of a number is\\s+'+N))))
+   return m2n(m[3])/(+m[1]/+m[2]);
+  if((m=s.match(new RegExp('(\\d+)\\/(\\d+)\\s+of\\s+'+N)))){
+   const f=+m[1]/+m[2];return left?(1-f)*m2n(m[3]):f*m2n(m[3]);}
+  if((m=s.match(new RegExp('(\\d+|one|two|three|four|five|six|seven|eight|nine|ten)\\s+(halves|thirds|quarters|fourths|fifths|sixths|sevenths|eighths|ninths|tenths)\\s+of\\s+'+N)))){
+   const wordNum={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,
+    eight:8,nine:9,ten:10};
+   const f=(wordNum[m[1]]||+m[1])*fracWords[m[2]];
+   return left?(1-f)*m2n(m[3]):f*m2n(m[3]);}
+  if((m=s.match(new RegExp('(?:a|an|1)\\s+(half|third|quarter|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\\s+of\\s+'+N)))||
+     (m=s.match(new RegExp('\\b(half|third|quarter)\\s+of\\s+'+N)))){
+   const f=fracWords[m[1]];
+   return left?(1-f)*m2n(m[2]):f*m2n(m[2]);}
+  return null;},
+ /* 17 work_rates */
+ ()=>{if((m=s.match(new RegExp('fill[^.]*?in\\s+'+N+'\\s*hours?[^.]*empty[^.]*?in\\s+'+N+'\\s*hours?')))){
+   const x=m2n(m[1]),y=m2n(m[2]);return 1/(1/x-1/y);}
+  if((m=s.match(new RegExp('in\\s+'+N+'\\s*hours?[\\s\\S]*?in\\s+'+N+'\\s*hours?[\\s\\S]*?together'))) ||
+     (m=s.match(new RegExp(N+'\\s*hours?[\\s\\S]*?'+N+'\\s*hours?[\\s\\S]*?together')))){
+   const x=m2n(m[1]),y=m2n(m[2]);
+   return /empty|drain/.test(s)?1/(1/x-1/y):1/(1/x+1/y);}
+  if((m=s.match(new RegExp(N+'\\s+\\w+ per hour[^.]*in\\s+'+N+'\\s*hours?'))))
+   return m2n(m[1])*m2n(m[2]);
+  return null;},
+ /* 18 distance_rate_time */
+ ()=>{const speedM=s.match(new RegExp(N+'\\s*(?:mph|km/h|kilometers per hour|miles per hour|km per hour)'));
+  const timeM=s.match(new RegExp('for\\s+'+N+'\\s*(hours?|minutes?)'))||
+   s.match(new RegExp(N+'\\s*(hours?|minutes?)'));
+  const distM=s.match(new RegExp(N+'\\s*(?:miles|kilometers|km)\\b'));
+  if((m=s.match(new RegExp(N+'\\s*(?:miles|kilometers|km) apart[^.]*toward each other at\\s+'+N+'\\s*mph and\\s+'+N+'\\s*mph'))))
+   return m2n(m[1])/(m2n(m[2])+m2n(m[3]));
+  if(speedM&&timeM&&/far|distance|travel|go|cover|drive|moving|train|car/.test(s)&&
+     !/how long|how many hours|time/.test(s.split('.').pop())){
+   const t=m2n(timeM[1])*(/minute/.test(timeM[2])?1/60:1);
+   return m2n(speedM[1])*t;}
+  if(distM&&speedM&&/how long|time|take|hours/.test(s))
+   return m2n(distM[1])/m2n(speedM[1]);
+  if((m=s.match(new RegExp('average speed[^.]*'+N+'\\s*(?:km|miles|kilometers)[^.]*'+N+'\\s*hours?'))) ||
+     (m=s.match(new RegExp('travels?\\s+'+N+'\\s*(?:miles|kilometers|km) in\\s+'+N+'\\s*hours?[^.]*speed'))))
+   return m2n(m[1])/m2n(m[2]);
+  if(distM&&timeM&&/speed/.test(s))
+   return m2n(distM[1])/(m2n(timeM[1])*(/minute/.test(timeM[2])?1/60:1));
+  return null;},
+ /* 19 change_remainder */
+ ()=>{if((m=s.match(new RegExp('buys?\\s+'+N+'\\s+\\w+ at\\s+\\$?'+N+'\\s+each and an?\\s+\\w+ for\\s+\\$?'+N+'[\\s\\S]*?pays? with\\s+\\$?'+N)))&&/change/.test(s))
+   return m2n(m[4])-m2n(m[1])*m2n(m[2])-m2n(m[3]);
+  if((m=s.match(new RegExp('buys?\\s+'+N+'\\s+.*?at\\s+\\$?'+N+'\\s+each[^.]*pays?\\s+(?:with\\s+)?\\$?'+N)))&&/change/.test(s))
+   return m2n(m[3])-m2n(m[1])*m2n(m[2]);
+  if((m=s.match(new RegExp('costs?\\s+\\$?'+N+'[\\s\\S]*?pay with\\s+\\$?'+N)))&&/change/.test(s))
+   return m2n(m[2])-m2n(m[1]);
+  if((m=s.match(new RegExp('has\\s+\\$?'+N+'[^.]*buys?\\s+'+N+'\\s+\\w+ at\\s+\\$?'+N+'\\s+(?:dollars\\s+)?each')))&&/left/.test(s))
+   return m2n(m[1])-m2n(m[2])*m2n(m[3]);
+  if((m=s.match(new RegExp('starts with\\s+'+N+'\\s+\\w+,\\s*uses\\s+'+N+'[^,]*and\\s+'+N+'[^.]*sells the remainder for\\s+\\$?'+N+'\\s+each'))))
+   return (m2n(m[1])-m2n(m[2])-m2n(m[3]))*m2n(m[4]);
+  if((m=s.match(new RegExp('has\\s+'+N+'\\s+\\w+,\\s*gives away\\s+'+N+'[^.]*buys\\s+'+N+'\\s+more'))))
+   return m2n(m[1])-m2n(m[2])+m2n(m[3]);
+  if((m=s.match(new RegExp('needs\\s+'+N+'\\s+\\w+ and has\\s+'+N))))
+   return m2n(m[1])-m2n(m[2]);
+  return null;},
+ /* 20 statistics */
+ ()=>{if((m=s.match(/(mean|average|median|range|mode) of\s+([^?.]+)/))){
+   const xs=m2nums(m[2]);if(xs.length<2)return null;
+   if(m[1]==='mean'||m[1]==='average')
+    return xs.reduce((a,b)=>a+b,0)/xs.length;
+   if(m[1]==='median'){const sorted=xs.slice().sort((a,b)=>a-b);
+    return sorted.length%2?sorted[(sorted.length-1)/2]
+     :(sorted[sorted.length/2-1]+sorted[sorted.length/2])/2;}
+   if(m[1]==='range')return Math.max(...xs)-Math.min(...xs);
+   if(m[1]==='mode'){const counts={};let best=xs[0],bestC=0;
+    xs.forEach(x=>{counts[x]=(counts[x]||0)+1;
+     if(counts[x]>bestC){bestC=counts[x];best=x;}});return best;}}
+  return null;},
+ /* 21 verbal_algebra */
+ ()=>{if((m=s.match(new RegExp('(?:twice|2 times) a number\\s+(plus|minus)\\s+'+N+'\\s+(?:is|equals)\\s+'+N)))){
+   return m[1]==='plus'?(m2n(m[3])-m2n(m[2]))/2:(m2n(m[3])+m2n(m[2]))/2;}
+  if((m=s.match(new RegExp(N+'\\s+times a number\\s+(plus|minus)\\s+'+N+'\\s+(?:is|equals)\\s+'+N)))){
+   const k=m2n(m[1]);
+   return m[2]==='plus'?(m2n(m[4])-m2n(m[3]))/k:(m2n(m[4])+m2n(m[3]))/k;}
+  if((m=s.match(new RegExp('a number\\s+(plus|minus)\\s+'+N+'\\s+(?:is|equals)\\s+'+N))))
+   return m[1]==='plus'?m2n(m[3])-m2n(m[2]):m2n(m[3])+m2n(m[2]);
+  if((m=s.match(new RegExp('sum of\\s+'+N+'\\s+and\\s+'+N))))return m2n(m[1])+m2n(m[2]);
+  if((m=s.match(new RegExp('difference (?:between|of)\\s+'+N+'\\s+and\\s+'+N))))
+   return Math.abs(m2n(m[1])-m2n(m[2]));
+  if((m=s.match(new RegExp('product of\\s+'+N+'\\s+and\\s+'+N))))return m2n(m[1])*m2n(m[2]);
+  if((m=s.match(new RegExp('quotient of\\s+'+N+'\\s+and\\s+'+N))))return m2n(m[1])/m2n(m[2]);
+  return null;},
+ /* 22 each_per_totals */
+ ()=>{if((m=s.match(new RegExp(N+'\\s+\\w+ are shared equally among\\s+'+N))))
+   return m2n(m[1])/m2n(m[2]);
+  if((m=s.match(new RegExp(N+'\\s+items? cost\\s+\\$?'+N)))&&/per item|each/.test(s))
+   return m2n(m[2])/m2n(m[1]);
+  if((m=s.match(new RegExp(N+'\\s+\\w+ cost\\s+\\$?'+N)))&&/each|per|one/.test(s))
+   return m2n(m[2])/m2n(m[1]);
+  if((m=s.match(new RegExp('each\\s+\\w+ costs?\\s+\\$?'+N+'\\s*(?:dollars)?[\\s\\S]*?\\b'+N+'\\s+\\w+'))))
+   return m2n(m[1])*m2n(m[2]);
+  if((m=s.match(new RegExp(N+'\\s+[a-z ]*?per\\s+\\w+[\\s\\S]*?'+N+'\\s+\\w+')))&&/total|needed|how many/.test(s))
+   return m2n(m[1])*m2n(m[2]);
+  if((m=s.match(new RegExp(N+'\\s+(?:boxes|bags|groups|classes|\\w+) with\\s+'+N+'\\s+\\w+ in each'))) ||
+     (m=s.match(new RegExp(N+'\\s+(?:boxes|bags|groups|classes)[^.]*'+N+'\\s+(?:in each|per|each)'))))
+   return m2n(m[1])*m2n(m[2]);
+  if((m=s.match(new RegExp('buys?\\s+'+N+'\\s+.*?at\\s+\\$?'+N+'\\s+each')))&&/total|cost|pay/.test(s))
+   return m2n(m[1])*m2n(m[2]);
+  return null;},
+ /* 23 arithmetic_expression */
+ ()=>{const expr=s.replace(/^(what is|calculate|compute|evaluate|solve|find)\s+/,'')
+   .replace(/\?+$/,'').replace(/\.$/,'').trim();
+  if(/^[-+*/%^().\d\s]+$/.test(expr)&&/\d\s*[-+*/%^]\s*\d|\(/.test(expr))
+   return m2Eval(expr);
+  return null;},
+ ];
+ for(const h of handlers){const v=h();
+  if(v!=null&&isFinite(v)&&Math.abs(v)<1e15){
+   const r=Math.round(v);return Math.abs(v-r)<1e-9?r:v;}}
  return null;
 }
+
+function numericTarget2Extra(question){return numericTarget2Full(question);}
 
 /* ================= pseudo_sweep_reason.rs (pending) ================= */
 /* Propositional parser/eval shared by AGM. */
@@ -3301,6 +4881,11 @@ const api={
  fallbackPacket,parseFallbackPacket,gateDecide,GateStats,
  /* pseudo_symbolic2 */
  Ontology,MegaHal,SymbolicTtt,SymbolicJepa,Reservoir,CfcCell,DenseDeq,
+ RESERVOIR_FAN_IN,RESERVOIR_FORGETTING,RESERVOIR_RIDGE,MAX_RESERVOIR_WIDTH,
+ MAX_RESERVOIR_STATE_BYTES,VERIFIED_SURPRISE_STREAK,
+ VERIFIED_SURPRISE_THRESHOLD,LIQUID_WIDTH,LIQUID_HORIZONS,DEQ_WIDTH,
+ DEQ_SYMBOLIC_LANES,DEQ_MIN_ITERATIONS,DEQ_MAX_ITERATIONS,FF_WIDTH,
+ FF_LAYERS,FF_MARGIN,FF_LEARNING_RATE,crc32,
  LocalForwardForward,specialistRouteWeights,specialistFeatureGains,
  modulateDeqInput,symbolicTokenHint,solverMicrocallHint,
  forwardForwardHint,looksLikeMarkdown,isNaturalizableResponse,
@@ -3315,6 +4900,12 @@ const api={
  selfTrain,BetaPosterior,routeByPosterior,Adam,quantize,
  evolutionStrategies,curriculumAblation,syntheticAblation,modAblation,
  sparseAblation,topkMask,ridgeFit,solveLinear,
+ ParadigmsRng,TrainingRng,DynMlp,DynPredictiveCoder,DynActiveInference,
+ DynKoopman,dynKoopmanLift,DynDiagonalSsm,DynEbm,TrainMlp,RoutingProblem,
+ TeacherTask,esOptimize,fdGd,ablatePredictiveCoding,
+ ablateActiveInference,ablateKoopman,ablateOdeSsm,ablateEbm,
+ runEsAblation,runCurriculumAblation,runSyntheticAblation,
+ runModAblation,runSparseAblation,
  /* abstract + everywhere */
  intervalAnswer,Surface,attributionPseudo,attributionJson,TierRegistry,
  sortImports,renameIdentifier,boilerplate,explainError,regexCheck,
@@ -3322,7 +4913,7 @@ const api={
  refusalAudit,curriculumOrder,Checklist,
  /* structured + code2 + math2 */
  entailment,paraphrase,boolq,wic,solveTracking,trackingBallot,mcBallot,
- overlapScore,codeBody2,isPyIdent,numericTarget2Extra,
+ overlapScore,codeBody2,isPyIdent,numericTarget2Extra,numericTarget2Full,
  /* sweep pending */
  parseProp,propEval,propEntails,agmAnswer,scmAnswer,voteAnswer,
  stableMatching,stableAnswer,vickreyAnswer,fairAnswer,dinicMaxFlow,

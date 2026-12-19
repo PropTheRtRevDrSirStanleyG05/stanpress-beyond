@@ -17,6 +17,16 @@
 		(wp.editor && wp.editor.PluginSidebar);
 	if (!registerPlugin || !PluginSidebar) return;
 
+	/* Persona from plugin settings (inlined config / knowledge pack);
+	 * rendered via React text children, never innerHTML. */
+	function persona() {
+		if (window.StanPressAI.normalizePersona) {
+			return window.StanPressAI.normalizePersona(
+				window.STANPRESS_AI_CONFIG ||
+				(window.STANPRESS_AI_KNOWLEDGE || {}).persona || null);
+		}
+		return { personaName: 'StanPress AI', personaVoice: '' };
+	}
 	var kb = null;
 	function knowledge() {
 		if (!kb) kb = new window.StanPressAI.KnowledgeBase(window.STANPRESS_AI_KNOWLEDGE || { chunks: [] });
@@ -91,7 +101,7 @@
 	}
 
 	function Panel() {
-		var state = useState({ fixes: [], fills: [], meta: null, note: '' });
+		var state = useState({ fixes: [], fills: [], meta: null, note: '', media: '' });
 		var data = state[0];
 		var setData = state[1];
 
@@ -113,11 +123,42 @@
 					return { label: 'Continue: “… ' + phrase + '”', phrase: phrase };
 				});
 			var meta = window.StanPressAI.suggestMeta(text || selected, knowledge().vocab);
-			setData({ fixes: fixes, fills: fills, meta: meta, note: '' });
+			setData({ fixes: fixes, fills: fills, meta: meta, note: '', media: data.media });
+		}
+
+		/* Media seam: the user picks an image/audio/video file; the
+		 * browser decodes it (createImageBitmap/WebAudio/<video>) and
+		 * the ml module analyzes it on-device. Nothing is uploaded. */
+		function analyzeMedia(event) {
+			var file = event.target.files && event.target.files[0];
+			if (!file || !window.StanPressAI.analyzeMediaFile) return;
+			setData(Object.assign({}, data, { media: 'Analyzing ' + file.name + '…' }));
+			window.StanPressAI.analyzeMediaFile(file, { ocr: true }).then(function (r) {
+				var text;
+				if (r.kind === 'image') {
+					text = r.caption + (r.ocr ? ' OCR-lite: “' + r.ocr.text + '”' : '');
+				} else if (r.kind === 'audio') {
+					text = r.analysis.durationSec.toFixed(2) + 's audio at ' +
+						r.analysis.sampleRate + ' Hz, RMS ' + r.analysis.rms.toFixed(3) +
+						', ' + r.analysis.segments.length + ' voiced segment(s)' +
+						(r.analysis.medianPitchHz
+							? ', median pitch ' + r.analysis.medianPitchHz.toFixed(0) + ' Hz' : '') +
+						'. (No transcription: no ASR in the pseudo tier.)';
+				} else {
+					text = r.analysis.frames + ' frames, mean motion ' +
+						r.analysis.meanMotion.toFixed(1) + ', scene cuts before frame(s) ' +
+						(r.analysis.sceneCuts.join(', ') || 'none') + '.';
+				}
+				setData(Object.assign({}, data, { media: text }));
+			}, function (err) {
+				setData(Object.assign({}, data, { media: 'Could not analyze: ' + err.message }));
+			});
 		}
 
 		return el('div', { style: { padding: '12px' } },
-			el('p', null, 'Client-side Chimera+Pseudo-AI. Suggestions are never applied without your Accept.'),
+			el('p', null, persona().personaName + ' — client-side Chimera+Pseudo-AI.' +
+				(persona().personaVoice ? ' Voice: ' + persona().personaVoice : '') +
+				' Suggestions are never applied without your Accept.'),
 			el('button', {
 				type: 'button', className: 'components-button is-primary',
 				onClick: refresh,
@@ -172,15 +213,71 @@
 				data.meta.tags.length ? el('p', null, 'Tags: ' + data.meta.tags.join(', ')) : null,
 				data.meta.headings.length ? el('p', null, 'Headings: ' + data.meta.headings.join(' · ')) : null,
 				data.meta.summary ? el('p', null, 'Summary: ' + data.meta.summary) : null
-			) : null);
+			) : null,
+			el('h3', null, 'Analyze media file'),
+			el('p', null, 'Pick an image, audio, or video file. It is decoded ' +
+				'and analyzed in your browser — never uploaded.'),
+			el('input', {
+				type: 'file', accept: 'image/*,audio/*,video/*',
+				'aria-label': 'Analyze a media file', onChange: analyzeMedia,
+			}),
+			data.media ? el('p', { role: 'status' }, data.media) : null);
 	}
-	function appendFallback() { return false; }
+	/* Grammar fix could not be applied to the selected block (the original
+	 * text is not there, or the block has no editable text attribute).
+	 * Fallback, in order: (1) find the original text in any other block and
+	 * replace it there; (2) insert the corrected text as a new paragraph
+	 * block right after the selected block (or at the end of the document
+	 * when nothing is selected); (3) append it to the selected block.
+	 * Only runs on an explicit Accept click, like every other suggestion. */
+	function escapeHtml(text) {
+		return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+			.replace(/>/g, '&gt;');
+	}
+	function appendFallback(item) {
+		if (!item || !item.replacement) return false;
+		var select = wp.data.select('core/block-editor');
+		var dispatch = wp.data.dispatch('core/block-editor');
+		var blocks = select.getBlocks() || [];
+		/* (1) Replace the original wherever it actually lives. */
+		if (item.original) {
+			for (var i = 0; i < blocks.length; i++) {
+				var attrs = blocks[i].attributes || {};
+				var key = attrs.content != null ? 'content'
+					: (attrs.value != null ? 'value'
+					: (attrs.caption != null ? 'caption' : null));
+				if (!key) continue;
+				var current = String(attrs[key]);
+				if (current.indexOf(item.original) === -1) continue;
+				dispatch.updateBlockAttributes(blocks[i].clientId,
+					makeAttrs(key, current.split(item.original)
+						.join(item.replacement)));
+				return true;
+			}
+		}
+		/* (2) Insert the corrected text as its own paragraph block. */
+		if (wp.blocks && wp.blocks.createBlock && dispatch.insertBlock) {
+			var paragraph = wp.blocks.createBlock('core/paragraph', {
+				content: escapeHtml(item.replacement),
+			});
+			var selected = selectedBlock();
+			var index = selected
+				? blocks.findIndex(function (b) {
+					return b.clientId === selected.clientId;
+				}) : -1;
+			if (index >= 0) dispatch.insertBlock(paragraph, index + 1);
+			else dispatch.insertBlock(paragraph);
+			return true;
+		}
+		/* (3) Last resort: append to the selected block. */
+		return appendToSelected(item.replacement);
+	}
 
 	registerPlugin('stanpress-ai', {
 		render: function () {
 			return el(PluginSidebar, {
 				name: 'stanpress-ai',
-				title: 'StanPress AI',
+				title: persona().personaName,
 				icon: 'superhero-alt',
 			}, el(Panel));
 		},

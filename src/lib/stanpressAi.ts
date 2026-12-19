@@ -14,13 +14,54 @@ import kbSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-k
 import fluencySource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-fluency.js?raw";
 import symbolicSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-symbolic.js?raw";
 import mlSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-ml.js?raw";
+import extraSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-extra.js?raw";
 import type { LocalSiteFile } from "./localSite";
+
+export interface StanPressAiPersona {
+  personaName: string;
+  personaVoice: string;
+}
 
 export interface StanPressAiOptions {
   enabled: boolean;
   chatPage?: boolean;
   widget?: boolean;
   siteName?: string;
+  /** Persona from plugin settings; default name "StanPress AI". */
+  personaName?: string;
+  personaVoice?: string;
+  persona?: Partial<StanPressAiPersona> & { name?: string; voice?: string };
+}
+
+/** Same sanitization as the plugin + client engine: strip control
+ * characters, collapse whitespace, cap name 80 / voice 500 chars. */
+export function sanitizePersona(
+  input?: Partial<StanPressAiPersona> & { name?: string; voice?: string } | string | null,
+): StanPressAiPersona {
+  const raw = typeof input === "string" ? { personaName: input } : (input ?? {});
+  const clean = (v: unknown, cap: number) =>
+    String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, cap);
+  const personaName = clean(raw.personaName ?? raw.name, 80);
+  return {
+    personaName: personaName || "StanPress AI",
+    personaVoice: clean(raw.personaVoice ?? raw.voice, 500),
+  };
+}
+
+function personaOf(options: StanPressAiOptions): StanPressAiPersona {
+  return sanitizePersona(
+    options.persona ?? { personaName: options.personaName, personaVoice: options.personaVoice },
+  );
+}
+
+/** Inline config script; JSON with <, >, &, ', " unicode-escaped so
+ * persona strings cannot break out of the <script> element. The
+ * client engine renders them via textContent only. */
+export function personaConfigScript(persona: StanPressAiPersona): string {
+  const json = JSON.stringify(sanitizePersona(persona))
+    .replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026")
+    .replace(/'/g, "\\u0027").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+  return `<script>window.STANPRESS_AI_CONFIG=${json};</script>`;
 }
 
 export interface KnowledgeChunk {
@@ -34,6 +75,7 @@ export interface KnowledgeIndex {
   version: 1;
   generator: "stanpress-ai";
   siteName: string;
+  persona: StanPressAiPersona;
   builtAt: string | null;
   chunks: KnowledgeChunk[];
 }
@@ -114,7 +156,13 @@ export function chunkText(text: string, maxChars = 700): string[] {
  */
 export function buildKnowledgeIndex(
   files: LocalSiteFile[],
-  options: { siteName?: string; builtAt?: string | null } = {},
+  options: {
+    siteName?: string;
+    builtAt?: string | null;
+    personaName?: string;
+    personaVoice?: string;
+    persona?: StanPressAiOptions["persona"];
+  } = {},
 ): KnowledgeIndex {
   const chunks: KnowledgeChunk[] = [];
   for (const file of files) {
@@ -149,6 +197,9 @@ export function buildKnowledgeIndex(
     version: 1,
     generator: "stanpress-ai",
     siteName: options.siteName ?? "",
+    persona: sanitizePersona(
+      options.persona ?? { personaName: options.personaName, personaVoice: options.personaVoice },
+    ),
     builtAt: options.builtAt ?? null,
     chunks,
   };
@@ -159,20 +210,30 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-export function aiChatPageHtml(siteName: string): string {
+export function aiChatPageHtml(
+  siteName: string,
+  personaInput?: StanPressAiOptions["persona"] | string,
+): string {
   const name = escapeHtml(siteName || "this website");
+  const persona = sanitizePersona(personaInput);
+  const personaName = escapeHtml(persona.personaName);
+  const voice = persona.personaVoice
+    ? `<p>${escapeHtml(persona.personaVoice)}</p>`
+    : "";
   return [
     "<!DOCTYPE html>",
     '<html lang="en">',
     "<head>",
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>Ask AI — ${name}</title>`,
+    `<title>Ask ${personaName} — ${name}</title>`,
     "</head>",
     "<body>",
-    `<h1>Ask AI about ${name}</h1>`,
+    `<h1>Ask ${personaName} about ${name}</h1>`,
+    ...(voice ? [voice] : []),
     "<p>Answers come from this website's own knowledge pack and run entirely in your browser.</p>",
     "<div data-stanpress-ai-chat></div>",
+    personaConfigScript(persona),
     '<script src="stanpress-ai/stanpress-ai.js" defer></script>',
     "</body>",
     "</html>",
@@ -186,12 +247,17 @@ function rootPrefix(path: string): string {
   return "../".repeat(depth);
 }
 
-export function injectWidget(html: string, pagePath: string): string {
+export function injectWidget(
+  html: string,
+  pagePath: string,
+  personaInput?: StanPressAiOptions["persona"] | string,
+): string {
   if (html.includes("stanpress-ai/stanpress-ai.js")) return html;
   const prefix = rootPrefix(pagePath);
   let out = html.replace(/<body([^>]*)>/i, (m, attrs: string) =>
     attrs.includes("data-stanpress-ai-widget") ? m : `<body${attrs} data-stanpress-ai-widget>`);
-  const tag = `<script src="${prefix}stanpress-ai/stanpress-ai.js" defer></script>`;
+  const tag = `${personaConfigScript(sanitizePersona(personaInput))}\n` +
+    `<script src="${prefix}stanpress-ai/stanpress-ai.js" defer></script>`;
   out = out.includes("</body>") ? out.replace("</body>", `${tag}\n</body>`) : `${out}\n${tag}\n`;
   return out;
 }
@@ -207,7 +273,11 @@ export function augmentExportWithAi(
   if (!options.enabled) return files;
   const chatPage = options.chatPage !== false;
   const widget = options.widget !== false;
-  const index = buildKnowledgeIndex(files, { siteName: options.siteName ?? "" });
+  const persona = personaOf(options);
+  const index = buildKnowledgeIndex(files, {
+    siteName: options.siteName ?? "",
+    persona,
+  });
   const byPath = new Map(files.map((f) => [f.path, { ...f }]));
   byPath.set(`${AI_ASSET_DIR}stanpress-ai.js`, {
     path: `${AI_ASSET_DIR}stanpress-ai.js`,
@@ -226,6 +296,7 @@ export function augmentExportWithAi(
     ["stanpress-ai-fluency.js", fluencySource],
     ["stanpress-ai-symbolic.js", symbolicSource],
     ["stanpress-ai-ml.js", mlSource],
+    ["stanpress-ai-extra.js", extraSource],
   ] as const) {
     byPath.set(`${AI_ASSET_DIR}${name}`, { path: `${AI_ASSET_DIR}${name}`, content });
   }
@@ -237,12 +308,15 @@ export function augmentExportWithAi(
     content: `${JSON.stringify(index)}\n`,
   });
   if (chatPage) {
-    byPath.set(AI_CHAT_PAGE, { path: AI_CHAT_PAGE, content: aiChatPageHtml(options.siteName ?? "") });
+    byPath.set(AI_CHAT_PAGE, {
+      path: AI_CHAT_PAGE,
+      content: aiChatPageHtml(options.siteName ?? "", persona),
+    });
   }
   if (widget) {
     for (const file of byPath.values()) {
       if (file.content !== undefined && /\.html?$/i.test(file.path) && file.path !== AI_CHAT_PAGE) {
-        file.content = injectWidget(file.content, file.path);
+        file.content = injectWidget(file.content, file.path, persona);
       }
     }
   }
@@ -262,6 +336,7 @@ export const stanpressAiModuleBytes = (): Record<string, number> => {
     "stanpress-ai-fluency.js": enc.encode(fluencySource).length,
     "stanpress-ai-symbolic.js": enc.encode(symbolicSource).length,
     "stanpress-ai-ml.js": enc.encode(mlSource).length,
+    "stanpress-ai-extra.js": enc.encode(extraSource).length,
   };
 };
 /** Cloudflare Pages free-tier per-file ceiling (25 MiB); GitHub Pages

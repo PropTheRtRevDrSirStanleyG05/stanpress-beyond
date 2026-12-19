@@ -29,7 +29,7 @@ export interface UiSite {
   lastPushedAt?: string;
   lastHeadSha?: string;
   /** Optional StanPress AI plugin export (chat page + widget + knowledge pack). */
-  stanpressAi?: { enabled: boolean; chatPage?: boolean; widget?: boolean };
+  stanpressAi?: { enabled: boolean; chatPage?: boolean; widget?: boolean; personaName?: string; personaVoice?: string };
 }
 
 export interface UiUser {

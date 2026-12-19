@@ -529,3 +529,16 @@
   vitest 411/411, tsc clean, vite build OK, assembler 32/32 markers,
   QA PASS under /project-subpath/ (chat/citation/decline/math/MC/KB
   fact/symbolic/widget, 0 page errors). No release/tag.
+- 2026-12-19 — StanPress AI caveats fixed + full-scale replacements
+  (plugin 0.4.0). OCR/table-QA/PPM verbatim, pure-JS PNG decoder,
+  deep conversation-summary/context-QA, configurable persona
+  (settings -> export chat/widget/editor), symbolic2 exact constants,
+  paradigms harness reports, all 23 math2 handlers (144 Rust vectors
+  x2 modules), editor appendFallback, browser decode/fetch/MCP seam
+  adapters, JEPA caps removed (uncapped async), force-load Voice,
+  unledgered files ported to lazy stanpress-ai-extra.js (228,808 B).
+  Parity audit in docs/stanpress-ai-port.md: mechanism parity
+  in-scope, not line-for-line, fixture benchmark 34/34, Rust vector
+  coverage ~19-25% of 511 in-scope tests. vitest 545/545, tsc clean,
+  vite build OK, assembler 33/33 markers (11 plugin files), QA PASS
+  subpath chat/KB/symbolic/widget 0 errors. No release/tag.

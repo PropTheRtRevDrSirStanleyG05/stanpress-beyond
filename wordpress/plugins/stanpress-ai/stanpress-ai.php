@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       StanPress AI by STANBEYOND
  * Description:       Optional client-side Chimera+Pseudo-AI for static sites: the whole website becomes its knowledge pack, plus an optional Knowledge Pack folder. Adds an AI Chat page, a tiny per-page chat box (summarize/ask), and editor autocorrect/autofill/suggestions. No server, no API keys — everything runs in the visitor's browser.
- * Version:           0.3.0
+ * Version:           0.4.0
  * Author:            Stanley Garland (STANBEYOND)
  * License:           GPL-2.0-or-later
  * Text Domain:       stanpress-ai
@@ -23,7 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'STANPRESS_AI_VERSION', '0.3.0' );
+define( 'STANPRESS_AI_VERSION', '0.4.0' );
 define( 'STANPRESS_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'STANPRESS_AI_URL', plugin_dir_url( __FILE__ ) );
 /** Devs drop extra knowledge files here (md/txt/json/html). */
@@ -38,7 +38,9 @@ class StanPress_AI {
 			'chat_page' => true,   // Standard AI Chat UI page on export.
 			'widget'    => true,   // Tiny per-page chat box on exported pages.
 			'editor'    => true,   // Autocorrect/autofill/suggestions in Gutenberg.
-			'site_name' => '',
+			'site_name'     => '',
+			'persona_name'  => 'StanPress AI',
+			'persona_voice' => '',
 		);
 	}
 
@@ -84,11 +86,47 @@ class StanPress_AI {
 
 	public static function sanitize_settings( $input ) {
 		$input = is_array( $input ) ? $input : array();
+		$name  = isset( $input['persona_name'] )
+			? sanitize_text_field( $input['persona_name'] ) : '';
+		$voice = isset( $input['persona_voice'] )
+			? sanitize_textarea_field( $input['persona_voice'] ) : '';
+		// Cap lengths (JS re-sanitizes identically); empty name = default.
+		$name  = function_exists( 'mb_substr' ) ? mb_substr( $name, 0, 80 ) : substr( $name, 0, 80 );
+		$voice = function_exists( 'mb_substr' ) ? mb_substr( $voice, 0, 500 ) : substr( $voice, 0, 500 );
 		return array(
-			'chat_page' => ! empty( $input['chat_page'] ),
-			'widget'    => ! empty( $input['widget'] ),
-			'editor'    => ! empty( $input['editor'] ),
-			'site_name' => isset( $input['site_name'] ) ? sanitize_text_field( $input['site_name'] ) : '',
+			'chat_page'     => ! empty( $input['chat_page'] ),
+			'widget'        => ! empty( $input['widget'] ),
+			'editor'        => ! empty( $input['editor'] ),
+			'site_name'     => isset( $input['site_name'] ) ? sanitize_text_field( $input['site_name'] ) : '',
+			'persona_name'  => '' !== trim( $name ) ? trim( $name ) : 'StanPress AI',
+			'persona_voice' => trim( preg_replace( '/\s+/', ' ', $voice ) ),
+		);
+	}
+
+	/** Configured persona for chat page, widget, editor, and export. */
+	public static function persona() {
+		$s = self::settings();
+		return array(
+			'personaName'  => '' !== trim( (string) $s['persona_name'] )
+				? trim( (string) $s['persona_name'] ) : 'StanPress AI',
+			'personaVoice' => trim( (string) $s['persona_voice'] ),
+		);
+	}
+
+	/**
+	 * Inline persona config for the client engine. JSON_HEX_* keeps
+	 * persona strings inert inside the <script> element (no tag,
+	 * quote, or ampersand breakout); JS renders them as text only.
+	 */
+	public static function inline_config( $handle ) {
+		$json = wp_json_encode(
+			self::persona(),
+			JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+		);
+		wp_add_inline_script(
+			$handle,
+			'window.STANPRESS_AI_CONFIG = ' . ( false !== $json ? $json : '{}' ) . ';',
+			'before'
 		);
 	}
 
@@ -135,6 +173,21 @@ class StanPress_AI {
 						<?php esc_html_e( 'Autocorrect, autofill and suggestions while writing in Gutenberg (accept/dismiss, never auto-applied)', 'stanpress-ai' ); ?></label></td>
 					</tr>
 					<tr>
+						<th scope="row"><label for="stanpress-ai-persona-name"><?php esc_html_e( 'Persona name', 'stanpress-ai' ); ?></label></th>
+						<td><input id="stanpress-ai-persona-name" type="text" class="regular-text" maxlength="80"
+							name="<?php echo esc_attr( self::OPTION ); ?>[persona_name]"
+							value="<?php echo esc_attr( $s['persona_name'] ); ?>"
+							placeholder="StanPress AI">
+						<p class="description"><?php esc_html_e( 'Name the chat page, per-page chat box, and editor sidebar use for the AI. Blank resets to StanPress AI.', 'stanpress-ai' ); ?></p></td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="stanpress-ai-persona-voice"><?php esc_html_e( 'Persona voice / style', 'stanpress-ai' ); ?></label></th>
+						<td><textarea id="stanpress-ai-persona-voice" class="large-text" rows="3" maxlength="500"
+							name="<?php echo esc_attr( self::OPTION ); ?>[persona_voice]"
+							placeholder="<?php esc_attr_e( 'e.g. Warm, brief, and plain-spoken; sign off as the studio assistant.', 'stanpress-ai' ); ?>"><?php echo esc_textarea( $s['persona_voice'] ); ?></textarea>
+						<p class="description"><?php esc_html_e( 'Style text shown with the persona in greetings and identity answers on the exported site and in the editor. Plain text only.', 'stanpress-ai' ); ?></p></td>
+					</tr>
+					<tr>
 						<th scope="row"><label for="stanpress-ai-site-name"><?php esc_html_e( 'Site name', 'stanpress-ai' ); ?></label></th>
 						<td><input id="stanpress-ai-site-name" type="text" class="regular-text"
 							name="<?php echo esc_attr( self::OPTION ); ?>[site_name]"
@@ -176,6 +229,7 @@ class StanPress_AI {
 			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index() ) . ';',
 			'before'
 		);
+		self::inline_config( 'stanpress-ai' );
 		return '<div data-stanpress-ai-chat></div>';
 	}
 
@@ -196,6 +250,7 @@ class StanPress_AI {
 			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index() ) . ';',
 			'before'
 		);
+		self::inline_config( 'stanpress-ai' );
 	}
 
 	/** Engine autoInit mounts the widget off this <html> attribute. */
@@ -244,6 +299,7 @@ class StanPress_AI {
 			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index() ) . ';',
 			'before'
 		);
+		self::inline_config( 'stanpress-ai-editor' );
 	}
 
 	/* ------------------------------------------------ knowledge pack */
@@ -356,6 +412,7 @@ class StanPress_AI {
 			'version'   => 1,
 			'generator' => 'stanpress-ai',
 			'siteName'  => '' !== $s['site_name'] ? $s['site_name'] : get_bloginfo( 'name' ),
+			'persona'   => self::persona(),
 			'builtAt'   => gmdate( 'c' ),
 			'chunks'    => $chunks,
 		);
@@ -438,12 +495,15 @@ class StanPress_AI {
 			$profile = array();
 		}
 		$s                       = self::settings();
+		$persona                 = self::persona();
 		$profile['stanpress_ai'] = array(
-			'active'    => true,
-			'version'   => STANPRESS_AI_VERSION,
-			'chat_page' => ! empty( $s['chat_page'] ),
-			'widget'    => ! empty( $s['widget'] ),
-			'editor'    => ! empty( $s['editor'] ),
+			'active'        => true,
+			'version'       => STANPRESS_AI_VERSION,
+			'chat_page'     => ! empty( $s['chat_page'] ),
+			'widget'        => ! empty( $s['widget'] ),
+			'editor'        => ! empty( $s['editor'] ),
+			'persona_name'  => $persona['personaName'],
+			'persona_voice' => $persona['personaVoice'],
 		);
 		return $profile;
 	}

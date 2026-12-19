@@ -202,7 +202,8 @@ describe("pseudo_symbolic2.rs", () => {
     let err = 0;
     for (let i = 0; i < 200; i++) {
       const u = Math.sin(i * 0.1);
-      err = Math.abs(r.learnOne(u, Math.sin((i + 1) * 0.1)));
+      r.learnOne(u, Math.sin((i + 1) * 0.1)); // Rust learn_one returns pre-update prediction
+      err = Math.abs(r.lastError);
     }
     expect(err).toBeLessThan(0.5);
     const restored = S.Reservoir.fromBytes(r.toBytes());

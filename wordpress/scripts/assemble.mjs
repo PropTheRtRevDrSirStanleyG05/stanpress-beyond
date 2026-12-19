@@ -536,6 +536,7 @@ export async function assemble(args) {
     ['wp-content/plugins/stanpress-ai/assets/stanpress-ai-fluency.js', 'StanPressAIFluency'],
     ['wp-content/plugins/stanpress-ai/assets/stanpress-ai-symbolic.js', 'StanPressAISymbolic'],
     ['wp-content/plugins/stanpress-ai/assets/stanpress-ai-ml.js', 'StanPressAIML'],
+    ['wp-content/plugins/stanpress-ai/assets/stanpress-ai-extra.js', 'StanPressAIExtra'],
     // Pure-hotlink featured image / gallery (no IA attachments anywhere).
     ['wp-includes/post-thumbnail-template.php', 'StanPress_Media::remote_thumbnail_url'],
     ['wp-includes/stanpress/media.php', '_stanpress_thumbnail_url'],

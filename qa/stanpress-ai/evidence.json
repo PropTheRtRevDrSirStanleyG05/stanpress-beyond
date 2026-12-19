@@ -1,16 +1,16 @@
 {
   "pass": true,
   "sizes": {
-    "engineBytes": 55657,
-    "reasonBytes": 33555,
+    "engineBytes": 94811,
+    "reasonBytes": 65504,
     "moduleBytes": {
-      "stanpress-ai-reason.js": 33555,
+      "stanpress-ai-reason.js": 65504,
       "stanpress-ai-kb.js": 142523,
-      "stanpress-ai-fluency.js": 205580,
-      "stanpress-ai-symbolic.js": 176597,
-      "stanpress-ai-ml.js": 504841
+      "stanpress-ai-fluency.js": 218986,
+      "stanpress-ai-symbolic.js": 259557,
+      "stanpress-ai-ml.js": 529331
     },
-    "knowledgeBytes": 712,
+    "knowledgeBytes": 771,
     "chunks": 3
   },
   "checks": {

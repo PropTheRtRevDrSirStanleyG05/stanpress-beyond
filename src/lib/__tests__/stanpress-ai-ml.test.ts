@@ -867,7 +867,7 @@ describe("jepa / jepa_bridge CPU math + bounded training", () => {
     });
   });
 
-  it("bounded JEPA training on knowledge-pack chunks", () => {
+  it("caller-driven JEPA training on knowledge-pack chunks (uncapped, Rust train_predictor_pairs)", () => {
     const chunks = [
       { title: "A", text: "cats sleep all day long" },
       { title: "B", text: "dogs bark at night loudly" },
@@ -876,10 +876,11 @@ describe("jepa / jepa_bridge CPU math + bounded training", () => {
     const trained = ML.trainJepaOnKnowledgePack(chunks, { updates: 50 });
     expect(trained.updates).toBe(50);
     expect(trained.finalEnergy).toBeLessThan(trained.initialEnergy);
-    const capped = ML.trainJepaOnKnowledgePack(chunks, { updates: 999999 });
-    expect(capped.updates).toBe(2000);
+    // No invented caps: counts above the old 2000/32/4096 clamps run as asked.
+    const uncapped = ML.trainJepaOnKnowledgePack(chunks, { updates: 2001, batch: 64 });
+    expect(uncapped.updates).toBe(2001);
     expect(ML.trainJepaOnKnowledgePack([{ title: "only", text: "one" }], {})).toBeNull();
-  });
+  }, 60000);
 
   it("embedding offset layout guard", () => {
     // Recompute the replicated layout total; exact match yields the

@@ -12,8 +12,11 @@
  * memory, follow-ups/backchannel, empathy, persona
  * consistency, topic shifts, clarification/correction, advice
  * frameworks, recap — wired into respond() where Rust does,
- * after vague-referent clarification, before retrieval); extractive QA/summary already live in the core
- * stanpress-ai.js and are not duplicated here), fluency layer
+ * after vague-referent clarification, then conversation-summary
+ * and context-passage extractive QA in Rust order, before
+ * retrieval; payload summarize:/paraphrase:/context: branches and
+ * the extractive summary/QA/paraphrase mechanisms themselves are
+ * ported here too), fluency layer
  * (pseudo_fluency.rs — seeded vary/compose, extractive cited
  * long-form stitching, constrained Markov, fuzzy intent,
  * naturalness metrics), gap-closure composition
@@ -978,14 +981,14 @@
 	/* ============================================================
 	 * conversational.rs — classifier, sentiment, topic, forms,
 	 * retrieval dialogue, Markov dialogue, template engine.
-	 * (Extractive QA/summary live in core stanpress-ai.js.)
+	 * (Extractive QA/summary/paraphrase ported below.)
 	 * ============================================================ */
 	function convNorm(q) {
 		return trimEndChars(String(q == null ? '' : q).trim().toLowerCase()
 			.split(/\s+/).filter(Boolean).join(' '), '?.!');
 	}
 	function convWords(q) {
-		return convNorm(q).split(/[^a-z0-9']+/i).filter(Boolean);
+		return convNorm(q).split(/[^\p{L}\p{N}']+/u).filter(Boolean);
 	}
 	var CONV_STOP = {};
 	('the a an is are was were what how why when where who which do does did can could ' +
@@ -1250,6 +1253,7 @@
 	 * mean winner share; None when unknown or too ambiguous. */
 	function MarkovDialogue(corpus) {
 		this.map = {};
+		this.bytes = 0;
 		var self = this;
 		(corpus || []).forEach(function (line) {
 			var ws = convWords(line);
@@ -1257,6 +1261,7 @@
 				var key = ws[i] + ' ' + ws[i + 1];
 				self.map[key] = self.map[key] || {};
 				self.map[key][ws[i + 2]] = (self.map[key][ws[i + 2]] || 0) + 1;
+				self.bytes += utf8Len(ws[i + 2]) + 16;
 			}
 		});
 	}
@@ -1288,11 +1293,155 @@
 		'see you later have a good day',
 	];
 
-	function ConversationalEngine(personaName) {
-		this.personaName = personaName || 'StanPress AI';
+
+	/* Extractive summary / QA / paraphrase (conversational.rs
+	 * sentences/extractive_summary/extractive_qa/capitalized_span/
+	 * date_span/paraphrase, verbatim thresholds and span rules). */
+	function convSentences(text) {
+		return String(text == null ? '' : text).split(/[.!?]/)
+			.map(function (x) { return x.trim(); })
+			.filter(function (x) { return x.split(/\s+/).filter(Boolean).length >= 3; });
+	}
+	function extractiveSummary(text, maxSentences) {
+		var sents = convSentences(text);
+		if (sents.length < 2) return null;
+		var tf = {};
+		convContentWords(text).forEach(function (w) { tf[w] = (tf[w] || 0) + 1; });
+		var scored = sents.map(function (sent, i) {
+			var ws = convContentWords(sent);
+			var score = ws.reduce(function (a, w) { return a + (tf[w] || 0); }, 0) /
+				Math.max(1, ws.length);
+			return [i, score];
+		});
+		/* Rust sort_by is stable: equal scores keep original order. */
+		scored.sort(function (a, b) { return b[1] - a[1]; });
+		var keep = scored.slice(0, Math.min(maxSentences, sents.length))
+			.map(function (x) { return x[0]; }).sort(function (a, b) { return a - b; });
+		return keep.map(function (i) { return sents[i]; }).join('. ') + '.';
+	}
+	function capitalizedSpan(s) {
+		var best = [], cur = [];
+		String(s).split(/\s+/).filter(Boolean).forEach(function (w, i) {
+			var clean = w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+			var cap = /^[A-Z]/.test(clean);
+			if (cap && i > 0) cur.push(clean);
+			else {
+				if (cur.length > best.length) best = cur.slice();
+				cur = [];
+			}
+		});
+		if (cur.length > best.length) best = cur;
+		return best.length ? best.join(' ') : null;
+	}
+	function dateSpan(s) {
+		var months = ['january', 'february', 'march', 'april', 'may', 'june',
+			'july', 'august', 'september', 'october', 'november', 'december'];
+		var ws = String(s).split(/\s+/).filter(Boolean);
+		for (var i = 0; i < ws.length; i++) {
+			var clean = ws[i].replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase();
+			if (months.indexOf(clean) >= 0) {
+				var span = [ws[i].replace(/^,+|,+$/g, '')];
+				if (ws[i + 1] && /\d/.test(ws[i + 1]))
+					span.push(ws[i + 1].replace(/^,+|,+$/g, ''));
+				if (ws[i + 2] && (ws[i + 2].match(/\d/g) || []).length === 4)
+					span.push(ws[i + 2].replace(/^,+|,+$/g, ''));
+				return span.join(' ');
+			}
+			if ((clean.match(/\d/g) || []).length === 4 && clean.length === 4) return clean;
+		}
+		return null;
+	}
+	function extractiveQa(context, question) {
+		var sents = convSentences(context);
+		if (!sents.length) return null;
+		var qw = {};
+		convContentWords(question).forEach(function (w) { qw[w] = true; });
+		var qkeys = Object.keys(qw);
+		if (!qkeys.length) return null;
+		var best = null;
+		sents.forEach(function (sent) {
+			var sw = {};
+			convContentWords(sent).forEach(function (w) { sw[w] = true; });
+			var overlap = qkeys.filter(function (w) { return sw[w]; }).length;
+			var score = overlap / Math.sqrt(qkeys.length) /
+				Math.sqrt(Math.max(1, Object.keys(sw).length));
+			if (!best || score > best.score) best = { text: sent, score: score };
+		});
+		if (!best || best.score < 0.18) return null;
+		var q = convNorm(question), span = null;
+		if (q.indexOf('who') === 0) span = capitalizedSpan(best.text);
+		else if (q.indexOf('when') === 0) span = dateSpan(best.text);
+		else if (q.indexOf('how many') === 0 || q.indexOf('how much') === 0) {
+			var toks = best.text.split(/\s+/).filter(Boolean);
+			var adjacent = null;
+			for (var i = 0; i + 1 < toks.length; i++) {
+				if (/\d/.test(toks[i]) && qw[stem(convNorm(toks[i + 1]))]) {
+					adjacent = toks[i]; break;
+				}
+			}
+			var picked = adjacent || toks.filter(function (w) { return /\d/.test(w); })[0];
+			span = picked ? picked.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '') : null;
+		} else if (q.indexOf('where') === 0) {
+			var lowSent = lower(best.text), preps = [' in ', ' at ', ' from '];
+			for (var pi = 0; pi < preps.length && !span; pi++) {
+				var at = lowSent.indexOf(preps[pi]);
+				if (at >= 0) span = capitalizedSpan(best.text.slice(at + preps[pi].length));
+			}
+		}
+		var conf = Math.min(0.55 + best.score, 0.95);
+		return span
+			? { text: span, confidence: conf }
+			: { text: best.text, confidence: conf * 0.9 };
+	}
+	var CONV_SYNONYMS = { big: 'large', small: 'compact', fast: 'quick',
+		happy: 'glad', sad: 'unhappy', good: 'solid', bad: 'poor',
+		important: 'key', use: 'apply', make: 'build', get: 'obtain',
+		show: 'display', help: 'assist', start: 'begin', end: 'finish',
+		buy: 'purchase', ask: 'inquire', tell: 'inform', need: 'require',
+		want: 'wish for', very: 'highly', really: 'truly', often: 'frequently',
+		always: 'invariably' };
+	function convParaphrase(text) {
+		var changed = false, out = [];
+		String(text == null ? '' : text).split(/\s+/).filter(Boolean).forEach(function (w) {
+			var punct = (w.match(/[^\p{L}\p{N}]+$/u) || [''])[0];
+			var core = punct ? w.slice(0, -punct.length) : w;
+			var low = lower(core);
+			if (low === 'please') { changed = true; return; }
+			var replaced = { "don't": 'do not', "can't": 'cannot', "won't": 'will not',
+				"it's": 'it is', "i'm": 'I am', "you're": 'you are' }[low] ||
+				CONV_SYNONYMS[low] || null;
+			if (replaced) {
+				changed = true;
+				out.push((/^[A-Z]/.test(core) ? titleCase(replaced) : replaced) + punct);
+			} else out.push(w);
+		});
+		return changed && out.length ? out.join(' ') : null;
+	}
+	/* Persona config: a name string (Rust ConversationalEngine::new)
+	 * or {personaName, personaVoice} from plugin settings/export.
+	 * Voice is the site owner's style text, surfaced in identity /
+	 * capabilities answers; it never alters factual tiers. */
+	function normalizePersona(persona) {
+		var name = '', voice = '';
+		if (typeof persona === 'string') name = persona;
+		else if (persona && typeof persona === 'object') {
+			name = persona.personaName || persona.name || '';
+			voice = persona.personaVoice || persona.voice || '';
+		}
+		name = String(name || '').replace(/[\u0000-\u001f\u007f]/g, ' ')
+			.replace(/\s+/g, ' ').trim().slice(0, 80);
+		voice = String(voice || '').replace(/[\u0000-\u001f\u007f]/g, ' ')
+			.replace(/\s+/g, ' ').trim().slice(0, 500);
+		return { personaName: name || 'StanPress AI', personaVoice: voice };
+	}
+
+	function ConversationalEngine(persona) {
+		var cfg = normalizePersona(persona);
+		this.personaName = cfg.personaName;
+		this.personaVoice = cfg.personaVoice;
 		this.state = { turns: 0, userName: null, slots: {}, topicStack: [],
 			sentimentEma: 0, lastIntent: null, lastAnswer: null, lastMechanism: null,
-			userHistory: [] };
+			userHistory: [], contextPassage: null };
 		this.retrieval = new RetrievalDialogue();
 		this.markov = new MarkovDialogue(MARKOV_CORPUS);
 		this.forms = BUILTIN_FORMS;
@@ -1326,6 +1475,50 @@
 	};
 	ConversationalEngine.prototype.nameSuffix = function () {
 		return this.state.userName ? ', ' + this.state.userName : '';
+	};
+	/* Reconfigure persona in place (chat/widget config arriving
+	 * after the shared engine exists); dialogue state is kept. */
+	ConversationalEngine.prototype.setPersona = function (persona) {
+		var cfg = normalizePersona(persona);
+		this.personaName = cfg.personaName;
+		this.personaVoice = cfg.personaVoice;
+		return this;
+	};
+	ConversationalEngine.prototype.voiceSuffix = function () {
+		return this.personaVoice ? ' Voice: ' + this.personaVoice : '';
+	};
+	/* resident_bytes / panel_lines (conversational.rs): 16384 code/
+	 * tables estimate + classifier prototypes (HDC_DIM*4 + exemplar
+	 * text + 32 each) + retrieval entries + Markov bytes + history
+	 * and slots. Byte lengths are UTF-8, as in Rust String::len. */
+	function utf8Len(s) { return new TextEncoder().encode(String(s)).length; }
+	ConversationalEngine.prototype.residentBytes = function () {
+		if (!intentPrototypes) buildPrototypes();
+		var classifierBytes = intentPrototypes.reduce(function (a, p) {
+			return a + HDC_DIM * 4 + utf8Len(p.exemplars) + 32;
+		}, 0);
+		var retrievalBytes = this.retrieval.entries.reduce(function (a, e) {
+			return a + utf8Len(e.question) + utf8Len(e.answer) + 48;
+		}, 0);
+		var markovBytes = this.markov.bytes || 0;
+		var historyBytes = this.state.userHistory.reduce(function (a, h) {
+			return a + utf8Len(h) + 32;
+		}, 0);
+		var slotBytes = Object.keys(this.state.slots).reduce(function (a, k) {
+			return a + utf8Len(k) + utf8Len(this.state.slots[k]) + 48;
+		}.bind(this), 0);
+		return 16384 + classifierBytes + retrievalBytes + markovBytes +
+			historyBytes + slotBytes;
+	};
+	ConversationalEngine.prototype.panelLines = function () {
+		var lines = ['Conversational tier: ' + this.state.turns + ' turns, ' +
+			this.escalations + ' escalations, resident ' + this.residentBytes() + ' B'];
+		var stats = this.stats;
+		Object.keys(stats).sort().forEach(function (m) {
+			lines.push('  ' + m + ': ' + stats[m]);
+		});
+		if (this.topic()) lines.push('  topic: ' + this.topic());
+		return lines;
 	};
 	function convAns(text, confidence, mechanism, intent) {
 		return { text: text, confidence: confidence, mechanism: mechanism, intent: intent };
@@ -1400,7 +1593,7 @@
 		var slot = pending.spec.slots.filter(function (sl) { return !(sl.name in pending.filled); })[0];
 		if (!slot) return null;
 		if (!validSlot(slot.kind, q))
-			return convAns("I couldn't use that as the " + slot.name + ' — ' + slot.prompt,
+			return convAns("I couldn't use that as the " + slot.name + ' — ' + slot.prompt + '.',
 				0.9, 'slot-filling', 'form-fill');
 		pending.filled[slot.name] = q.trim();
 		pending.lastFilled = slot.name;
@@ -1428,15 +1621,18 @@
 		}
 		if (intent === 'identity' && conf >= 0.4)
 			return convAns("I'm " + this.personaName +
-				', the on-page pseudo-AI for this site: templates, forms and retrieval over ' +
-				"the site's own knowledge, no generation and no server.",
+				", Stanley's combined intelligence: a small procedural core " +
+				'conducting seeded flagship experts that stay on disk until needed. ' +
+				"Right now you're talking to my conversational tier — templates and " +
+				'retrieval, no generation.' + this.voiceSuffix(),
 				0.96, 'persona-template', 'identity');
 		if (intent === 'capabilities' && conf >= 0.4)
 			return convAns('Without waking a generated model I can: chat and track topics, ' +
 				'fill forms (reminders, meetings, bug reports), recall verified answers, ' +
-				'summarize and paraphrase extractively, answer questions from this site, and ' +
-				'clarify vague requests. Coding, open-ended writing, and hard reasoning ' +
-				'escalate beyond this tier.', 0.94, 'persona-template', 'capabilities');
+				'summarize and paraphrase extractively, answer questions from a passage ' +
+				'you give me, and clarify vague requests. Coding, open-ended writing, ' +
+				'and hard reasoning escalate to the seeded experts.' + this.voiceSuffix(),
+				0.94, 'persona-template', 'capabilities');
 		if (intent === 'affirm' && conf >= 0.45 && wordCount(n) <= 4)
 			return convAns('Great' + name + ' — continuing.', 0.85, 'smalltalk-template', 'affirm');
 		if (intent === 'negate' && conf >= 0.45 && wordCount(n) <= 4)
@@ -1455,7 +1651,7 @@
 	var DEEP_CAPTURES = [
 		[['my dog is named ', "my dog's name is ", 'my dogs name is ',
 			'i have a dog named ', 'my puppy is named '], 'fact.dog',
-			"{v} noted. I'll remember your dog is {v}."],
+			"Biscuit noted — wait, {v} noted. I'll remember your dog is {v}."],
 		[['my cat is named ', "my cat's name is ", 'my cats name is ',
 			'i have a cat named ', 'my kitten is named '], 'fact.cat',
 			"{v} — noted. I'll remember your cat is {v}."],
@@ -1982,8 +2178,7 @@
 	};
 	/* One conversational turn; null = escalate (fail-upward).
 	 * chunks: optional verified {question,answer} entries are
-	 * consulted as retrieval dialogue; plain text chunks are the
-	 * core engine's extractive-QA territory and are not duplicated. */
+	 * consulted as retrieval dialogue. */
 	ConversationalEngine.prototype.respond = function (q, chunks) {
 		q = String(q == null ? '' : q);
 		this.state.turns++;
@@ -2007,6 +2202,30 @@
 			if (formAns) return this.finish(formAns);
 		}
 		var lowQ = lower(q);
+		/* Payload mechanisms (Rust respond, original case matters):
+		 * summarize:/summarise:/tldr:, paraphrase:/reword:, context:. */
+		var sumPats = ['summarize:', 'summarise:', 'tldr:'];
+		for (var spi = 0; spi < sumPats.length; spi++) {
+			if (lowQ.indexOf(sumPats[spi]) === 0) {
+				var summary = extractiveSummary(q.slice(sumPats[spi].length).trim(), 2);
+				if (summary) return this.finish(convAns(summary, 0.92,
+					'extractive-summary', 'summarize'));
+			}
+		}
+		var paraPats = ['paraphrase:', 'reword:'];
+		for (var ppi = 0; ppi < paraPats.length; ppi++) {
+			if (lowQ.indexOf(paraPats[ppi]) === 0) {
+				var paraphrased = convParaphrase(q.slice(paraPats[ppi].length).trim());
+				return this.finish(paraphrased ? convAns(paraphrased, 0.8,
+					'paraphrase-template', 'paraphrase') : null);
+			}
+		}
+		if (lowQ.indexOf('context:') === 0) {
+			this.state.contextPassage = q.slice('context:'.length).trim();
+			return this.finish(convAns(
+				"Context noted. Ask me about it and I'll answer from the passage.",
+				0.95, 'context-set', 'extractive-qa'));
+		}
 		var contPats = ['continue:', 'continue '];
 		for (var ci = 0; ci < contPats.length; ci++) {
 			if (lowQ.indexOf(contPats[ci]) === 0) {
@@ -2047,7 +2266,9 @@
 		if (n.indexOf('what is your name') >= 0 || n.indexOf("what's your name") >= 0 ||
 			n === 'who are you')
 			return this.finish(convAns("I'm " + this.personaName +
-				', the on-page pseudo-AI for this site.', 0.98, 'identity-template', 'identity'));
+				', the combined pseudo-AI and seeded-model intelligence in ' +
+				'Synthexis KeimKern Studio.' + this.voiceSuffix(),
+				0.98, 'identity-template', 'identity'));
 		if (n.indexOf('tell me a joke') >= 0 || n === 'joke' || n.indexOf('make me laugh') >= 0) {
 			var jokes = ['Why do programmers prefer dark mode? Because light attracts bugs.',
 				'Why did the developer go broke? He used up all his cache.',
@@ -2115,6 +2336,27 @@
 		var deep = this.deepAnswer(q, n);
 		if (deep) return this.finish(deep);
 
+		/* Conversation summary from history (extractive, Rust). */
+		if (n.indexOf('summarize our conversation') >= 0 ||
+			n.indexOf('summarize this conversation') >= 0 ||
+			n.indexOf('summary of our chat') >= 0) {
+			var convSummary = extractiveSummary(this.state.userHistory.join('. '), 2);
+			return this.finish(convSummary
+				? convAns('From your side of the conversation: ' + convSummary,
+					0.85, 'extractive-summary', 'summarize')
+				: convAns("There isn't enough conversation yet to summarize.",
+					0.9, 'extractive-summary', 'summarize'));
+		}
+		/* Extractive QA against a set context passage (Rust): only
+		 * question-shaped turns consult it; a miss falls through. */
+		if (this.state.contextPassage &&
+			(q.indexOf('?') >= 0 || ['who', 'when', 'where', 'what', 'how']
+				.some(function (w) { return n.indexOf(w) === 0; }))) {
+			var qa = extractiveQa(this.state.contextPassage, q);
+			if (qa) return this.finish(convAns(qa.text, qa.confidence,
+				'extractive-qa', 'extractive-qa'));
+		}
+
 		/* Retrieval dialogue: verified history + verified chunk QA. */
 		var retrieved = this.retrieval.search(q);
 		if (!retrieved && chunks && chunks.length) {
@@ -2154,8 +2396,9 @@
 		return this.finish(null);
 	};
 	var sharedEngine = null;
-	function answerConversational(q, chunks) {
-		if (!sharedEngine) sharedEngine = new ConversationalEngine();
+	function answerConversational(q, chunks, persona) {
+		if (!sharedEngine) sharedEngine = new ConversationalEngine(persona);
+		else if (persona != null) sharedEngine.setPersona(persona);
 		return sharedEngine.respond(q, chunks);
 	}
 	function resetConversational() { sharedEngine = null; }
@@ -2681,7 +2924,7 @@
 		var drop = {};
 		'please the a an my me to for with this that it is are i you can could keeps keep just'
 			.split(' ').forEach(function (w) { drop[w] = true; });
-		return lower(q).split(/[^a-z0-9']+/i).filter(function (w) { return w && !drop[w]; })
+		return lower(q).split(/[^\p{L}\p{N}']+/u).filter(function (w) { return w && !drop[w]; })
 			.map(function (w) {
 				var collapsed = '', run = 0, prev = '';
 				w.split('').forEach(function (c) {
@@ -3467,6 +3710,59 @@
 			'or escalate to a seeded expert for full generation.\n',
 			confidence: 0.81 };
 	}
+
+	/* pseudo_fluency.rs answer(): paraphrase:/reword:/say this
+	 * differently: via vary(0.8); compose from facts: a|b|c; ...;
+	 * long-form "... about TOPIC based on:/sources:/using: TEXT"
+	 * via extractive long_form(4 sections), declining with no
+	 * sources rather than fabricating. */
+	function fluencyAnswer(q, seedOrVoice) {
+		var query = String(q == null ? '' : q);
+		var voice = asVoice(seedOrVoice);
+		var low = lower(query);
+		var paraPats = ['paraphrase:', 'reword:', 'say this differently:',
+			'say it differently:'];
+		for (var i = 0; i < paraPats.length; i++) {
+			if (low.indexOf(paraPats[i]) === 0) {
+				var varied = vary(query.slice(paraPats[i].length).trim(), voice, 0.8);
+				return varied ? { text: varied, confidence: 0.85,
+					mechanism: 'pseudo-fluency' } : null;
+			}
+		}
+		if (low.indexOf('compose from facts:') === 0) {
+			var facts = query.slice('compose from facts:'.length).split(';')
+				.map(function (triple) {
+					var parts = triple.split('|').map(function (x) { return x.trim(); });
+					return parts.length === 3
+						? { subject: parts[0], predicate: parts[1], object: parts[2] }
+						: null;
+				}).filter(Boolean);
+			var composed = composeFacts(facts, voice);
+			return composed ? { text: composed, confidence: 0.9,
+				mechanism: 'pseudo-fluency' } : null;
+		}
+		var wantsLong = ['essay', 'report', 'article', 'long-form', 'long form',
+			'writeup', 'write-up'].some(function (w) { return low.indexOf(w) >= 0; });
+		if (wantsLong) {
+			var markers = ['based on:', 'sources:', 'using:'];
+			for (var mi = 0; mi < markers.length; mi++) {
+				var at = low.indexOf(markers[mi]);
+				if (at < 0) continue;
+				var head = query.slice(0, at);
+				var body = query.slice(at + markers[mi].length).trim();
+				var aboutAt = lower(head).lastIndexOf('about');
+				var topicText = aboutAt >= 0
+					? trimEndChars(head.slice(aboutAt + 5).trim(), '.,').trim() : '';
+				if (!topicText) topicText = 'the topic';
+				var lf = extractiveLongForm(topicText,
+					[{ title: 'supplied text', text: body }], voice, 4);
+				return lf ? { text: lf, confidence: 0.88,
+					mechanism: 'pseudo-fluency' } : null;
+			}
+			return null; /* no sources: decline, do not fabricate */
+		}
+		return null;
+	}
 	/* composeLongForm(q, chunks): pseudo_longform dispatcher —
 	 * multihop, codegen, story/poem, analogy, opinion, long-form; plain
 	 * questions decline (null) unless chunks ground a topic. */
@@ -3474,6 +3770,11 @@
 		var query = String(q == null ? '' : q);
 		var sources = chunkTexts(chunks);
 		var l = lower(query);
+		if (/^(paraphrase:|reword:|say this differently:|say it differently:|compose from facts:)/.test(l) ||
+			/(based on:|using:)/.test(l)) {
+			var fl = fluencyAnswer(query);
+			if (fl) return fl;
+		}
 		if (l.indexOf('multi-hop') >= 0 || l.indexOf('multihop') >= 0 ||
 			(parseTriples(query).length >= 2 && l.indexOf('?') >= 0)) {
 			var mh = composeMultihop(query, sources);
@@ -3571,11 +3872,11 @@
 				escaped = false;
 			} else if (ch === '\\') escaped = true;
 			else if (ch === '"') {
-				if (output.length > GEN_MAX_TERMINAL) return null;
+				if (utf8Len(output) > GEN_MAX_TERMINAL) return null;
 				return [output, text.slice(i + 1)];
 			} else {
 				output += ch;
-				if (output.length > GEN_MAX_TERMINAL) return null;
+				if (utf8Len(output) > GEN_MAX_TERMINAL) return null;
 			}
 		}
 		return null;
@@ -3725,7 +4026,7 @@
 			var symbols = alternatives[order[oi]].symbols;
 			for (var si = 0; si < symbols.length; si++) {
 				if (symbols[si].terminal != null) {
-					if (state.output.length + symbols[si].terminal.length > GEN_MAX_OUTPUT) {
+					if (utf8Len(state.output) + utf8Len(symbols[si].terminal) > GEN_MAX_OUTPUT) {
 						success = false; break;
 					}
 					state.output += symbols[si].terminal;
@@ -3805,7 +4106,7 @@
 		var order = weightedOrder(transitions.map(function (t) { return t.weight; }), rng);
 		for (var oi = 0; oi < order.length; oi++) {
 			var transition = transitions[order[oi]];
-			if (state.output.length + transition.output.length > GEN_MAX_OUTPUT) continue;
+			if (utf8Len(state.output) + utf8Len(transition.output) > GEN_MAX_OUTPUT) continue;
 			var checkpoint = state.output.length;
 			state.output += transition.output;
 			if (walkFst(transition.target, remainingSteps - 1, fst, rng, state)) return true;
@@ -3821,7 +4122,7 @@
 	}
 	function generationAnswer(query) {
 		query = String(query == null ? '' : query);
-		if (query.length > GEN_MAX_QUERY) return null;
+		if (utf8Len(query) > GEN_MAX_QUERY) return null;
 		var trimmed = query.trim();
 		var colon = trimmed.indexOf(':');
 		if (colon < 0) return null;
@@ -3880,6 +4181,9 @@
 		RetrievalDialogue: RetrievalDialogue, MarkovDialogue: MarkovDialogue,
 		ConversationalEngine: ConversationalEngine,
 		createConversationalEngine: function (persona) { return new ConversationalEngine(persona); },
+		normalizePersona: normalizePersona,
+		extractiveSummary: extractiveSummary, extractiveQa: extractiveQa,
+		convParaphrase: convParaphrase, fluencyAnswer: fluencyAnswer,
 		resetConversational: resetConversational,
 		/* deepAnswer(q, engine?): deep layer only, on the shared
 		 * engine (or a supplied one), with respond()'s preamble

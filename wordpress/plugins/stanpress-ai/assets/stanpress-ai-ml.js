@@ -47,9 +47,10 @@
  *    Sobel/template match, spectral fingerprint, CSV cleaning,
  *    ASCII/SVG charts, physics closed forms, the answer() prefix
  *    dispatcher (multimodalAnswer) with its text wrappers, and a
- *    pure-JS PNM/BMP decode_image (decodeImage). PNG/JPEG bytes and
- *    file: payloads decline here: the browser/host
- *    (createImageBitmap/WebAudio/file picker) owns those.
+ *    pure-JS PNM/BMP/PNG decode_image (decodeImage; full PNG
+ *    decoder). JPEG bytes and file: payloads decline here: browser
+ *    JPEG decoding is async-only and this API is synchronous, and
+ *    static hosting has no filesystem.
  *  - entity_graph.rs: bounded assertion graph, conflicts, paths,
  *    as-of query, KEIMGR1 checksummed serialize/deserialize.
  *  - pseudo_brain.rs pending parts: widening, predictive coding,
@@ -70,8 +71,9 @@
  *    b=0.45, title boost, light stemmer) over a knowledge pack,
  *    mc_bonus/mc_components and fact_answer with the Rust thresholds.
  *  - jepa.rs / jepa_bridge.rs CPU math: latent Predictor + analytic
- *    SGD training (bounded, deterministic seed, trainable in-browser
- *    on knowledge-pack chunk embeddings), residual predictor, SIGReg,
+ *    SGD training (caller-driven uncapped updates/batch/pairs as in
+ *    Rust, deterministic seed, chunked-async form with progress +
+ *    cancellation for large in-browser runs), residual predictor, SIGReg,
  *    ridge adapter, EMA, state predictor, masked-span JEPA, energy
  *    gate, alignment loss/grad, switch detector.
  *  - Mixer backward passes (gated_delta.rs, rosa.rs adapter grads,
@@ -2563,11 +2565,35 @@
 		out.totalVariance = totalVar; out.explained = explained; out.means = means;
 		return out;
 	}
-	/** Order-2 PPM next-char prediction with escape (PPM-C style). */
+	/* Rust char::escape_debug / String Debug escaping (pseudo_more_ml
+	 * ppm_predict show() + context {:?}): \t \r \n \\ and the quote
+	 * char escaped, non-printable as \u{...}. */
+	function rustEscapeChar(c, quote) {
+		if (c === '\t') return '\\t';
+		if (c === '\r') return '\\r';
+		if (c === '\n') return '\\n';
+		if (c === '\\') return '\\\\';
+		if (c === quote) return '\\' + quote;
+		if (/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u.test(c)) {
+			return '\\u{' + c.codePointAt(0).toString(16) + '}';
+		}
+		return c;
+	}
+	function rustDebugString(s) {
+		return '"' + Array.from(s).map(function (c) {
+			return rustEscapeChar(c, '"');
+		}).join('') + '"';
+	}
+	/** Order-2 PPM next-char prediction with escape (PPM-C style,
+	 * pseudo_more_ml.rs ppm_predict). Alphabet/ties sort by Unicode
+	 * scalar (Rust char Ord), confidence is the Rust f32 cast of
+	 * 0.85 + 0.10 * p_top. */
 	function ppmPredict(text) {
 		var chars = Array.from(String(text || '').trim());
 		if (chars.length < 4 || chars.length > 2000) return null;
-		var alphabet = Array.from(new Set(chars)).sort();
+		var alphabet = Array.from(new Set(chars)).sort(function (a, b) {
+			return a.codePointAt(0) - b.codePointAt(0);
+		});
 		function prob(c, order) {
 			if (order === 0) {
 				var total = chars.length, types = alphabet.length;
@@ -2592,13 +2618,17 @@
 		var sum = dist.reduce(function (s, d) { return s + d.p; }, 0);
 		if (sum <= 0) return null;
 		dist.forEach(function (d) { d.p /= sum; });
-		dist.sort(function (a, b) { return b.p - a.p || (a.char < b.char ? -1 : 1); });
+		dist.sort(function (a, b) {
+			return b.p - a.p || a.char.codePointAt(0) - b.char.codePointAt(0);
+		});
 		var ctxStr = chars.slice(chars.length - 2).join('');
-		var out = ans("next char: '" + dist[0].char + "' p=" + dist[0].p.toFixed(3) +
+		var show = function (c) { return "'" + rustEscapeChar(c, "'") + "'"; };
+		var out = ans('next char: ' + show(dist[0].char) + ' p=' + dist[0].p.toFixed(3) +
 			'; distribution: ' + dist.slice(0, 5).map(function (d) {
-				return "'" + d.char + "'=" + d.p.toFixed(3);
-			}).join(', ') + ' (order-2 PPM with escape, context "' + ctxStr + '")',
-			0.85 + 0.1 * dist[0].p, 'ppm-prediction');
+				return show(d.char) + '=' + d.p.toFixed(3);
+			}).join(', ') + ' (order-2 PPM with escape, context ' +
+			rustDebugString(ctxStr) + ')',
+			Math.fround(0.85 + 0.10 * dist[0].p), 'ppm-prediction');
 		out.distribution = dist; out.next = dist[0].char; out.context = ctxStr;
 		return out;
 	}
@@ -5289,22 +5319,57 @@
 			text.indexOf('researchers') !== -1) tier(0.05, 'attributed claims');
 		return { score: clamp(score, 0, 1), reasons: reasons };
 	}
-	var MULTI_LABEL_SUFFIXES = ['co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'sch.uk',
-		'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au', 'asn.au', 'id.au',
+	/* pseudo_tools.rs publisher_key verbatim, including its exact
+	 * built-in multi-label suffix set (a heuristic in Rust itself,
+	 * not a full public-suffix database). */
+	var MULTI_LABEL_SUFFIXES = ['ac.uk', 'co.uk', 'gov.uk', 'ltd.uk',
+		'me.uk', 'net.uk', 'org.uk', 'plc.uk', 'sch.uk', 'com.au',
+		'net.au', 'org.au', 'edu.au', 'gov.au', 'asn.au', 'id.au',
 		'ac.nz', 'co.nz', 'govt.nz', 'net.nz', 'org.nz', 'school.nz',
 		'ac.jp', 'co.jp', 'ed.jp', 'go.jp', 'gr.jp', 'ne.jp', 'or.jp',
-		'ac.kr', 'co.kr', 'go.kr', 'ne.kr', 'or.kr', 're.kr',
-		'com.br', 'edu.br', 'gov.br', 'org.br', 'com.cn', 'edu.cn', 'gov.cn',
-		'org.cn', 'co.in', 'ac.in', 'gov.in', 'org.in', 'com.mx', 'org.mx',
-		'com.tr', 'org.tr', 'com.tw', 'edu.tw', 'gov.tw', 'org.tw',
-		'com.hk', 'edu.hk', 'gov.hk', 'org.hk', 'co.za', 'org.za', 'gov.za',
-		'com.sg', 'edu.sg', 'gov.sg', 'org.sg', 'com.ar', 'org.ar', 'gob.ar'];
+		'ac.kr', 'co.kr', 'go.kr', 'ne.kr', 'or.kr', 're.kr', 'com.br',
+		'edu.br', 'gov.br', 'net.br', 'org.br', 'com.cn', 'edu.cn',
+		'gov.cn', 'net.cn', 'org.cn', 'com.sg', 'edu.sg', 'gov.sg',
+		'net.sg', 'org.sg', 'com.mx', 'edu.mx', 'gob.mx', 'org.mx',
+		'com.tr', 'edu.tr', 'gov.tr', 'net.tr', 'org.tr', 'co.in',
+		'firm.in', 'gen.in', 'ind.in', 'net.in', 'org.in', 'com.tw',
+		'edu.tw', 'gov.tw', 'net.tw', 'org.tw'];
+	function isIpAddress(s) {
+		/* Rust std IpAddr parse: dotted-quad (no leading zeros) or IPv6. */
+		var v4 = s.split('.');
+		if (v4.length === 4 && v4.every(function (part) {
+			return /^(0|[1-9]\d*)$/.test(part) && Number(part) <= 255;
+		})) return true;
+		if (s.indexOf(':') === -1) return false;
+		var halves = s.split('::');
+		if (halves.length > 2) return false;
+		function groups(part, allowV4) {
+			if (part === '') return [];
+			var gs = part.split(':');
+			for (var i = 0; i < gs.length; i++) {
+				if (allowV4 && i === gs.length - 1 && gs[i].indexOf('.') !== -1) {
+					if (!isIpAddress(gs[i]) || gs[i].indexOf(':') !== -1) return null;
+					gs[i] = '0'; gs.push('0');
+				} else if (!/^[0-9a-fA-F]{1,4}$/.test(gs[i])) return null;
+			}
+			return gs;
+		}
+		if (halves.length === 2) {
+			var left = groups(halves[0], false);
+			var right = groups(halves[1], true);
+			return left !== null && right !== null &&
+				left.length + right.length < 8;
+		}
+		var all = groups(s, true);
+		return all !== null && all.length === 8;
+	}
 	/** Approximate registrable-domain key (groups likely siblings; not
 	 * proof of ownership/independence). Null when unparseable. */
 	function publisherKey(url) {
-		var m = String(url || '').trim().match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i);
-		if (!m) return null;
-		var authority = m[1];
+		var text = String(url == null ? '' : url).trim();
+		var sep = text.indexOf('://');
+		if (sep === -1) return null;
+		var authority = text.slice(sep + 3).split(/[/?#]/)[0];
 		var hostPort = authority.split('@').pop();
 		var host;
 		if (hostPort.startsWith('[')) {
@@ -5312,17 +5377,20 @@
 			if (end === -1) return null;
 			host = hostPort.slice(0, end + 1);
 		} else host = hostPort.split(':')[0];
-		host = host.replace(/\.+$/, '').replace(/^www\./i, '').toLowerCase();
+		/* Rust order: trim trailing dots, strip literal lowercase
+		 * "www.", then ASCII-lowercase. */
+		host = host.replace(/\.+$/, '');
+		if (host.startsWith('www.')) host = host.slice(4);
+		host = host.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); });
 		if (!host) return null;
-		if (/^\[?[0-9a-f:.]+\]?$/i.test(host) &&
-			(/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.indexOf(':') !== -1)) return host;
+		if (isIpAddress(host.replace(/^\[+/, '').replace(/\]+$/, ''))) {
+			return host;
+		}
 		var labels = host.split('.').filter(Boolean);
 		if (labels.length < 2) return host;
-		var lastTwo = labels.slice(-2).join('.');
-		if (MULTI_LABEL_SUFFIXES.indexOf(lastTwo) !== -1 && labels.length >= 3) {
-			return labels.slice(-3).join('.');
-		}
-		return lastTwo;
+		var suffix = labels[labels.length - 2] + '.' + labels[labels.length - 1];
+		var keep = MULTI_LABEL_SUFFIXES.indexOf(suffix) !== -1 ? 3 : 2;
+		return labels.slice(Math.max(labels.length - keep, 0)).join('.');
 	}
 	function rankByCredibility(results) {
 		return results.map(function (r, i) {
@@ -5597,13 +5665,25 @@
 			return dot(glyphTemplate(i), cell) / 35;
 		});
 	}
-	/** OCR-lite: Otsu binarize (ink = minority side), row/column
-	 * projection segmentation, 5x7 template match. Clean rendered
-	 * uppercase/digits only; declines by low score, never guesses. */
+	/** OCR-lite (pseudo_multimodal.rs ocr_lite + binarize, verbatim):
+	 * Otsu binarize (ink = minority side), despeckle isolated ink,
+	 * row-projection line bands (height >= 3), column-projection
+	 * glyph segments, wide-segment splitting into expected-width
+	 * cells (width > 6.5*scale, k = max(round(width/(6*scale)), 2)),
+	 * cells with < 3 ink pixels skipped, spaces when the gap from
+	 * the previous kept cell exceeds 2.5*scale, each glyph
+	 * normalized to 5x7 by padding the segment to 5*scale wide
+	 * centred on it with rows = full line band (baseline position
+	 * preserved), a cell pixel ink when hit*2 >= tot over the
+	 * scale-sized sample box, best template by dot/35 with Rust
+	 * max_by tie-breaking (LAST maximum wins), best < 0.25 ->
+	 * U+FFFD. Lines trimmed, empty lines dropped. Clean rendered
+	 * uppercase/digits/punctuation only. */
 	function ocrLite(image) {
 		var img = imagePixels(image);
 		if (!img) return null;
 		var w = img.width, h = img.height;
+		if (w < 5 || h < 7) return null;
 		var gray = img.rgb.map(luminanceOf);
 		var hist = new Array(256).fill(0);
 		gray.forEach(function (v) { hist[clamp(Math.round(v), 0, 255)]++; });
@@ -5612,91 +5692,138 @@
 		var sumBg = 0, wBg = 0, bestVar = -1, threshold = 127;
 		for (var t = 0; t < 256; t++) {
 			wBg += hist[t];
-			if (!wBg) continue;
-			var wFg = total - wBg;
-			if (!wFg) break;
+			if (wBg === 0 || wBg >= total) continue;
 			sumBg += hist[t] * t;
+			var wFg = total - wBg;
 			var mBg = sumBg / wBg, mFg = (sumTotal - sumBg) / wFg;
 			var between = wBg * wFg * Math.pow(mBg - mFg, 2);
 			if (between > bestVar) { bestVar = between; threshold = t; }
 		}
 		var dark = gray.map(function (v) { return v <= threshold; });
 		var darkCount = dark.filter(Boolean).length;
-		var ink = darkCount <= total / 2 ? dark : dark.map(function (d) { return !d; });
-		var rowInk = [];
+		/* Ink is the minority; light-on-dark text inverts. */
+		var ink = darkCount * 2 > total
+			? dark.map(function (d) { return !d; }) : dark;
+		/* Despeckle: drop ink pixels with no ink neighbour. */
+		var orig = ink.slice();
 		for (var y = 0; y < h; y++) {
-			var count = 0;
-			for (var x = 0; x < w; x++) if (ink[y * w + x]) count++;
-			rowInk.push(count);
+			for (var x = 0; x < w; x++) {
+				if (!orig[y * w + x]) continue;
+				var neighbours = 0;
+				for (var dy = -1; dy <= 1; dy++) {
+					for (var dx = -1; dx <= 1; dx++) {
+						if (dx === 0 && dy === 0) continue;
+						var nx = x + dx, ny = y + dy;
+						if (nx >= 0 && ny >= 0 && nx < w && ny < h &&
+							orig[ny * w + nx]) neighbours++;
+					}
+				}
+				if (neighbours === 0) ink[y * w + x] = false;
+			}
 		}
-		var lines = [];
-		var yy = 0;
+		/* Line bands from row projection. */
+		var rowInk = [];
+		for (var ry = 0; ry < h; ry++) {
+			var rc = 0;
+			for (var rx = 0; rx < w; rx++) if (ink[ry * w + rx]) rc++;
+			rowInk.push(rc);
+		}
+		var bands = [], yy = 0;
 		while (yy < h) {
-			if (!rowInk[yy]) { yy++; continue; }
-			var start = yy;
+			if (rowInk[yy] === 0) { yy++; continue; }
+			var top = yy;
 			while (yy < h && rowInk[yy] > 0) yy++;
-			lines.push([start, yy]);
+			if (yy - top >= 3) bands.push([top, yy]);
 		}
-		if (!lines.length) return null;
-		var scoreSum = 0, glyphCount = 0, textLines = [];
-		lines.forEach(function (band) {
-			var y0 = band[0], y1 = band[1];
+		if (!bands.length) return null;
+		var outLines = [], scoreSum = 0, glyphCount = 0;
+		bands.forEach(function (band) {
+			var bandTop = band[0], bottom = band[1];
+			var lineH = bottom - bandTop;
+			var scale = lineH / 7;
 			var colInk = new Array(w).fill(0);
-			for (var y = y0; y < y1; y++) {
-				for (var x = 0; x < w; x++) if (ink[y * w + x]) colInk[x]++;
+			for (var cy = bandTop; cy < bottom; cy++) {
+				for (var cx = 0; cx < w; cx++) {
+					if (ink[cy * w + cx]) colInk[cx]++;
+				}
 			}
-			var segments = [], x2 = 0;
-			while (x2 < w) {
-				if (!colInk[x2]) { x2++; continue; }
-				var left = x2;
-				while (x2 < w && colInk[x2] > 0) x2++;
-				segments.push([left, x2]);
+			var segments = [], sx = 0;
+			while (sx < w) {
+				if (colInk[sx] === 0) { sx++; continue; }
+				var left = sx;
+				while (sx < w && colInk[sx] > 0) sx++;
+				segments.push([left, sx]);
 			}
-			var lineText = '', prevRight = null;
+			/* Split merged (touching) glyphs into expected-width cells. */
+			var cells = [];
 			segments.forEach(function (seg) {
-				var segW = seg[1] - seg[0], segH = y1 - y0;
-				if (prevRight !== null && seg[0] - prevRight > segH * 0.45) lineText += ' ';
-				prevRight = seg[1];
-				// Split wide segments into glyph-width pieces.
-				var pieces = Math.max(1, Math.round(segW / (segH * 5 / 7)));
-				for (var piece = 0; piece < pieces; piece++) {
-					var px0 = seg[0] + Math.floor(piece * segW / pieces);
-					var px1 = seg[0] + Math.floor((piece + 1) * segW / pieces);
-					var cell = new Array(35).fill(-1);
-					for (var cy = 0; cy < 7; cy++) {
-						for (var cx = 0; cx < 5; cx++) {
-							var sx0 = px0 + Math.floor(cx * (px1 - px0) / 5);
-							var sx1 = Math.max(px0 + Math.floor((cx + 1) * (px1 - px0) / 5), sx0 + 1);
-							var sy0 = y0 + Math.floor(cy * segH / 7);
-							var sy1 = Math.max(y0 + Math.floor((cy + 1) * segH / 7), sy0 + 1);
-							var inkCount = 0, cellCount = 0;
-							for (var sy = sy0; sy < Math.min(sy1, y1); sy++) {
-								for (var sx = sx0; sx < Math.min(sx1, px1); sx++) {
-									if (ink[sy * w + sx]) inkCount++;
-									cellCount++;
+				var l = seg[0], r = seg[1];
+				var width = r - l;
+				var expected = 6.0 * scale; /* 5 glyph + 1 spacing */
+				if (width > 6.5 * scale) {
+					var k = Math.max(Math.round(width / expected), 2);
+					for (var i = 0; i < k; i++) {
+						cells.push([l + Math.floor((r - l) * i / k),
+							l + Math.floor((r - l) * (i + 1) / k)]);
+					}
+				} else cells.push([l, r]);
+			});
+			var line = '', prevRight = null;
+			cells.forEach(function (cellSeg) {
+				var l = cellSeg[0], r = cellSeg[1];
+				var inkCount = 0;
+				for (var iy = bandTop; iy < bottom; iy++) {
+					for (var ix = l; ix < r; ix++) {
+						if (ink[iy * w + ix]) inkCount++;
+					}
+				}
+				if (inkCount < 3) return;
+				if (prevRight !== null && l - prevRight > 2.5 * scale &&
+					line.length > 0) line += ' ';
+				prevRight = r;
+				/* Normalize to 5x7: pad segment to 5*scale wide,
+				 * centred, rows = full line band. */
+				var cellW = 5.0 * scale;
+				var centerX = (l + r) / 2;
+				var x0 = centerX - cellW / 2;
+				var cell = new Array(35);
+				for (var gy = 0; gy < 7; gy++) {
+					for (var gx = 0; gx < 5; gx++) {
+						var sx0 = x0 + gx * scale;
+						var sy0 = bandTop + gy * scale;
+						var hit = 0, tot = 0;
+						for (var py = Math.floor(sy0); py < sy0 + scale; py++) {
+							for (var px = Math.floor(sx0); px < sx0 + scale; px++) {
+								if (px >= 0 && py >= 0 && px < w && py < h) {
+									tot++;
+									if (ink[py * w + px]) hit++;
 								}
 							}
-							cell[cy * 5 + cx] = cellCount && inkCount / cellCount > 0.4 ? 1 : -1;
 						}
+						cell[gy * 5 + gx] = tot > 0 && hit * 2 >= tot ? 1 : -1;
 					}
-					var scores = ocrTemplateScores(cell);
-					var bestIdx = scores.reduce(function (best, s, i) {
-						return s > scores[best] ? i : best;
-					}, 0);
-					var best = scores[bestIdx];
-					scoreSum += best;
-					glyphCount++;
-					lineText += best < 0.25 ? '?' : OCR_GLYPHS[bestIdx][0];
 				}
+				var scores = ocrTemplateScores(cell);
+				/* Rust Iterator::max_by returns the LAST maximum. */
+				var bestIdx = 0;
+				scores.forEach(function (s, i) {
+					if (s >= scores[bestIdx]) bestIdx = i;
+				});
+				var best = Math.fround(scores[bestIdx]);
+				scoreSum += best;
+				glyphCount++;
+				line += best < 0.25 ? '�' : OCR_GLYPHS[bestIdx][0];
 			});
-			textLines.push(lineText);
+			var trimmed = line.trim();
+			if (trimmed.length > 0) outLines.push(trimmed);
 		});
-		if (!glyphCount) return null;
+		if (glyphCount === 0 || outLines.length === 0) return null;
 		var meanScore = scoreSum / glyphCount;
 		return {
-			text: textLines.join('\n'), glyphs: glyphCount, lines: lines.length,
-			meanScore: meanScore,
-			confidence: clamp(0.55 + 0.42 * meanScore, 0, 0.97),
+			text: outLines.join('\n'), glyphs: glyphCount,
+			lines: outLines.length, meanScore: meanScore,
+			backend: 'cpu',
+			confidence: Math.fround(clamp(0.55 + 0.42 * meanScore, 0, 0.97)),
 		};
 	}
 	/** WAV bytes (ArrayBuffer/Uint8Array) -> {samples: Float32Array-ish
@@ -5937,146 +6064,271 @@
 		xs.forEach(function (x, i) { num += (x - mx) * (ys[i] - my); den += (x - mx) * (x - mx); });
 		return den ? num / den : 0;
 	}
-	/** Parse markdown/CSV/TSV table text -> {headers, rows} or null. */
-	function parseTable(text) {
-		var lines = String(text || '').split('\n')
-			.map(function (l) { return l.trim(); }).filter(Boolean);
-		if (lines.length < 2) return null;
-		var markdown = lines.filter(function (l) { return l.startsWith('|'); }).length >= 2;
-		var rows;
-		if (markdown) {
-			rows = lines.filter(function (l) { return l.startsWith('|'); })
-				.map(function (l) {
-					return l.replace(/^\||\|$/g, '').split('|')
-						.map(function (c) { return c.trim(); });
-				}).filter(function (r) {
-					return !r.every(function (c) { return /^:?-{2,}:?$/.test(c); });
-				});
-		} else if (lines[0].indexOf('\t') !== -1) {
-			rows = lines.map(function (l) { return l.split('\t').map(function (c) { return c.trim(); }); });
-		} else {
-			rows = parseCsvRows(lines.join('\n'));
+	/* pseudo_multimodal.rs table stack, verbatim: split_csv_line,
+	 * parse_table, parse_number, column_index, numeric_column,
+	 * table_qa, table_profile. */
+	function splitCsvLine(line) {
+		var cells = [], cur = '', inQuotes = false;
+		var chars = Array.from(line);
+		for (var i = 0; i < chars.length; i++) {
+			var c = chars[i];
+			if (c === '"' && inQuotes && chars[i + 1] === '"') {
+				cur += '"'; i++;
+			} else if (c === '"') inQuotes = !inQuotes;
+			else if (c === ',' && !inQuotes) {
+				cells.push(cur.trim()); cur = '';
+			} else cur += c;
 		}
-		if (rows.length < 2 || rows[0].length < 1) return null;
-		if (rows.length > 5001 || rows[0].length > 64) return null;
-		return { headers: rows[0], rows: rows.slice(1) };
+		cells.push(cur.trim());
+		return cells;
+	}
+	/** Parse a markdown pipe table or CSV/TSV text into headers+rows. */
+	function parseTable(text) {
+		var lines = String(text == null ? '' : text).split('\n')
+			.map(function (l) { return l.trim(); }).filter(function (l) {
+				return l.length > 0;
+			});
+		if (lines.length < 2) return null;
+		var isMarkdown = lines.filter(function (l) {
+			return l.startsWith('|');
+		}).length >= 2;
+		var parsed = [];
+		lines.forEach(function (line) {
+			if (isMarkdown) {
+				if (!line.startsWith('|')) return;
+				var cells = line.replace(/^\|+/, '').replace(/\|+$/, '')
+					.split('|').map(function (c) { return c.trim(); });
+				/* Separator row: ---, :---, etc. */
+				if (cells.every(function (c) {
+					return c.length > 0 && /^[-: ]+$/.test(c);
+				})) return;
+				parsed.push(cells);
+			} else if (line.indexOf('\t') !== -1) {
+				parsed.push(line.split('\t').map(function (c) {
+					return c.trim();
+				}));
+			} else parsed.push(splitCsvLine(line));
+		});
+		if (parsed.length < 2) return null;
+		var headers = parsed[0];
+		if (headers.length === 0 || headers.length > 64) return null;
+		var width = headers.length;
+		var rows = parsed.slice(1).map(function (r) {
+			var out = r.slice(0, width);
+			while (out.length < width) out.push('');
+			return out;
+		}).slice(0, 5000);
+		if (rows.length === 0) return null;
+		return { headers: headers, rows: rows };
+	}
+	/* Rust f64::from_str: decimal/scientific/inf/NaN, no hex, no
+	 * underscores, whole string. Returns null on parse failure. */
+	function parseRustF64(s) {
+		var t = String(s);
+		if (/^[+-]?(inf(inity)?|nan)$/i.test(t)) return Number(t.replace(/inf(inity)?/i, 'Infinity'));
+		if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) return null;
+		return Number(t);
 	}
 	function parseCellNumber(cell) {
-		var cleaned = String(cell).replace(/[$,%\s]/g, '');
-		return cleaned !== '' && isFinite(Number(cleaned)) ? Number(cleaned) : null;
+		var cleaned = String(cell == null ? '' : cell).trim()
+			.replace(/^\$+/, '').replace(/%+$/, '').replace(/,/g, '');
+		var v = parseRustF64(cleaned);
+		return v !== null && isFinite(v) ? v : null;
 	}
+	function byteLen(s) { return new TextEncoder().encode(s).length; }
 	function tableColumnIndex(table, questionLower) {
-		var best = -1, bestScore = 0;
+		/* Header names contained in the question, longest first
+		 * (Rust byte lengths, stable sort). For numeric questions
+		 * prefer a candidate column that actually holds numbers. */
+		var candidates = [];
 		table.headers.forEach(function (header, i) {
-			var h = header.toLowerCase();
-			var score = questionLower.indexOf(h) !== -1 ? h.length : 0;
-			h.split(/\s+/).forEach(function (word) {
-				if (word.length > 2 && questionLower.indexOf(word) !== -1) score += word.length;
-			});
-			if (score > bestScore) { bestScore = score; best = i; }
+			var hl = header.toLowerCase();
+			if (byteLen(hl) >= 2 && questionLower.indexOf(hl) !== -1) {
+				candidates.push(i);
+			}
 		});
-		return best;
+		candidates.sort(function (a, b) {
+			return byteLen(table.headers[b]) - byteLen(table.headers[a]);
+		});
+		var numericQuestion = ['sum', 'total', 'average', 'mean', 'median',
+			'max', 'min', 'highest', 'lowest', 'largest', 'smallest', 'most',
+			'least', 'count', 'sort', 'rank', 'top'].some(function (k) {
+			return questionLower.indexOf(k) !== -1;
+		});
+		if (numericQuestion) {
+			for (var j = 0; j < candidates.length; j++) {
+				if (numericColumn(table, candidates[j]).length > 0) {
+					return candidates[j];
+				}
+			}
+		}
+		return candidates.length ? candidates[0] : -1;
 	}
 	function numericColumn(table, col) {
 		var out = [];
 		table.rows.forEach(function (row, i) {
-			var v = parseCellNumber(row[col] || '');
+			var v = parseCellNumber(row[col] == null ? '' : row[col]);
 			if (v !== null) out.push({ row: i, value: v });
 		});
 		return out;
 	}
-	/** Exact table QA: aggregates, argmax, filtered counts, lookup,
-	 * ranking. Returns answer text or null (decline). */
+	/** Exact table QA over markdown/CSV: counts, aggregates, argmax,
+	 * lookup by row key, filtered counts, ranking, column listing.
+	 * Unrecognized questions decline (null), never guess. Phrasing
+	 * and branch order are Rust table_qa verbatim. */
 	function tableQa(table, question) {
-		var q = String(question).toLowerCase();
-		var col = tableColumnIndex(table, q);
-		if (q.indexOf('how many rows') !== -1 || q.indexOf('row count') !== -1) {
+		var q = String(question).toLowerCase().trim().replace(/\?+$/, '');
+		if (q.indexOf('how many rows') !== -1 ||
+			q.indexOf('number of rows') !== -1 || q === 'rows') {
 			return table.rows.length + ' rows';
 		}
-		if (q.indexOf('columns') !== -1 || q.indexOf('headers') !== -1) {
-			return 'columns: ' + table.headers.join(', ');
+		if (q.indexOf('how many columns') !== -1 ||
+			q.indexOf('number of columns') !== -1) {
+			return table.headers.length + ' columns: ' +
+				table.headers.join(', ');
 		}
-		if (col === -1) {
-			// Lookup by row key: "what is the score for Alice"
-			for (var r = 0; r < table.rows.length; r++) {
-				var key = String(table.rows[r][0] || '').toLowerCase();
-				if (key && q.indexOf(key) !== -1) {
-					return table.headers.map(function (h, i) {
-						return h + ': ' + table.rows[r][i];
-					}).join(', ');
-				}
-			}
-			return null;
-		}
+		var col = tableColumnIndex(table, q);
+		if (col === -1) return null;
 		var header = table.headers[col];
 		var nums = numericColumn(table, col);
-		var filterMatch = q.match(/(>=|<=|>|<|=)\s*(-?[\d.]+)/);
-		if ((q.indexOf('count') !== -1 || q.indexOf('how many') !== -1) && filterMatch) {
-			var op = filterMatch[1], bound = parseFloat(filterMatch[2]);
-			var count = nums.filter(function (entry) {
-				return op === '>' ? entry.value > bound : op === '<' ? entry.value < bound
-					: op === '>=' ? entry.value >= bound : op === '<=' ? entry.value <= bound
-					: entry.value === bound;
-			}).length;
-			return count + ' of ' + table.rows.length + ' rows have ' + header +
-				' ' + op + ' ' + bound;
-		}
-		if (!nums.length) return null;
-		var values = nums.map(function (e) { return e.value; });
-		if (q.indexOf('sum') !== -1 || q.indexOf('total') !== -1) {
-			return 'sum of ' + header + ' = ' + fmtNum(values.reduce(function (a, b) { return a + b; }, 0));
-		}
-		if (q.indexOf('average') !== -1 || q.indexOf('mean') !== -1) {
-			return 'average ' + header + ' = ' + fmtNum(mean(values));
-		}
-		if (q.indexOf('median') !== -1) {
-			var sorted = values.slice().sort(function (a, b) { return a - b; });
-			return 'median ' + header + ' = ' + fmtNum(medianSorted(sorted));
-		}
-		var wantsMax = /max|highest|largest|most|top/.test(q);
-		var wantsMin = /min|lowest|smallest|least/.test(q);
-		if (wantsMax || wantsMin) {
-			var best = nums.reduce(function (acc, entry) {
-				return (wantsMax ? entry.value > acc.value : entry.value < acc.value)
-					? entry : acc;
-			});
-			return (wantsMax ? 'highest' : 'lowest') + ' ' + header + ' = ' +
-				fmtNum(best.value) + ' (' + table.rows[best.row][0] + ')';
-		}
-		if (q.indexOf('sort') !== -1 || q.indexOf('rank') !== -1) {
-			var ranked = nums.slice().sort(function (a, b) { return b.value - a.value; });
-			return ranked.map(function (entry, i) {
-				return (i + 1) + '. ' + table.rows[entry.row][0] + ' — ' + fmtNum(entry.value);
-			}).join('\n');
-		}
+		/* Filtered count: "count where score > 80". */
 		if (q.indexOf('count') !== -1 || q.indexOf('how many') !== -1) {
-			return nums.length + ' numeric values in ' + header;
+			var ops = ['>=', '<=', '>', '<', '='];
+			for (var oi = 0; oi < ops.length; oi++) {
+				var op = ops[oi];
+				var pos = q.indexOf(op);
+				if (pos === -1) continue;
+				var target = parseRustF64(q.slice(pos + op.length).trim());
+				if (target === null) continue;
+				var count = nums.filter(function (entry) {
+					var v = entry.value;
+					return op === '>=' ? v >= target : op === '<=' ? v <= target
+						: op === '>' ? v > target : op === '<' ? v < target
+						: Math.abs(v - target) < 1e-9;
+				}).length;
+				return count + ' of ' + table.rows.length + ' rows have ' +
+					header + ' ' + op + ' ' + mmFmtNum(target);
+			}
 		}
-		// Lookup: row key mentioned + column -> cell.
-		for (var r2 = 0; r2 < table.rows.length; r2++) {
-			var key2 = String(table.rows[r2][0] || '').toLowerCase();
-			if (key2 && q.indexOf(key2) !== -1) {
-				return header + ' for ' + table.rows[r2][0] + ' = ' + table.rows[r2][col];
+		if (nums.length > 0) {
+			var values = nums.map(function (e) { return e.value; });
+			var sum = values.reduce(function (a, b) { return a + b; }, 0);
+			if (q.indexOf('sum') !== -1 || q.indexOf('total') !== -1) {
+				return 'sum of ' + header + ' = ' + mmFmtNum(sum);
+			}
+			if (q.indexOf('average') !== -1 || q.indexOf('mean') !== -1) {
+				return 'average ' + header + ' = ' +
+					mmFmtNum(sum / values.length);
+			}
+			if (q.indexOf('median') !== -1) {
+				var sorted = values.slice().sort(function (a, b) { return a - b; });
+				return 'median ' + header + ' = ' + mmFmtNum(medianSorted(sorted));
+			}
+			var wantsMax = q.indexOf('max') !== -1 ||
+				q.indexOf('highest') !== -1 || q.indexOf('largest') !== -1 ||
+				q.indexOf('most') !== -1 || q.indexOf('top') !== -1;
+			var wantsMin = q.indexOf('min') !== -1 ||
+				q.indexOf('lowest') !== -1 || q.indexOf('smallest') !== -1 ||
+				q.indexOf('least') !== -1;
+			if (q.indexOf('sort') !== -1 || q.indexOf('rank') !== -1) {
+				var ranked = nums.slice().sort(function (a, b) {
+					return b.value - a.value;
+				});
+				var list = ranked.slice(0, 10).map(function (entry) {
+					return table.rows[entry.row][0] + ' (' +
+						mmFmtNum(entry.value) + ')';
+				}).join(', ');
+				return 'ranked by ' + header + ' descending: ' + list;
+			}
+			if (wantsMax || wantsMin) {
+				/* Rust max_by: last maximum wins; min_by: first minimum. */
+				var best = nums[0];
+				nums.forEach(function (entry) {
+					if (wantsMax ? entry.value >= best.value
+						: entry.value < best.value) best = entry;
+				});
+				if (q.indexOf('which') !== -1 || q.indexOf('who') !== -1 ||
+					q.indexOf('what row') !== -1) {
+					return table.rows[best.row][0] + ' has the ' +
+						(wantsMax ? 'highest' : 'lowest') + ' ' + header +
+						': ' + mmFmtNum(best.value);
+				}
+				return (wantsMax ? 'maximum' : 'minimum') + ' ' + header +
+					' = ' + mmFmtNum(best.value) + ' (' +
+					table.rows[best.row][0] + ')';
+			}
+		}
+		if (q.indexOf('list') !== -1) {
+			var listed = table.rows.slice(0, 50).map(function (r) {
+				return r[col];
+			}).join(', ');
+			return header + ': ' + listed;
+		}
+		/* Lookup: "what is the score for Alice" / "score of Alice". */
+		var markers = [' for ', ' of ', ' where '];
+		for (var mi = 0; mi < markers.length; mi++) {
+			var marker = markers[mi];
+			var mpos = q.lastIndexOf(marker);
+			if (mpos === -1) continue;
+			var key = q.slice(mpos + marker.length).trim();
+			if (byteLen(key) < 2) continue;
+			for (var r = 0; r < table.rows.length; r++) {
+				var row = table.rows[r];
+				for (var ci = 0; ci < row.length; ci++) {
+					if (ci !== col && row[ci].toLowerCase() === key) {
+						return header + ' for ' + row[ci] + ' = ' + row[col];
+					}
+				}
+			}
+			/* key=value form against any column. */
+			var eq = key.indexOf('=');
+			if (eq !== -1) {
+				var k = key.slice(0, eq).trim();
+				var v2 = key.slice(eq + 1).trim();
+				var kcol = -1;
+				table.headers.forEach(function (hd, hi) {
+					if (kcol === -1 && hd.toLowerCase() === k) kcol = hi;
+				});
+				if (kcol !== -1) {
+					for (var r2 = 0; r2 < table.rows.length; r2++) {
+						if (table.rows[r2][kcol].toLowerCase() === v2) {
+							return header + ' where ' + table.headers[kcol] +
+								' = ' + table.rows[r2][kcol] + ' is ' +
+								table.rows[r2][col];
+						}
+					}
+				}
 			}
 		}
 		return null;
 	}
+	/** Rust table_profile text verbatim. */
 	function tableProfile(table) {
-		return table.headers.map(function (header, col) {
-			var nums = numericColumn(table, col);
+		var parts = [table.rows.length + ' rows x ' + table.headers.length +
+			' columns (' + table.headers.join(', ') + ')'];
+		table.headers.forEach(function (header, col) {
+			var nums = numericColumn(table, col).map(function (e) {
+				return e.value;
+			});
 			var missing = table.rows.filter(function (row) {
-				return !String(row[col] || '').trim();
+				return !(row[col] || '').trim();
 			}).length;
-			if (nums.length && nums.length >= table.rows.length - missing) {
-				var values = nums.map(function (e) { return e.value; });
-				return header + ': numeric, min ' + fmtNum(Math.min.apply(null, values)) +
-					', max ' + fmtNum(Math.max.apply(null, values)) +
-					', mean ' + fmtNum(mean(values)) + ', ' + missing + ' missing';
+			if (nums.length * 2 >= table.rows.length && nums.length > 0) {
+				var mean = nums.reduce(function (s, v) { return s + v; }, 0) /
+					nums.length;
+				parts.push(header + ': numeric, min ' +
+					mmFmtNum(Math.min.apply(null, nums)) + ', max ' +
+					mmFmtNum(Math.max.apply(null, nums)) + ', mean ' +
+					mmFmtNum(mean) + ', ' + missing + ' missing');
+			} else {
+				var distinct = new Set(table.rows.map(function (row) {
+					return row[col];
+				})).size;
+				parts.push(header + ': text, ' + distinct + ' distinct, ' +
+					missing + ' missing');
 			}
-			return header + ': text, ' +
-				new Set(table.rows.map(function (r) { return r[col]; })).size +
-				' distinct, ' + missing + ' missing';
-		}).join('\n');
+		});
+		return parts.join('; ');
 	}
 	/** Extract a labelled numeric series from ASCII bars, SVG rects, or
 	 * a two-column table. [{label, value}] or null. */
@@ -7794,9 +8046,9 @@
 	};
 
 	/* ------------------------------------------ jepa.rs + jepa_bridge.rs
-	 * CPU latent-prediction math + bounded in-browser predictor
-	 * training on knowledge-pack chunks (deterministic seed, capped
-	 * updates/batch). */
+	 * CPU latent-prediction math + caller-driven in-browser predictor
+	 * training on knowledge-pack chunks (deterministic seed, uncapped
+	 * updates/batch/pairs; async chunked form yields to the UI). */
 	function BridgeRng(seed) {
 		this.state = (BigInt(seed == null ? 0 : seed) ^ 0x9e3779b97f4a7c15n) & MASK64;
 	}
@@ -7893,11 +8145,17 @@
 		}
 		return { penalty: pen, codeStd: stdSum / dim };
 	}
-	function trainPredictorPairs(ctxs, tgts, updates, batch, lr, seed) {
+	/* Resumable JEPA pair trainer: run(n) performs the next n SGD
+	 * updates with the identical math/RNG sequence trainPredictorPairs
+	 * always had, so chunked async training (below) is bit-identical
+	 * to one sync run of the same total. Caller-driven counts, as in
+	 * Rust train_predictor_pairs — no caps here. */
+	function createPredictorPairTrainer(ctxs, tgts, batch, lr, seed) {
 		var dim = ctxs[0].length;
 		var pred = new JepaPredictor(dim, dim * 2, BigInt(seed) ^ 0x50414952n);
 		var rng = new SplitmixRng(seed);
-		var first = NaN, last = 0;
+		var first = NaN, last = 0, stepCount = 0;
+		function run(updates) {
 		for (var step = 0; step < updates; step++) {
 			var gW1 = new Array(pred.w1.length).fill(0);
 			var gB1 = new Array(pred.b1.length).fill(0);
@@ -7932,14 +8190,28 @@
 					for (var k3 = 0; k3 < dim; k3++) gW1[j2 * dim + k3] += dh * ctx[k3];
 				}
 			}
-			if (step === 0) first = energy;
+			if (stepCount === 0) first = energy;
 			last = energy;
+			stepCount++;
 			pred.w1 = pred.w1.map(function (v, idx) { return v - lr * gW1[idx]; });
 			pred.b1 = pred.b1.map(function (v, idx) { return v - lr * gB1[idx]; });
 			pred.w2 = pred.w2.map(function (v, idx) { return v - lr * gW2[idx]; });
 			pred.b2 = pred.b2.map(function (v, idx) { return v - lr * gB2[idx]; });
 		}
-		return { predictor: pred, initialEnergy: first, finalEnergy: last };
+		}
+		return {
+			predictor: pred,
+			run: run,
+			stepsCompleted: function () { return stepCount; },
+			result: function () {
+				return { predictor: pred, initialEnergy: first, finalEnergy: last };
+			},
+		};
+	}
+	function trainPredictorPairs(ctxs, tgts, updates, batch, lr, seed) {
+		var trainer = createPredictorPairTrainer(ctxs, tgts, batch, lr, seed);
+		trainer.run(updates);
+		return trainer.result();
 	}
 	function trainResidualPredictor(ctxs, prevs, tgts, updates, batch, lr, seed) {
 		var deltas = prevs.map(function (prev, i) {
@@ -8495,34 +8767,154 @@
 		this.predictor.trainBatch(ctx, next, lr, null);
 		return { energy: energy, detected: detected };
 	};
-	/** Bounded in-browser JEPA predictor training on knowledge-pack
-	 * chunks: embed consecutive chunks (core bundle, DIM=32), train
-	 * ctx=chunk i -> tgt=chunk i+1. Caps: updates <= 2000, batch <= 32,
-	 * pairs <= 4096. Deterministic for a given seed + chunk order. */
-	function trainJepaOnKnowledgePack(chunks, opts) {
+	/** Caller-driven JEPA predictor training on knowledge-pack chunks:
+	 * embed consecutive chunks (core bundle, DIM=32), train ctx=chunk i
+	 * -> tgt=chunk i+1. NO invented caps (the old updates<=2000 /
+	 * batch<=32 / pairs<=4096 clamps are gone): Rust
+	 * train_predictor_pairs is caller-driven, so updates/batch/pairs
+	 * are exactly what the caller asks for. Deterministic for a given
+	 * seed + chunk order. This sync form runs to completion — for
+	 * large runs use trainJepaOnKnowledgePackAsync, which chunks the
+	 * same math across macrotasks with progress + cancellation so the
+	 * UI never freezes. Invalid counts throw instead of clamping. */
+	function jepaTrainOpts(opts) {
 		opts = opts || {};
-		var updates = clamp(opts.updates == null ? 200 : opts.updates, 1, 2000);
-		var batch = clamp(opts.batch == null ? 16 : opts.batch, 1, 32);
+		var updates = opts.updates == null ? 200 : opts.updates;
+		var batch = opts.batch == null ? 16 : opts.batch;
 		var lr = opts.lr == null ? 0.05 : opts.lr;
 		var seed = opts.seed == null ? 42 : opts.seed;
-		var texts = (chunks || []).map(function (chunk) {
+		if (!Number.isInteger(updates) || updates < 0) {
+			throw new Error('JEPA updates must be a non-negative integer ' +
+				'(caller-driven, uncapped); got ' + updates + '.');
+		}
+		if (!Number.isInteger(batch) || batch < 1) {
+			throw new Error('JEPA batch must be a positive integer ' +
+				'(caller-driven, uncapped); got ' + batch + '.');
+		}
+		if (typeof lr !== 'number' || !isFinite(lr)) {
+			throw new Error('JEPA lr must be a finite number; got ' + lr + '.');
+		}
+		return { updates: updates, batch: batch, lr: lr, seed: seed };
+	}
+	function jepaChunkTexts(chunks) {
+		return (chunks || []).map(function (chunk) {
 			return typeof chunk === 'string' ? chunk
 				: ((chunk.title || '') + ' ' + (chunk.text || '')).trim();
-		}).filter(Boolean).slice(0, 4097);
-		if (texts.length < 2) return null;
-		var embeddings = texts.map(function (text) { return bundle32(text); });
-		var ctxs = embeddings.slice(0, -1);
-		var tgts = embeddings.slice(1);
-		var result = trainPredictorPairs(ctxs, tgts, updates, batch, lr, seed);
-		return {
+		}).filter(Boolean);
+	}
+	function jepaTrainResult(trainer, cfg, pairs, extra) {
+		var result = trainer.result();
+		return Object.assign({
 			predictor: result.predictor,
 			initialEnergy: result.initialEnergy,
 			finalEnergy: result.finalEnergy,
-			updates: updates, batch: batch, pairs: ctxs.length, seed: seed,
+			updates: cfg.updates,
+			updatesCompleted: trainer.stepsCompleted(),
+			batch: cfg.batch, pairs: pairs, seed: cfg.seed,
+			cancelled: false,
 			energy: function (queryText, nextText) {
-				return result.predictor.energy(bundle32(queryText), bundle32(nextText));
+				return result.predictor.energy(
+					bundle32(queryText), bundle32(nextText));
 			},
+		}, extra || {});
+	}
+	function trainJepaOnKnowledgePack(chunks, opts) {
+		var cfg = jepaTrainOpts(opts);
+		var texts = jepaChunkTexts(chunks);
+		if (texts.length < 2) return null;
+		var embeddings = texts.map(function (text) { return bundle32(text); });
+		var trainer = createPredictorPairTrainer(
+			embeddings.slice(0, -1), embeddings.slice(1),
+			cfg.batch, cfg.lr, cfg.seed);
+		trainer.run(cfg.updates);
+		return jepaTrainResult(trainer, cfg, texts.length - 1);
+	}
+	/** Chunked async form: identical math/RNG sequence to the sync
+	 * form, but embedding and training run in time-sliced chunks
+	 * (opts.chunkMs, default 12ms of work per macrotask;
+	 * opts.yieldFn overrides the scheduler) with opts.onProgress
+	 * ({phase:'embed'|'train', done, total, finalEnergy}) and
+	 * cancellation via opts.signal (AbortSignal) or
+	 * opts.cancelToken ({cancelled:true}). Cancellation resolves
+	 * with the partial result (cancelled:true, updatesCompleted <
+	 * updates) instead of discarding the predictor. Uncapped:
+	 * updates/batch/pairs are the caller's, however large. */
+	function trainJepaOnKnowledgePackAsync(chunks, opts) {
+		opts = opts || {};
+		var cfg;
+		try { cfg = jepaTrainOpts(opts); }
+		catch (e) { return Promise.reject(e); }
+		var texts = jepaChunkTexts(chunks);
+		if (texts.length < 2) return Promise.resolve(null);
+		var chunkMs = opts.chunkMs == null ? 12 : opts.chunkMs;
+		var yieldFn = opts.yieldFn || function () {
+			return new Promise(function (resolve) { setTimeout(resolve, 0); });
 		};
+		function cancelled() {
+			return !!((opts.signal && opts.signal.aborted) ||
+				(opts.cancelToken && opts.cancelToken.cancelled));
+		}
+		function progress(phase, done, total, trainer) {
+			if (opts.onProgress) {
+				opts.onProgress({
+					phase: phase, done: done, total: total,
+					finalEnergy: trainer ? trainer.result().finalEnergy : null,
+				});
+			}
+		}
+		var embeddings = new Array(texts.length);
+		var embedIndex = 0;
+		function embedChunk() {
+			var start = Date.now();
+			while (embedIndex < texts.length) {
+				embeddings[embedIndex] = bundle32(texts[embedIndex]);
+				embedIndex++;
+				if (embedIndex % 64 === 0 && Date.now() - start >= chunkMs) break;
+			}
+			progress('embed', embedIndex, texts.length, null);
+			if (embedIndex < texts.length && !cancelled()) {
+				return yieldFn().then(embedChunk);
+			}
+			return null;
+		}
+		return Promise.resolve().then(embedChunk).then(function () {
+			if (embedIndex < 2) {
+				return {
+					predictor: null, initialEnergy: NaN, finalEnergy: 0,
+					updates: cfg.updates, updatesCompleted: 0,
+					batch: cfg.batch, pairs: 0, seed: cfg.seed,
+					cancelled: true, energy: null,
+				};
+			}
+			var trainer = createPredictorPairTrainer(
+				embeddings.slice(0, Math.max(embedIndex - 1, 0)),
+				embeddings.slice(1, embedIndex),
+				cfg.batch, cfg.lr, cfg.seed);
+			var pairs = Math.max(embedIndex - 1, 0);
+			if (pairs < 1) {
+				return jepaTrainResult(trainer, cfg, pairs, { cancelled: true });
+			}
+			function trainChunk() {
+				var start = Date.now();
+				/* At least one update per chunk so progress/cancel
+				 * always advance even with a huge batch. */
+				do {
+					if (trainer.stepsCompleted() >= cfg.updates) break;
+					trainer.run(1);
+				} while (Date.now() - start < chunkMs && !cancelled());
+				progress('train', trainer.stepsCompleted(), cfg.updates, trainer);
+				if (trainer.stepsCompleted() < cfg.updates && !cancelled()) {
+					return yieldFn().then(trainChunk);
+				}
+				return null;
+			}
+			return Promise.resolve().then(trainChunk).then(function () {
+				return jepaTrainResult(trainer, cfg, pairs, {
+					cancelled: cancelled() &&
+						trainer.stepsCompleted() < cfg.updates,
+				});
+			});
+		});
 	}
 
 	/* ---------------- mixer backward passes ----------------
@@ -10582,13 +10974,12 @@
 		}
 	}
 
-	/* ---- pseudo_multimodal.rs decode_image (PNM/BMP) ----
+	/* ---- pseudo_multimodal.rs decode_image (PNM/BMP/PNG) ----
 	 * Pure JS bytes -> {width, height, rgb:[[r,g,b],...]} row-major,
 	 * the shape imageStats/ocrLite/analyzeFrames already consume.
-	 * PNG/JPEG byte decoding and file: payloads stay host/browser
-	 * seams (createImageBitmap / file picker) and decline here —
-	 * static hosting has no filesystem and this module ships no
-	 * PNG/JPEG codec. Caps mirror the Rust constants. */
+	 * JPEG byte decoding and file: payloads stay host/browser
+	 * seams and decline here (async-only browser JPEG; no fs on
+	 * static hosting). Caps mirror the Rust constants. */
 	var MM_MAX_PAYLOAD = 8 * 1024 * 1024;
 	var MM_MAX_PIXELS = 4000000, MM_MAX_SIDE = 4096;
 	function mmToBytes(input) {
@@ -10703,8 +11094,292 @@
 		}
 		return { width: w, height: h, rgb: rgb };
 	}
+	/* Full PNG decoder (the Rust path is image_input::decode_image_
+	 * bytes via the `image` crate, PNG/JPEG/BMP; this is the PNG
+	 * half in pure JS): DEFLATE inflate, all color types
+	 * (0/2/3/4/6), bit depths 1/2/4/8/16, Adam7 interlace, CRC
+	 * checked, alpha dropped exactly as to_rgb8 does. JPEG stays a
+	 * host seam: browsers expose JPEG decoding only asynchronously
+	 * (createImageBitmap/Image decode), and this API is synchronous. */
+	function inflateBytes(data, maxOut) {
+		var pos = 0, bitBuf = 0, bitCnt = 0;
+		var out = [];
+		function bits(n) {
+			while (bitCnt < n) {
+				if (pos >= data.length) throw new Error('inflate eof');
+				bitBuf |= data[pos++] << bitCnt;
+				bitCnt += 8;
+			}
+			var v = bitBuf & ((1 << n) - 1);
+			bitBuf >>>= n; bitCnt -= n;
+			return v;
+		}
+		function huffman(lengths) {
+			var maxBits = Math.max.apply(null, lengths.concat([0]));
+			var blCount = new Array(maxBits + 1).fill(0);
+			lengths.forEach(function (l) { if (l) blCount[l]++; });
+			var code = 0, nextCode = new Array(maxBits + 1).fill(0);
+			for (var b = 1; b <= maxBits; b++) {
+				code = (code + blCount[b - 1]) << 1;
+				nextCode[b] = code;
+			}
+			var table = {};
+			lengths.forEach(function (l, sym) {
+				if (l) table[l + ':' + (nextCode[l]++)] = sym;
+			});
+			return { table: table, maxBits: maxBits };
+		}
+		function decode(huff) {
+			var code = 0;
+			for (var len = 1; len <= huff.maxBits; len++) {
+				code = (code << 1) | bits(1);
+				var sym = huff.table[len + ':' + code];
+				if (sym !== undefined) return sym;
+			}
+			throw new Error('inflate bad code');
+		}
+		var LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23,
+			27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+		var LEN_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+			3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+		var DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97,
+			129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097,
+			6145, 8193, 12289, 16385, 24577];
+		var DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+			7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+		for (;;) {
+			var finalBlock = bits(1);
+			var type = bits(2);
+			if (type === 0) {
+				bitBuf = 0; bitCnt = 0;
+				if (pos + 4 > data.length) return null;
+				var len0 = data[pos] | (data[pos + 1] << 8);
+				var nlen = data[pos + 2] | (data[pos + 3] << 8);
+				pos += 4;
+				if (len0 !== (nlen ^ 0xffff) || pos + len0 > data.length) {
+					return null;
+				}
+				for (var i = 0; i < len0; i++) out.push(data[pos++]);
+			} else if (type === 1 || type === 2) {
+				var litLengths, distLengths;
+				if (type === 1) {
+					litLengths = [];
+					for (var a = 0; a < 288; a++) {
+						litLengths.push(a < 144 ? 8 : a < 256 ? 9
+							: a < 280 ? 7 : 8);
+					}
+					distLengths = new Array(32).fill(5);
+				} else {
+					var hlit = bits(5) + 257;
+					var hdist = bits(5) + 1;
+					var hclen = bits(4) + 4;
+					var order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4,
+						12, 3, 13, 2, 14, 1, 15];
+					var codeLengths = new Array(19).fill(0);
+					for (var c = 0; c < hclen; c++) {
+						codeLengths[order[c]] = bits(3);
+					}
+					var codeHuff = huffman(codeLengths);
+					var all = [];
+					while (all.length < hlit + hdist) {
+						var sym = decode(codeHuff);
+						if (sym < 16) all.push(sym);
+						else if (sym === 16) {
+							if (!all.length) return null;
+							var prev = all[all.length - 1];
+							var rep = 3 + bits(2);
+							for (var r = 0; r < rep; r++) all.push(prev);
+						} else if (sym === 17) {
+							var rep17 = 3 + bits(3);
+							for (var r17 = 0; r17 < rep17; r17++) all.push(0);
+						} else {
+							var rep18 = 11 + bits(7);
+							for (var r18 = 0; r18 < rep18; r18++) all.push(0);
+						}
+					}
+					if (all.length !== hlit + hdist) return null;
+					litLengths = all.slice(0, hlit);
+					distLengths = all.slice(hlit);
+				}
+				var litHuff = huffman(litLengths);
+				var distHuff = huffman(distLengths);
+				for (;;) {
+					var symbol = decode(litHuff);
+					if (symbol < 256) {
+						out.push(symbol);
+					} else if (symbol === 256) break;
+					else {
+						var li = symbol - 257;
+						if (li >= LEN_BASE.length) return null;
+						var length = LEN_BASE[li] + bits(LEN_EXTRA[li]);
+						var dsym = decode(distHuff);
+						if (dsym >= DIST_BASE.length) return null;
+						var dist = DIST_BASE[dsym] + bits(DIST_EXTRA[dsym]);
+						if (dist > out.length) return null;
+						for (var k = 0; k < length; k++) {
+							out.push(out[out.length - dist]);
+						}
+					}
+					if (out.length > maxOut) return null;
+				}
+			} else return null;
+			if (out.length > maxOut) return null;
+			if (finalBlock) break;
+		}
+		return Uint8Array.from(out);
+	}
+	function decodePng(input) {
+		var bytes = mmToBytes(input);
+		if (!bytes || bytes.length < 8) return null;
+		var sig = [137, 80, 78, 71, 13, 10, 26, 10];
+		for (var s = 0; s < 8; s++) if (bytes[s] !== sig[s]) return null;
+		var pos = 8, ihdr = null, palette = null, idat = [], seenIend = false;
+		while (pos + 8 <= bytes.length) {
+			var chunkLen = ((bytes[pos] << 24) | (bytes[pos + 1] << 16) |
+				(bytes[pos + 2] << 8) | bytes[pos + 3]) >>> 0;
+			var type = String.fromCharCode(bytes[pos + 4], bytes[pos + 5],
+				bytes[pos + 6], bytes[pos + 7]);
+			if (pos + 12 + chunkLen > bytes.length) return null;
+			var dataStart = pos + 8;
+			var crcExpected = ((bytes[dataStart + chunkLen] << 24) |
+				(bytes[dataStart + chunkLen + 1] << 16) |
+				(bytes[dataStart + chunkLen + 2] << 8) |
+				bytes[dataStart + chunkLen + 3]) >>> 0;
+			if (crc32(bytes.subarray(pos + 4, dataStart + chunkLen)) !==
+				crcExpected) return null;
+			var chunk = bytes.subarray(dataStart, dataStart + chunkLen);
+			if (type === 'IHDR') {
+				if (ihdr || chunkLen !== 13) return null;
+				ihdr = {
+					width: ((chunk[0] << 24) | (chunk[1] << 16) |
+						(chunk[2] << 8) | chunk[3]) >>> 0,
+					height: ((chunk[4] << 24) | (chunk[5] << 16) |
+						(chunk[6] << 8) | chunk[7]) >>> 0,
+					bitDepth: chunk[8], colorType: chunk[9],
+					compression: chunk[10], filter: chunk[11],
+					interlace: chunk[12],
+				};
+			} else if (type === 'PLTE') {
+				if (chunkLen % 3 !== 0) return null;
+				palette = chunk;
+			} else if (type === 'IDAT') {
+				idat.push(chunk);
+			} else if (type === 'IEND') {
+				seenIend = true;
+				break;
+			}
+			pos = dataStart + chunkLen + 4;
+		}
+		if (!ihdr || !seenIend || !idat.length) return null;
+		var w = ihdr.width, h = ihdr.height;
+		if (!mmDimsOk(w, h)) return null;
+		if (ihdr.compression !== 0 || ihdr.filter !== 0 ||
+			(ihdr.interlace !== 0 && ihdr.interlace !== 1)) return null;
+		var channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[ihdr.colorType];
+		if (!channels) return null;
+		var validDepths = ihdr.colorType === 3 ? [1, 2, 4, 8]
+			: ihdr.colorType === 0 ? [1, 2, 4, 8, 16] : [8, 16];
+		if (validDepths.indexOf(ihdr.bitDepth) === -1) return null;
+		if (ihdr.colorType === 3 && !palette) return null;
+		var compressed = [];
+		idat.forEach(function (part) {
+			part.forEach(function (b) { compressed.push(b); });
+		});
+		compressed = Uint8Array.from(compressed);
+		/* zlib header: CMF/FLG check bits, deflate, no preset dict. */
+		if (compressed.length < 2 ||
+			((compressed[0] << 8) | compressed[1]) % 31 !== 0 ||
+			(compressed[0] & 15) !== 8 || (compressed[1] & 32)) return null;
+		var bitsPerPixel = channels * ihdr.bitDepth;
+		var passes = ihdr.interlace === 1
+			? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4],
+				[0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]
+			: [[0, 0, 1, 1]];
+		var expected = 0;
+		var passDims = passes.map(function (pass) {
+			var pw = Math.max(0, Math.ceil((w - pass[0]) / pass[2]));
+			var ph = Math.max(0, Math.ceil((h - pass[1]) / pass[3]));
+			var rowBytes = Math.ceil(pw * bitsPerPixel / 8);
+			expected += ph * (1 + rowBytes);
+			return { pw: pw, ph: ph, rowBytes: rowBytes };
+		});
+		var raw;
+		try {
+			raw = inflateBytes(compressed.subarray(2), expected);
+		} catch (e) { return null; }
+		if (!raw || raw.length < expected) return null;
+		var rgb = new Array(w * h);
+		var offset = 0;
+		var filterBpp = Math.max(1, Math.ceil(bitsPerPixel / 8));
+		for (var pi = 0; pi < passes.length; pi++) {
+			var pass = passes[pi], dims = passDims[pi];
+			var prevRow = new Uint8Array(dims.rowBytes);
+			for (var py = 0; py < dims.ph; py++) {
+				var filterType = raw[offset++];
+				var row = raw.slice(offset, offset + dims.rowBytes);
+				offset += dims.rowBytes;
+				for (var i = 0; i < dims.rowBytes; i++) {
+					var left = i >= filterBpp ? row[i - filterBpp] : 0;
+					var up = prevRow[i];
+					var upLeft = i >= filterBpp ? prevRow[i - filterBpp] : 0;
+					var recon;
+					if (filterType === 0) recon = row[i];
+					else if (filterType === 1) recon = row[i] + left;
+					else if (filterType === 2) recon = row[i] + up;
+					else if (filterType === 3) {
+						recon = row[i] + Math.floor((left + up) / 2);
+					} else if (filterType === 4) {
+						var p = left + up - upLeft;
+						var pa = Math.abs(p - left), pb = Math.abs(p - up);
+						var pc = Math.abs(p - upLeft);
+						var pred = pa <= pb && pa <= pc ? left
+							: pb <= pc ? up : upLeft;
+						recon = row[i] + pred;
+					} else return null;
+					row[i] = recon & 255;
+				}
+				prevRow = row;
+				for (var px = 0; px < dims.pw; px++) {
+					var samples = [];
+					for (var ch = 0; ch < channels; ch++) {
+						var bitPos = (px * channels + ch) * ihdr.bitDepth;
+						var bytePos = Math.floor(bitPos / 8);
+						var value;
+						if (ihdr.bitDepth === 16) {
+							value = row[bytePos]; /* high byte, as to_rgb8 */
+						} else if (ihdr.bitDepth === 8) {
+							value = row[bytePos];
+						} else {
+							var shift = 8 - ihdr.bitDepth - (bitPos % 8);
+							value = (row[bytePos] >> shift) &
+								((1 << ihdr.bitDepth) - 1);
+							if (ihdr.colorType === 0) {
+								value = Math.round(value * 255 /
+									((1 << ihdr.bitDepth) - 1));
+							}
+						}
+						samples.push(value);
+					}
+					var outPx;
+					if (ihdr.colorType === 0 || ihdr.colorType === 4) {
+						outPx = [samples[0], samples[0], samples[0]];
+					} else if (ihdr.colorType === 3) {
+						var palOff = samples[0] * 3;
+						if (palOff + 2 >= palette.length) return null;
+						outPx = [palette[palOff], palette[palOff + 1],
+							palette[palOff + 2]];
+					} else outPx = [samples[0], samples[1], samples[2]];
+					var outX = pass[0] + px * pass[2];
+					var outY = pass[1] + py * pass[3];
+					rgb[outY * w + outX] = outPx;
+				}
+			}
+		}
+		return { width: w, height: h, rgb: rgb };
+	}
 	/* decodeImage(bytes): P2/P3/P5/P6 + BMP (24/32/8bpp,
-	 * uncompressed). Anything else (PNG/JPEG/...) declines. */
+	 * uncompressed) + PNG (full decoder above). JPEG declines:
+	 * browser JPEG decoding is async-only, this API is sync. */
 	function decodeImage(input) {
 		var bytes = mmToBytes(input);
 		if (!bytes || bytes.length > MM_MAX_PAYLOAD || bytes.length < 2)
@@ -10712,61 +11387,90 @@
 		var magic = String.fromCharCode(bytes[0], bytes[1]);
 		if (magic === 'P2' || magic === 'P3' || magic === 'P5' ||
 			magic === 'P6') return decodePnm(bytes);
-		if (magic === 'BM') return decodeBmp(bytes);
+		if (magic === 'BM') {
+			var bmp = decodeBmp(bytes);
+			if (bmp) return bmp;
+		}
+		if (bytes[0] === 137 && bytes[1] === 80) return decodePng(bytes);
 		return null;
 	}
 	var MM_B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 	function mmBase64Decode(text) {
-		var clean = String(text).replace(/\s+/g, '');
+		/* core_multimodal::base64_decode verbatim: ASCII whitespace
+		 * stripped, strict padding shape, non-zero unused bits in a
+		 * trailing partial group rejected. */
+		var clean = String(text).replace(/[\t\n\v\f\r ]+/g, '');
 		if (!clean || clean.length % 4 === 1) return null;
-		var pad = 0;
-		if (clean.endsWith('==')) pad = 2;
-		else if (clean.endsWith('=')) pad = 1;
-		var body = pad ? clean.slice(0, -pad) : clean;
-		if (body.indexOf('=') >= 0) return null;
-		var outLen = Math.floor((body.length + pad) * 3 / 4) - pad;
-		if (outLen < 0 || outLen > MM_MAX_PAYLOAD) return null;
-		var out = new Uint8Array(outLen), acc = 0, bits = 0, oi = 0;
+		var padStart = clean.indexOf('=');
+		var dataLen = padStart === -1 ? clean.length : padStart;
+		var pad = clean.length - dataLen;
+		if (pad > 0 && (clean.length % 4 !== 0 || pad > 2 ||
+			(dataLen % 4 !== 2 && dataLen % 4 !== 3) ||
+			!/^=+$/.test(clean.slice(dataLen)))) return null;
+		var remainder = dataLen % 4;
+		if ((pad === 1 && remainder !== 3) ||
+			(pad === 2 && remainder !== 2)) return null;
+		var body = clean.slice(0, dataLen);
+		var values = [];
 		for (var i = 0; i < body.length; i++) {
 			var v = MM_B64.indexOf(body[i]);
 			if (v < 0) return null;
+			values.push(v);
+		}
+		if (values.length > 0 &&
+			((remainder === 2 && (values[values.length - 1] & 0x0f) !== 0) ||
+			(remainder === 3 && (values[values.length - 1] & 0x03) !== 0))) {
+			return null;
+		}
+		var outLen = Math.floor(dataLen * 6 / 8);
+		if (outLen > MM_MAX_PAYLOAD) return null;
+		var out = new Uint8Array(outLen), acc = 0, bits = 0, oi = 0;
+		values.forEach(function (v) {
 			acc = (acc << 6) | v; bits += 6;
 			if (bits >= 8) {
 				bits -= 8;
 				if (oi < outLen) out[oi++] = (acc >> bits) & 255;
 			}
-		}
+		});
 		return oi === outLen ? out : null;
 	}
-	/* Rust decode_payload minus file: (static hosting: no fs). */
+	/* Rust decode_payload minus file: (static hosting: no fs; the
+	 * Rust code itself also refuses file: in prompt text). */
 	function mmDecodePayload(payload) {
 		var text = String(payload == null ? '' : payload).trim();
-		if (!text || text.length > MM_MAX_PAYLOAD * 2) return null;
 		if (/^file:/i.test(text)) return null;
+		var b64 = text;
 		if (/^data:/i.test(text)) {
-			var marker = text.toLowerCase().indexOf(';base64,');
+			var marker = text.indexOf(';base64,');
 			if (marker < 0) return null;
-			text = text.slice(marker + ';base64,'.length);
+			b64 = text.slice(marker + ';base64,'.length);
 		}
-		return mmBase64Decode(text);
+		b64 = b64.trim();
+		/* Reject before decoding, as Rust: encoded longer than the
+		 * decoded cap can never be accepted. */
+		if (byteLen(b64) > Math.floor(MM_MAX_PAYLOAD / 3) * 4 + 4) return null;
+		var bytes = mmBase64Decode(b64);
+		if (!bytes || bytes.length === 0 || bytes.length > MM_MAX_PAYLOAD) {
+			return null;
+		}
+		return bytes;
 	}
 	/* Rust decode_text_payload minus file:. */
 	function mmDecodeTextPayload(payload) {
 		var text = String(payload == null ? '' : payload).trim();
 		if (/^file:/i.test(text)) return null;
-		if (text.length > 40 && !/[\n,|]/.test(text)) {
-			var bytes = mmBase64Decode(text);
+		if (text.indexOf('\n') === -1 && text.indexOf(',') === -1 &&
+			text.indexOf('|') === -1 && byteLen(text) > 40) {
+			var bytes = mmDecodePayload(text);
 			if (bytes) {
 				try {
 					var decoded = new TextDecoder('utf-8',
 						{ fatal: true }).decode(bytes);
-					var printable = 0;
-					for (var i = 0; i < decoded.length; i++) {
-						var code = decoded.charCodeAt(i);
-						if (code === 10 || code >= 32) printable++;
-					}
-					if (decoded.length &&
-						printable / decoded.length >= 0.9) return decoded;
+					var chars = Array.from(decoded);
+					var printable = chars.filter(function (c) {
+						return c === '\n' || !/\p{Cc}/u.test(c);
+					}).length;
+					if (printable * 10 >= chars.length * 9) return decoded;
 				} catch (e) { /* not base64 text: fall through */ }
 			}
 		}
@@ -10774,10 +11478,11 @@
 	}
 	/* Multimodal fmt_num: 4 decimals trimmed (sweep uses 6). */
 	function mmFmtNum(v) {
-		if (!isFinite(v)) return String(v);
+		/* Rust fmt_num: inf/-inf/NaN spellings, {:.4} trimmed. */
+		if (!isFinite(v)) return v > 0 ? 'inf' : v < 0 ? '-inf' : 'NaN';
 		if (Math.abs(v - Math.round(v)) < 1e-9 && Math.abs(v) < 1e15)
 			return String(Math.round(v));
-		return String(parseFloat(v.toFixed(4)));
+		return v.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
 	}
 	function mmNoteName(freq) {
 		if (!(freq > 0)) return '?';
@@ -10834,13 +11539,16 @@
 		if (!img) return null;
 		var result = ocrLite(img);
 		if (!result) return null;
-		/* JS scoring is CPU dense template matching (no GPU path). */
+		/* JS scoring is CPU dense template matching (identical
+		 * equations to the Rust gpu_pseudo dispatch; backend 'cpu'). */
 		return ans(result.text + '\n(OCR-lite: ' + result.glyphs +
 			' glyph(s), ' + result.lines + ' line(s), mean template score ' +
 			result.meanScore.toFixed(2) +
-			', dense scoring on cpu; 5x7 template matching only — ' +
+			', dense scoring on ' + result.backend +
+			'; 5x7 template matching only — ' +
 			'not a general OCR engine)',
-			clamp(0.55 + 0.42 * result.meanScore, 0, 0.97), 'ocr-lite');
+			Math.fround(clamp(0.55 + 0.42 * result.meanScore, 0, 0.97)),
+			'ocr-lite');
 	}
 	function mmAudioAnswer(payload, transcribe) {
 		var bytes = mmDecodePayload(payload);
@@ -10909,40 +11617,13 @@
 			(slope >= 0 ? '+' : '') + slope.toFixed(1) + '/frame); ' +
 			cuts + '; keyframes: ' + keyframes, 0.92, 'video-analysis');
 	}
-	/* Rust table_profile text (existing tableProfile() keeps its
-	 * own line format; the dispatcher answers with Rust's). */
-	function mmTableProfile(table) {
-		var parts = [table.rows.length + ' rows x ' + table.headers.length +
-			' columns (' + table.headers.join(', ') + ')'];
-		table.headers.forEach(function (header, col) {
-			var missing = table.rows.filter(function (row) {
-				return !(row[col] || '').trim();
-			}).length;
-			var nums = numericColumn(table, col).map(function (e) {
-				return e.value;
-			});
-			if (nums.length && nums.length * 2 >= table.rows.length) {
-				var mean = nums.reduce(function (s, v) { return s + v; }, 0) /
-					nums.length;
-				parts.push(header + ': numeric, min ' +
-					mmFmtNum(Math.min.apply(null, nums)) + ', max ' +
-					mmFmtNum(Math.max.apply(null, nums)) + ', mean ' +
-					mmFmtNum(mean) + ', ' + missing + ' missing');
-			} else {
-				var distinct = new Set(table.rows.map(function (row) {
-					return (row[col] || '').trim();
-				}).filter(Boolean)).size;
-				parts.push(header + ': text, ' + distinct + ' distinct, ' +
-					missing + ' missing');
-			}
-		});
-		return parts.join('; ');
-	}
+	/* Rust table_answer: profile, or "<question> ||| <table>"
+	 * (either order: the side containing newlines is the table). */
 	function mmTableAnswer(payload, profile) {
 		if (profile) {
 			var text = mmDecodeTextPayload(payload);
 			var table = text && parseTable(text);
-			return table ? ans(mmTableProfile(table), 0.98, 'table-qa') : null;
+			return table ? ans(tableProfile(table), 0.98, 'table-qa') : null;
 		}
 		var sep = payload.indexOf('|||');
 		if (sep < 0) return null;
@@ -10953,16 +11634,6 @@
 		var parsed = tableText && parseTable(tableText);
 		if (!parsed) return null;
 		var answer = tableQa(parsed, question);
-		if (!answer && /\blist\b/.test(question.toLowerCase())) {
-			/* Rust table_qa list branch (JS tableQa lacks it). */
-			var col = tableColumnIndex(parsed, question.toLowerCase());
-			if (col !== null && col !== undefined && col >= 0) {
-				answer = parsed.headers[col] + ': ' + parsed.rows
-					.slice(0, 50).map(function (row) {
-						return row[col] || '';
-					}).join(', ');
-			}
-		}
 		return answer ? ans(answer, 0.98, 'table-qa') : null;
 	}
 	function mmChartAnswer(payload) {
@@ -11088,7 +11759,7 @@
 		}).join(' '), 0.85, 'document-qa');
 	}
 	/* multimodalAnswer(q): pseudo_multimodal.rs answer() prefixes,
-	 * in Rust order. file:/PNG/JPEG payloads decline (see above);
+	 * in Rust order. file:/JPEG payloads decline (see above);
 	 * the capability text says so instead of claiming them. */
 	function multimodalAnswer(query) {
 		var q = String(query == null ? '' : query).trim();
@@ -11097,7 +11768,7 @@
 			[['pseudo multimodal:', 'multimodal pseudo:'], function () {
 				return ans('Pseudo multimodal (deterministic, no vision/ASR ' +
 					'model): image stats:/image caption:/image hash: and ocr: ' +
-					'over base64/data-URL PGM/PPM/BMP (PNG/JPEG/file: need a ' +
+					'over base64/data-URL PGM/PPM/BMP/PNG (JPEG/file: need a ' +
 					'host decoder and decline here); audio analyze:/' +
 					'transcribe: over WAV (pitch/VAD/tempo/segments, no ' +
 					'words); video analyze: over |||-separated frames (scene ' +
@@ -11601,7 +12272,7 @@
 		freeFall: freeFall, circularOrbit: circularOrbit,
 		fileMetadataStats: fileMetadataStats,
 		decodeImage: decodeImage, decodePnm: decodePnm,
-		decodeBmp: decodeBmp, multimodalAnswer: multimodalAnswer,
+		decodeBmp: decodeBmp, decodePng: decodePng, multimodalAnswer: multimodalAnswer,
 		/* entity_graph.rs */
 		EntityEventGraph: EntityEventGraph, crc32: crc32,
 		/* pseudo_brain.rs + pseudo_hypernet.rs */
@@ -11636,6 +12307,8 @@
 		MaskedSpanJepa: MaskedSpanJepa, EnergyGate: EnergyGate,
 		alignmentLossGrad: alignmentLossGrad, SwitchDetector: SwitchDetector,
 		trainJepaOnKnowledgePack: trainJepaOnKnowledgePack,
+		trainJepaOnKnowledgePackAsync: trainJepaOnKnowledgePackAsync,
+		createPredictorPairTrainer: createPredictorPairTrainer,
 		/* mixer backward passes */
 		GatedDeltaMixer: GatedDeltaMixer, RosaAdapter: RosaAdapter,
 		rosaIndices: suffixAutomatonIndices,
