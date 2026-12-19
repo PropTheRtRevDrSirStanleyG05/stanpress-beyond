@@ -2171,8 +2171,11 @@
 		});
 		root.appendChild(log);
 		root.appendChild(form);
-		root.appendChild(el('p', 'spai-note',
-			persona.personaName + ' by STANBEYOND · Chimera+Pseudo-AI, client-side · answers cite their sources'));
+		/* Disclosure is fixed: persona settings rename the AI but
+		 * cannot remove who developed it. */
+		root.appendChild(el('p', 'spai-note spai-disclosure',
+			persona.personaName + ' is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute. ' +
+			'Chimera+Pseudo-AI, client-side · answers cite their sources.'));
 		return { log: log, input: input, persona: persona };
 	}
 

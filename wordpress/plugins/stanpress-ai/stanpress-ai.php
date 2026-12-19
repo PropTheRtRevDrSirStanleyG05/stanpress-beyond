@@ -232,7 +232,13 @@ class StanPress_AI {
 			'before'
 		);
 		self::inline_config( 'stanpress-ai' );
-		return '<div data-stanpress-ai-chat></div>';
+		// Fixed disclosure: persona settings rename the AI but cannot
+		// remove who developed it.
+		$persona = self::persona();
+		return '<div data-stanpress-ai-chat></div>'
+			. '<p class="stanpress-ai-disclosure">'
+			. esc_html( $persona['personaName'] )
+			. ' is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.</p>';
 	}
 
 	public static function enqueue_frontend() {

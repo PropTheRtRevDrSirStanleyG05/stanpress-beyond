@@ -1,13 +1,13 @@
 {
   "pass": true,
   "sizes": {
-    "engineBytes": 94918,
+    "engineBytes": 95116,
     "reasonBytes": 65507,
     "moduleBytes": {
       "stanpress-ai-reason.js": 65507,
       "stanpress-ai-kb.js": 142526,
-      "stanpress-ai-fluency.js": 219072,
-      "stanpress-ai-symbolic.js": 259563,
+      "stanpress-ai-fluency.js": 219506,
+      "stanpress-ai-symbolic.js": 259668,
       "stanpress-ai-ml.js": 529334
     },
     "knowledgeBytes": 774,
@@ -17,6 +17,7 @@
     "chatAnswer": true,
     "knowledgePersonaOrionSynthexis": true,
     "identityOrionSynthexis": true,
+    "disclosureVisible": true,
     "chatCitation": true,
     "knowledgePackAnswer": true,
     "honestDecline": true,

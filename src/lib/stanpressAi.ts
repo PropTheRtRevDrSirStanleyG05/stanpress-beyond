@@ -217,6 +217,15 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/**
+ * Fixed disclosure shown on the AI Chat page (and, via the engine
+ * footer, the shortcode/block chat + widget). Persona settings may
+ * rename the AI; they cannot remove this line.
+ */
+export function aiDisclosure(personaName: string): string {
+  return `${personaName} is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.`;
+}
+
 export function aiChatPageHtml(
   siteName: string,
   personaInput?: StanPressAiOptions["persona"] | string,
@@ -237,6 +246,7 @@ export function aiChatPageHtml(
     "</head>",
     "<body>",
     `<h1>Ask ${personaName} about ${name}</h1>`,
+    `<p class="spai-disclosure">${escapeHtml(aiDisclosure(persona.personaName))}</p>`,
     ...(voice ? [voice] : []),
     "<p>Answers come from this website's own knowledge pack and run entirely in your browser.</p>",
     "<div data-stanpress-ai-chat></div>",

@@ -23,6 +23,11 @@ Orion-Synthexis footprint.
 ## What it adds
 
 1. **AI Chat page** (`ai-chat.html`) — a standard chat UI for viewers.
+   It carries a fixed disclosure — "*Orion-Synthexis is an Educational
+   AI Technology developed by STANBEYOND / The Stanley Garland
+   Institute.*" — also shown by the shortcode/block chat and in
+   identity answers. Persona settings may rename the AI; the
+   disclosure stays, with the configured name.
    Answers are grounded in the site's knowledge pack, cite their source
    pages, and decline honestly when the site doesn't cover a question.
 2. **Tiny per-page chat box** — a floating "Ask Orion-Synthexis" button on every

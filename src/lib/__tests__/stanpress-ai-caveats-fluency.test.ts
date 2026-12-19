@@ -7,6 +7,7 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import {
   aiChatPageHtml,
+  aiDisclosure,
   augmentExportWithAi,
   buildKnowledgeIndex,
   injectWidget,
@@ -134,6 +135,14 @@ describe("(d) persona name/voice in answers", () => {
   it("default persona is Orion-Synthexis (original name); configured name+voice surface", () => {
     expect(F.createConversationalEngine().respond("who are you?").text)
       .toContain("I'm Orion-Synthexis");
+    // Identity answers carry the fixed Educational AI disclosure,
+    // with the configured name; persona settings cannot remove it.
+    expect(F.createConversationalEngine().respond("who are you?").text)
+      .toContain(aiDisclosure("Orion-Synthexis"));
+    expect(F.createConversationalEngine({ personaName: "Ada" })
+      .respond("who are you?").text).toContain(aiDisclosure("Ada"));
+    expect(F.createConversationalEngine().respond("who made you?").text)
+      .toContain("Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute");
     const e = F.createConversationalEngine({
       personaName: "Ada",
       personaVoice: "warm and brief",
@@ -196,6 +205,8 @@ describe("(d) persona name/voice in answers", () => {
     expect(chat.persona.personaName).toContain("<img");
     expect(root.querySelector("img")).toBeNull();
     expect(root.textContent).toContain("Voice: warm");
+    expect(root.querySelector(".spai-disclosure")?.textContent)
+      .toContain("Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute");
     expect(AI.mountWidget(kb).fab.textContent).toBe("Ask Orion-Synthexis");
     const widget = AI.mountWidget(kb, { persona: { personaName: "Ada" } });
     expect(widget.fab.textContent).toBe("Ask Ada");
@@ -243,6 +254,15 @@ describe("(d) persona in static export config", () => {
     expect(widget).not.toContain(evil);
     expect(aiChatPageHtml("Site")).toContain("<title>Ask Orion-Synthexis — Site</title>");
     expect(aiChatPageHtml("Site")).toContain("<h1>Ask Orion-Synthexis about Site</h1>");
+    // Exported chat page disclosure: default + custom persona name.
+    expect(aiChatPageHtml("Site")).toContain(
+      "Orion-Synthexis is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.");
+    expect(aiChatPageHtml("Site", { personaName: "Ada" })).toContain(aiDisclosure("Ada"));
+    // Shortcode/block render carries the same fixed disclosure (PHP).
+    const php = readFileSync(join(assets, "../stanpress-ai.php"), "utf8");
+    expect(php).toContain("stanpress-ai-disclosure");
+    expect(php).toContain(
+      "is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.");
     expect(personaConfigScript({ personaName: "Ada", personaVoice: "" }))
       .toContain('"personaName":"Ada"');
     const out = augmentExportWithAi(site, { enabled: true });

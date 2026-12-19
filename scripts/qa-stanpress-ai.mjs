@@ -58,7 +58,7 @@ for (const name of ["stanpress-ai-reason.js", "stanpress-ai-kb.js",
 const reason = readFileSync(join(root, "wordpress/plugins/stanpress-ai/assets/stanpress-ai-reason.js"), "utf8");
 writeFileSync(join(SITE, "stanpress-ai/knowledge.json"), JSON.stringify(index));
 writeFileSync(join(SITE, "ai-chat.html"), `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Ask Orion-Synthexis — TreganFilms</title></head>
-<body><h1>Ask Orion-Synthexis about TreganFilms</h1><div data-stanpress-ai-chat></div>
+<body><h1>Ask Orion-Synthexis about TreganFilms</h1><p class="spai-disclosure">Orion-Synthexis is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.</p><div data-stanpress-ai-chat></div>
 <script src="stanpress-ai/stanpress-ai.js" defer></script></body></html>`);
 
 const sizes = {
@@ -112,6 +112,9 @@ try {
   await page.waitForFunction(() =>
     document.querySelector(".spai-log")?.textContent?.includes("Orion-Synthexis"));
   evidence.checks.identityOrionSynthexis = true;
+  evidence.checks.disclosureVisible = await page.evaluate(() =>
+    document.body.textContent.includes(
+      "Orion-Synthexis is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute."));
   evidence.checks.chatCitation = await page.evaluate(() =>
     [...document.querySelectorAll(".spai-cites a")].some((a) => a.getAttribute("href") === "about.html"));
   // Knowledge-pack answer.

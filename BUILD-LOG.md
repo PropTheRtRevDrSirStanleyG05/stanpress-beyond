@@ -557,3 +557,12 @@
   export/push. vitest 545/545, tsc clean, vite build OK, assembler
   33/33 markers, QA PASS (identity + widget label + knowledge persona
   checks added, screenshots show Orion-Synthexis). No release/tag.
+- 2026-12-19 — Orion-Synthexis Educational AI disclosure. Exported
+  ai-chat.html (static line under the heading), shortcode/block chat
+  render, engine chat footer (also widget panel), and identity
+  answers ("who are you" / "who made you" / AIML name) now state:
+  "<name> is an Educational AI Technology developed by STANBEYOND /
+  The Stanley Garland Institute." Fixed text — persona settings may
+  rename the AI, disclosure stays with the configured name. Tests +
+  QA disclosureVisible check; screenshot qa/stanpress-ai/
+  ai-chat-page.png. No release/tag.
