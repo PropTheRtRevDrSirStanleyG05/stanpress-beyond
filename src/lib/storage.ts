@@ -173,6 +173,22 @@ export class AppStorage {
     return all;
   }
 
+  /** Local (no-GitHub) site file trees, keyed by site profile id. */
+  async saveLocalSiteFiles(
+    siteId: string,
+    files: Array<{ path: string; content?: string; base64?: string }>,
+  ): Promise<void> {
+    await this.kv.set(`localSite:${siteId}`, files);
+  }
+  async getLocalSiteFiles(
+    siteId: string,
+  ): Promise<Array<{ path: string; content?: string; base64?: string }> | undefined> {
+    return this.kv.get(`localSite:${siteId}`);
+  }
+  async deleteLocalSiteFiles(siteId: string): Promise<void> {
+    await this.kv.delete(`localSite:${siteId}`);
+  }
+
   /** Drafts keyed by site profile id + page path. */
   async saveDraft(siteId: string, page: PageDoc): Promise<void> {
     await this.kv.set(`draft:${siteId}:${page.path}`, page);

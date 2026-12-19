@@ -33,6 +33,8 @@ export function EditorScreen({
   conflict,
   githubConnected,
   onOpenPush,
+  onExportZip,
+  onExportFolder,
   onNavigate,
   notify,
 }: {
@@ -47,6 +49,8 @@ export function EditorScreen({
   conflict: string | null;
   githubConnected: boolean;
   onOpenPush: () => void;
+  onExportZip: () => void;
+  onExportFolder: () => void;
   onNavigate: (screen: Screen) => void;
   notify: (kind: 'success' | 'error' | 'info', message: string) => void;
 }) {
@@ -157,7 +161,7 @@ export function EditorScreen({
       <section className="screen" aria-labelledby="editor-heading">
         <h1 id="editor-heading">Editor</h1>
         <EmptyState title="No site selected">
-          <p>Add a static GitHub site first, then pull it here to edit its pages in Gutenberg.</p>
+          <p>Open a local folder or .zip — no GitHub needed — or add a GitHub site, then edit its pages here in Gutenberg.</p>
           <button type="button" className="btn btn-primary" onClick={() => onNavigate('sites')}>
             Add a site
           </button>
@@ -172,7 +176,7 @@ export function EditorScreen({
         <div>
           <h1 id="editor-heading">Editor — {site.name}</h1>
           <p className="screen-sub">
-            {site.owner}/{site.repo} · branch {site.branch}
+            {site.kind === 'local' ? `Local site · ${site.localSource ?? 'on this device'} · no GitHub needed` : `${site.owner}/${site.repo} · branch ${site.branch}`}
             {pulled ? (
               <>
                 {' · pulled '}
@@ -181,7 +185,7 @@ export function EditorScreen({
                 <code title={pulled.headSha}>{shortSha(pulled.headSha)}</code>
               </>
             ) : (
-              ' · not pulled yet — pull to load its pages'
+              site.kind === 'local' ? ' · saved on this device' : ' · not pulled yet — pull to load its pages'
             )}
             {dirtyCount > 0
               ? ` · ${dirtyCount} file${dirtyCount === 1 ? '' : 's'} with unpublished changes`
@@ -191,12 +195,25 @@ export function EditorScreen({
           </p>
         </div>
         <div className="screen-head-actions">
-          <button type="button" className="btn btn-ghost" onClick={onPull} disabled={pulling}>
-            <IconPull size={16} /> {pulling ? 'Pulling…' : pulled ? 'Pull latest' : 'Pull site'}
-          </button>
-          <button type="button" className="btn btn-primary" onClick={onOpenPush} disabled={dirtyCount === 0}>
-            <IconPush size={16} /> Review &amp; push{dirtyCount > 0 ? ` (${dirtyCount})` : ''}
-          </button>
+          {site.kind === 'local' ? (
+            <>
+              <button type="button" className="btn btn-ghost" onClick={onExportFolder} disabled={!pulled}>
+                Save to folder
+              </button>
+              <button type="button" className="btn btn-primary" onClick={onExportZip} disabled={!pulled}>
+                <IconPush size={16} /> Export .zip{dirtyCount > 0 ? ` (${dirtyCount} changed)` : ''}
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn btn-ghost" onClick={onPull} disabled={pulling}>
+                <IconPull size={16} /> {pulling ? 'Pulling…' : pulled ? 'Pull latest' : 'Pull site'}
+              </button>
+              <button type="button" className="btn btn-primary" onClick={onOpenPush} disabled={dirtyCount === 0}>
+                <IconPush size={16} /> Review &amp; push{dirtyCount > 0 ? ` (${dirtyCount})` : ''}
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -215,7 +232,7 @@ export function EditorScreen({
         </Banner>
       ) : null}
 
-      {!githubConnected ? (
+      {site.kind !== 'local' && !githubConnected ? (
         <Banner kind="info" title="GitHub is not connected yet">
           <p>
             Your static sites live in GitHub repos, so pulling a site and pushing your changes need GitHub sign-in.
@@ -227,7 +244,17 @@ export function EditorScreen({
         </Banner>
       ) : null}
 
-      {!pulled ? (
+      {!pulled && site.kind === 'local' ? (
+        <EmptyState title="Local site files not found on this device">
+          <p>
+            StanPress could not reload this local site’s saved files (browser storage may have been cleared).
+            Import the folder or .zip again from Sites — your original files are untouched.
+          </p>
+          <button type="button" className="btn btn-primary" onClick={() => onNavigate('sites')}>
+            Import again
+          </button>
+        </EmptyState>
+      ) : !pulled ? (
         <EmptyState title="Pull before you edit">
           <p>
             StanPress always edits from a fresh pull, so you never overwrite someone else&apos;s change by
@@ -366,7 +393,14 @@ export function EditorScreen({
               </div>
             ) : null}
 
-            {tab === 'html' && selected ? (
+            {tab === 'html' && selected?.base64 ? (
+              <EmptyState title="Binary file">
+                <p>
+                  {selected.path} is a binary asset (image, font, or media). It is kept byte-for-byte and
+                  included when you export — there is no text to edit here.
+                </p>
+              </EmptyState>
+            ) : tab === 'html' && selected ? (
               <div className="source-wrap">
                 <label className="sr-only" htmlFor="html-source">
                   HTML source of {selected.path}
@@ -379,7 +413,7 @@ export function EditorScreen({
                   onChange={(e) => onEdit(selected.path, e.target.value)}
                 />
                 <p className="field-hint">
-                  Editing here updates your local draft immediately. Nothing reaches GitHub until you review and push.
+                  {site.kind === 'local' ? 'Editing here updates your local draft immediately. Export a .zip or save to a folder when ready — nothing is uploaded.' : 'Editing here updates your local draft immediately. Nothing reaches GitHub until you review and push.'}
                 </p>
               </div>
             ) : null}

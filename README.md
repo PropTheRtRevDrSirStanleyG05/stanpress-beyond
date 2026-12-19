@@ -1,12 +1,13 @@
 # StanPress Beyond by STANBEYOND
 
-Edit your **static GitHub sites** with the real WordPress **Gutenberg**
+Edit your **static sites — local folders/.zips (no GitHub needed) or GitHub repos** — with the real WordPress **Gutenberg**
 block editor, in a native desktop/mobile app — no server, no hosting,
 no PHP install. StanPress Beyond embeds
 [WordPress Playground](https://wordpress.github.io/wordpress-playground/)
 (WordPress running in WebAssembly) inside a [Tauri](https://tauri.app/)
-shell, pulls your site from GitHub, lets you edit it in Gutenberg, and
-pushes the result back atomically.
+shell. Open a site folder or .zip on this device and export it back
+out, or pull a site from GitHub, edit it in Gutenberg, and push the
+result back atomically.
 
 - **Bundle ID:** `com.stanbeyond.stanpressbeyond`
 - **License:** **GPLv2-or-later** (see [Licensing](#licensing))
@@ -15,7 +16,7 @@ pushes the result back atomically.
 
 ## Scope
 
-Static GitHub sites only — purely a static-website workflow.
+Static websites only — purely a static-website workflow, with or without GitHub.
 
 StanPress's own features are native WordPress core integration, not a
 plugin — but the local WordPress instance keeps normal WordPress
@@ -72,6 +73,12 @@ Cargo, and GitHub Actions weekly.
 
 ## Features
 
+- **Local sites, no GitHub needed** — open a site folder, import a
+  `.zip` or loose files, or start a blank site; edit fully offline in
+  Gutenberg, then export a `.zip` or save back to a chosen folder.
+  Binary assets (images, fonts, media) round-trip byte-identical;
+  `.git`/`node_modules` are skipped and zip path traversal is rejected.
+  Local sites and drafts persist on-device across restarts.
 - **GitHub login, natively** — OAuth **Device Flow** (enter a code at
   github.com; no client secret ships in the app) with a fine-grained
   **Personal Access Token (PAT)** fallback. See
@@ -234,6 +241,9 @@ Verified so far (2026-12-18):
       server on deterministic 127.0.0.1:5400, fixed scope, OPFS
       persisted-site marker) + offline QA harness
       (`scripts/qa-webview.mjs`, external requests blocked)
+- [x] Local folder/.zip/loose-file import + .zip/folder export with
+      no GitHub account (round-trip tested: binary assets
+      byte-identical, traversal rejected, vitest 138/138)
 - [ ] Live GitHub pull/edit/push and Internet Archive
       login/upload/hotlink round-trips with a real account
 - [ ] Android release-signing keystore secret (debug APK meanwhile)

@@ -1564,3 +1564,13 @@ details.advanced > summary:focus-visible {
     padding: 1.2rem 0.8rem;
   }
 }
+
+/* Local sites (folder/zip, no GitHub) */
+.local-site-card { margin-bottom: 1rem; }
+.local-site-card .row-actions { margin: 0.75rem 0; flex-wrap: wrap; }
+.local-blank-row { align-items: end; }
+.local-blank-row .btn { margin-bottom: 0.5rem; }
+@media (max-width: 700px) {
+  .local-blank-row { flex-direction: column; align-items: stretch; }
+  .local-site-card .row-actions .btn { flex: 1 1 100%; }
+}

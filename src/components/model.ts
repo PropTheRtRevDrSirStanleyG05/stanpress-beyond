@@ -17,9 +17,13 @@ export type Screen = 'editor' | 'sites' | 'github' | 'media' | 'ai' | 'settings'
 export interface UiSite {
   id: string;
   name: string;
+  /** 'local' = folder/zip site on this device, no GitHub needed. */
+  kind?: 'github' | 'local';
   owner: string;
   repo: string;
   branch: string;
+  /** Local sites: where it came from (folder / zip name), display only. */
+  localSource?: string;
   /** Additive, optional: shown on site cards only when a value exists. */
   lastPulledAt?: string;
   lastPushedAt?: string;
@@ -46,6 +50,8 @@ export interface UiFile {
   path: string;
   content: string;
   sha?: string;
+  /** Binary asset bytes (base64); content is '' for these. */
+  base64?: string;
 }
 
 export interface PulledSite {

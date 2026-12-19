@@ -18,6 +18,7 @@ export function Header({
   canPush,
   onPull,
   onPush,
+  onExportZip,
   onNavigate,
 }: {
   sites: UiSite[];
@@ -29,6 +30,7 @@ export function Header({
   canPush: boolean;
   onPull: () => void;
   onPush: () => void;
+  onExportZip?: () => void;
   onNavigate: (screen: Screen) => void;
 }) {
   return (
@@ -57,7 +59,7 @@ export function Header({
           {sites.length === 0 ? <option value="">No sites yet</option> : null}
           {sites.map((site) => (
             <option key={site.id} value={site.id}>
-              {site.name} — {site.owner}/{site.repo}@{site.branch}
+              {site.name} — {site.kind === 'local' ? 'Local (no GitHub)' : `${site.owner}/${site.repo}@${site.branch}`}
             </option>
           ))}
           <option value="__new__">Manage sites…</option>
@@ -71,6 +73,18 @@ export function Header({
       </div>
 
       <div className="header-actions">
+        {activeSite?.kind === 'local' ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={onExportZip}
+            title="Export this local site as a .zip — no GitHub needed"
+          >
+            <IconPush size={16} />
+            Export .zip{dirtyCount > 0 ? ` (${dirtyCount})` : ''}
+          </button>
+        ) : (
+          <>
         <button
           type="button"
           className="btn btn-ghost"
@@ -95,6 +109,8 @@ export function Header({
           <IconPush size={16} />
           Push{dirtyCount > 0 ? ` (${dirtyCount})` : ''}
         </button>
+          </>
+        )}
       </div>
     </header>
   );

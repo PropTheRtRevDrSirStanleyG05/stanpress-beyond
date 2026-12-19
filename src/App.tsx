@@ -10,15 +10,18 @@ import { Sidebar } from './components/Sidebar';
 import { SitesScreen } from './components/SitesScreen';
 import {
   githubAdapter,
+  localAdapter,
   mcpAdapter,
   sortFiles,
   storageAdapter,
   type IaSession,
+  type LocalImportOutcome,
 } from './components/libAdapter';
 import {
   DEFAULT_SETTINGS,
   errorMessage,
   isHtmlPage,
+  isTauri,
   shortSha,
   uid,
   type PulledSite,
@@ -89,6 +92,15 @@ export default function App() {
       if (!alive) return;
       setSettings(loadedSettings);
       setSites(loadedSites);
+      for (const site of loadedSites.filter((x) => x.kind === 'local')) {
+        const files = await storageAdapter.loadLocalSite(site.id);
+        if (files && alive) {
+          setPulledBySite((prev) => ({
+            ...prev,
+            [site.id]: { headSha: '', branch: 'local', files, pulledAt: new Date().toISOString() },
+          }));
+        }
+      }
       setActiveSiteId(loadedSites[0]?.id ?? '');
       setLoaded(true);
       if (loadedSites.length === 0) setScreen('sites');
@@ -152,7 +164,88 @@ export default function App() {
       return next;
     });
     void storageAdapter.saveDraft(id, {});
+    void storageAdapter.deleteLocalSite(id);
     if (activeSiteId === id) setActiveSiteId('');
+  }
+
+  /* ---------------- local sites (no GitHub) ---------------- */
+
+  async function importLocalSite(outcome: LocalImportOutcome) {
+    const site: UiSite = {
+      id: uid('site'),
+      name: outcome.name,
+      kind: 'local',
+      owner: '',
+      repo: '',
+      branch: 'local',
+      localSource: outcome.source,
+    };
+    setSites((prev) => [...prev, site]);
+    setActiveSiteId(site.id);
+    setPulledBySite((prev) => ({
+      ...prev,
+      [site.id]: { headSha: '', branch: 'local', files: outcome.files, pulledAt: new Date().toISOString() },
+    }));
+    const first = sortFiles(outcome.files).find((f) => isHtmlPage(f.path)) ?? outcome.files[0];
+    setSelectedPath(first?.path ?? '');
+    const persisted = await storageAdapter.saveLocalSite(site.id, outcome.files);
+    setScreen('editor');
+    notify(
+      'success',
+      `Imported ${site.name} (${outcome.files.length} files) — no GitHub needed. Edit in Gutenberg, then export when ready.` +
+        (persisted ? '' : ' Warning: this browser could not save the site for next time (storage full); export a .zip to keep it.'),
+    );
+    for (const notice of outcome.notices) notify('info', notice);
+  }
+
+  async function exportActiveZip() {
+    if (!activeSite || !pulled) {
+      notify('info', 'Open a site in the Editor first, then export.');
+      return;
+    }
+    try {
+      const bytes = localAdapter.exportZipBytes(pulled.files, dirty);
+      const filename = `${activeSite.name.replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '') || 'site'}.zip`;
+      if (isTauri()) {
+        const saved = await localAdapter.saveZipTauri(filename, bytes);
+        if (saved) notify('success', `Exported ${filename} to ${saved}.`);
+      } else {
+        const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/zip' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        notify('success', `Exported ${filename} — check your downloads.`);
+      }
+    } catch (err) {
+      notify('error', `Export failed: ${errorMessage(err)}`);
+    }
+  }
+
+  async function exportActiveFolder() {
+    if (!activeSite || !pulled) {
+      notify('info', 'Open a site in the Editor first, then export.');
+      return;
+    }
+    const files = localAdapter.exportFileList(pulled.files, dirty);
+    const ok = window.confirm(
+      `Save ${files.length} file(s) into a folder you choose next?\n\nFiles with the same name in that folder will be overwritten. Other files in the folder are never deleted.`,
+    );
+    if (!ok) return;
+    try {
+      if (!isTauri()) {
+        notify('info', 'Saving straight to a folder needs the StanPress app. In the browser, use Export .zip instead.');
+        return;
+      }
+      const result = await localAdapter.writeToFolderTauri(files);
+      if (result) notify('success', `Saved ${result.written} file(s) to ${result.folder}.`);
+    } catch (err) {
+      notify('error', `Save to folder failed: ${errorMessage(err)}`);
+    }
   }
 
   /* ---------------- GitHub ---------------- */
@@ -195,6 +288,10 @@ export default function App() {
   async function pullActiveSite() {
     if (!activeSite) {
       setScreen('sites');
+      return;
+    }
+    if (activeSite.kind === 'local') {
+      notify('info', 'This is a local site on this device — there is nothing to pull. Edit it, then export a .zip or save it to a folder.');
       return;
     }
     if (!githubToken) {
@@ -246,7 +343,12 @@ export default function App() {
   }
 
   async function openPush() {
-    if (!activeSite || dirtyCount === 0) return;
+    if (!activeSite) return;
+    if (activeSite.kind === 'local') {
+      await exportActiveZip();
+      return;
+    }
+    if (dirtyCount === 0) return;
     if (!githubToken) {
       notify('info', 'Connect GitHub before pushing.');
       setScreen('github');
@@ -308,7 +410,7 @@ export default function App() {
 
   function insertEmbed(markup: string) {
     if (!activeSite || !pulled || !selectedPath) {
-      notify('info', 'Pull a site and select a page in the Editor first.');
+      notify('info', 'Open a site (local or GitHub) and select a page in the Editor first.');
       return;
     }
     const current =
@@ -372,6 +474,7 @@ export default function App() {
         canPush={Boolean(activeSite && dirtyCount > 0)}
         onPull={() => void pullActiveSite()}
         onPush={() => void openPush()}
+        onExportZip={() => void exportActiveZip()}
         onNavigate={setScreen}
       />
       <div className="app-body">
@@ -396,6 +499,8 @@ export default function App() {
               conflict={conflict}
               githubConnected={Boolean(githubUser)}
               onOpenPush={() => void openPush()}
+              onExportZip={() => void exportActiveZip()}
+              onExportFolder={() => void exportActiveFolder()}
               onNavigate={setScreen}
               notify={notify}
             />
@@ -413,6 +518,7 @@ export default function App() {
               onSelect={setActiveSiteId}
               onLoadRepos={() => void loadRepos()}
               onLoadBranches={loadBranches}
+              onImportLocal={(outcome) => void importLocalSite(outcome)}
               onNavigate={setScreen}
               notify={notify}
             />

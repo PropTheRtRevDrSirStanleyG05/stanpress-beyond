@@ -103,9 +103,11 @@ export function toSiteProfile(site: UiSite): SiteProfile {
   return {
     id: site.id,
     name: site.name,
+    kind: site.kind ?? 'github',
     owner: site.owner,
     repo: site.repo,
     branch: site.branch,
+    localSource: site.localSource,
   } as SiteProfile;
 }
 
@@ -119,9 +121,11 @@ function normaliseSite(raw: Any): UiSite | null {
   return {
     id: str(pick(raw, 'id'), uid('site')),
     name: str(pick(raw, 'name', 'label'), repo || 'Untitled site'),
+    kind: str(pick(raw, 'kind')) === 'local' ? 'local' : 'github',
     owner,
     repo,
     branch: str(pick(raw, 'branch', 'defaultBranch'), 'main'),
+    localSource: str(pick(raw, 'localSource', 'local_source')) || undefined,
     // Optional status, preserved when present (site cards show it only then).
     lastPulledAt: str(pick(raw, 'lastPulledAt', 'last_pulled_at', 'pulledAt')) || undefined,
     lastPushedAt: str(pick(raw, 'lastPushedAt', 'last_pushed_at', 'pushedAt')) || undefined,
@@ -209,6 +213,7 @@ function toMcpConfig(server: UiMcpServer): McpServerConfig {
 const LS_SETTINGS = 'stanpress-beyond:settings';
 const LS_SITES = 'stanpress-beyond:sites';
 const LS_DRAFTS = 'stanpress-beyond:drafts';
+const LS_LOCAL_SITES = 'stanpress-beyond:local-sites';
 
 function lsRead(key: string): Any {
   try {
@@ -364,6 +369,274 @@ export const storageAdapter = {
     } catch {
       /* local mirror already written */
     }
+  },
+
+  /** Local (no-GitHub) site file tree. Returns false when neither store
+   *  could persist it (browser quota) so the UI can warn honestly. */
+  async saveLocalSite(siteId: string, files: UiFile[]): Promise<boolean> {
+    const serialised = files.map((f) => ({ path: f.path, content: f.content, base64: f.base64 }));
+    let persisted = false;
+    try {
+      const all = lsRead(LS_LOCAL_SITES) ?? {};
+      all[siteId] = serialised;
+      localStorage.setItem(LS_LOCAL_SITES, JSON.stringify(all));
+      persisted = true;
+    } catch {
+      /* quota — Tauri store below is the durable path in the app */
+    }
+    try {
+      await storage()?.saveLocalSiteFiles?.(siteId, serialised);
+      if (storage()) persisted = true;
+    } catch {
+      /* keep localStorage result */
+    }
+    return persisted;
+  },
+
+  async loadLocalSite(siteId: string): Promise<UiFile[] | null> {
+    try {
+      const raw = await storage()?.getLocalSiteFiles?.(siteId);
+      if (Array.isArray(raw) && raw.length > 0) return raw as UiFile[];
+    } catch {
+      /* fall through */
+    }
+    const all = lsRead(LS_LOCAL_SITES) ?? {};
+    const files = all[siteId];
+    return Array.isArray(files) && files.length > 0 ? (files as UiFile[]) : null;
+  },
+
+  async deleteLocalSite(siteId: string): Promise<void> {
+    try {
+      const all = lsRead(LS_LOCAL_SITES) ?? {};
+      delete all[siteId];
+      lsWrite(LS_LOCAL_SITES, all);
+    } catch {
+      /* ignore */
+    }
+    try {
+      await storage()?.deleteLocalSiteFiles?.(siteId);
+    } catch {
+      /* ignore */
+    }
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Local sites (folder / zip / loose files — no GitHub)                */
+/* ------------------------------------------------------------------ */
+
+export interface LocalImportOutcome {
+  name: string;
+  source: string;
+  files: UiFile[];
+  notices: string[];
+  totalBytes: number;
+}
+
+type ProgressFn = (done: number, total: number, label: string) => void;
+
+function toUiFiles(files: Any[]): UiFile[] {
+  return files.map((f) => ({
+    path: str(f.path),
+    content: str(f.content),
+    base64: typeof f.base64 === 'string' ? f.base64 : undefined,
+  }));
+}
+
+async function readBrowserFiles(
+  fileList: File[],
+  onProgress?: ProgressFn,
+): Promise<Array<{ path: string; bytes: Uint8Array }>> {
+  const entries: Array<{ path: string; bytes: Uint8Array }> = [];
+  for (let i = 0; i < fileList.length; i++) {
+    const file = fileList[i]!;
+    const path = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+    entries.push({ path, bytes: new Uint8Array(await file.arrayBuffer()) });
+    onProgress?.(i + 1, fileList.length, `Reading ${file.name}`);
+  }
+  return entries;
+}
+
+export const localAdapter = {
+  /** Import browser-picked files: a folder pick, loose files, or one .zip. */
+  async importBrowserFiles(fileList: File[], onProgress?: ProgressFn): Promise<LocalImportOutcome> {
+    if (fileList.length === 0) throw new Error('No files were selected.');
+    const single = fileList.length === 1 ? fileList[0]! : null;
+    if (single && /\.zip$/i.test(single.name)) {
+      onProgress?.(0, 1, `Opening ${single.name}`);
+      const result = Lib.importZip(new Uint8Array(await single.arrayBuffer()));
+      onProgress?.(1, 1, 'Import ready');
+      return {
+        name: single.name.replace(/\.zip$/i, ''),
+        source: single.name,
+        files: toUiFiles(result.files),
+        notices: result.notices,
+        totalBytes: result.totalBytes,
+      };
+    }
+    const entries = await readBrowserFiles(fileList, onProgress);
+    const result = Lib.importEntries(entries);
+    const firstPath = (fileList[0] as File & { webkitRelativePath?: string }).webkitRelativePath ?? '';
+    const folder = firstPath.includes('/') ? firstPath.split('/')[0]! : '';
+    return {
+      name: folder || 'Local site',
+      source: folder ? `Folder: ${folder}` : `${fileList.length} file(s) from this device`,
+      files: toUiFiles(result.files),
+      notices: result.notices,
+      totalBytes: result.totalBytes,
+    };
+  },
+
+  /** Tauri: native folder picker + recursive read. Null = cancelled. */
+  async importTauriFolder(onProgress?: ProgressFn): Promise<LocalImportOutcome | null> {
+    const dialog = await import('@tauri-apps/plugin-dialog');
+    const fs = await import('@tauri-apps/plugin-fs');
+    const picked = await dialog.open({ directory: true, multiple: false, title: 'Open a static site folder' });
+    if (!picked || typeof picked !== 'string') return null;
+    const entries: Array<{ path: string; bytes: Uint8Array }> = [];
+    const sep = picked.includes('\\') ? '\\' : '/';
+    async function walk(dir: string, rel: string): Promise<void> {
+      for (const entry of await fs.readDir(dir)) {
+        const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory) {
+          if (['.git', 'node_modules', '.svn', '.hg'].includes(entry.name)) {
+            entries.push({ path: `${childRel}/.stanpress-skip`, bytes: new Uint8Array() });
+            continue;
+          }
+          await walk(`${dir}${sep}${entry.name}`, childRel);
+        } else if (entry.isFile) {
+          entries.push({ path: childRel, bytes: await fs.readFile(`${dir}${sep}${entry.name}`) });
+          onProgress?.(entries.length, 0, `Reading ${childRel}`);
+        }
+      }
+    }
+    await walk(picked, '');
+    // Marker entries only existed to surface the skip notice; drop them
+    // but keep a synthetic skipped-dir entry for the notice.
+    const real = entries.filter((e) => !e.path.endsWith('.stanpress-skip'));
+    const result = Lib.importEntries(
+      entries.map((e) =>
+        e.path.endsWith('.stanpress-skip')
+          ? { path: e.path.replace('.stanpress-skip', 'skipped.txt'), bytes: e.bytes }
+          : e,
+      ),
+      { stripCommonRoot: false },
+    );
+    void real;
+    const name = picked.split(/[\\/]/).filter(Boolean).pop() ?? 'Local site';
+    return {
+      name,
+      source: `Folder: ${picked}`,
+      files: toUiFiles(result.files),
+      notices: result.notices,
+      totalBytes: result.totalBytes,
+    };
+  },
+
+  /** Tauri: native file picker for a .zip or loose site files. */
+  async importTauriFiles(onProgress?: ProgressFn): Promise<LocalImportOutcome | null> {
+    const dialog = await import('@tauri-apps/plugin-dialog');
+    const fs = await import('@tauri-apps/plugin-fs');
+    const picked = await dialog.open({
+      multiple: true,
+      title: 'Import a site .zip or loose site files',
+      filters: [{ name: 'Static site files', extensions: ['zip', 'html', 'htm', 'css', 'js', 'json', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'woff', 'woff2', 'mp4', 'mp3'] }],
+    });
+    if (!picked) return null;
+    const paths = Array.isArray(picked) ? picked : [picked];
+    if (paths.length === 1 && /\.zip$/i.test(paths[0]!)) {
+      const result = Lib.importZip(await fs.readFile(paths[0]!));
+      const name = paths[0]!.split(/[\\/]/).pop()!.replace(/\.zip$/i, '');
+      return { name, source: paths[0]!, files: toUiFiles(result.files), notices: result.notices, totalBytes: result.totalBytes };
+    }
+    const entries: Array<{ path: string; bytes: Uint8Array }> = [];
+    for (let i = 0; i < paths.length; i++) {
+      const name = paths[i]!.split(/[\\/]/).pop()!;
+      entries.push({ path: name, bytes: await fs.readFile(paths[i]!) });
+      onProgress?.(i + 1, paths.length, `Reading ${name}`);
+    }
+    const result = Lib.importEntries(entries);
+    return {
+      name: 'Local site',
+      source: `${paths.length} file(s) from this device`,
+      files: toUiFiles(result.files),
+      notices: result.notices,
+      totalBytes: result.totalBytes,
+    };
+  },
+
+  blankSite(name: string): LocalImportOutcome {
+    const files = Lib.blankLocalSiteFiles(name) as Any[];
+    return {
+      name: name.trim() || 'My site',
+      source: 'New blank local site',
+      files: toUiFiles(files),
+      notices: [],
+      totalBytes: files.reduce((sum, f) => sum + str(f.content).length, 0),
+    };
+  },
+
+  /** Export bytes for the current site + drafts. */
+  exportZipBytes(files: UiFile[], drafts: Record<string, string>): Uint8Array {
+    return Lib.exportZip(
+      files.map((f) => ({ path: f.path, content: f.base64 ? undefined : f.content, base64: f.base64 })),
+      drafts,
+    ) as Uint8Array;
+  },
+
+  exportFileList(files: UiFile[], drafts: Record<string, string>): UiFile[] {
+    return toUiFiles(
+      Lib.exportFiles(
+        files.map((f) => ({ path: f.path, content: f.base64 ? undefined : f.content, base64: f.base64 })),
+        drafts,
+      ) as Any[],
+    );
+  },
+
+  /** Tauri save-dialog zip export. Returns saved path or null (cancelled). */
+  async saveZipTauri(defaultName: string, bytes: Uint8Array): Promise<string | null> {
+    const dialog = await import('@tauri-apps/plugin-dialog');
+    const fs = await import('@tauri-apps/plugin-fs');
+    const target = await dialog.save({
+      title: 'Export site as .zip',
+      defaultPath: defaultName,
+      filters: [{ name: 'Zip archive', extensions: ['zip'] }],
+    });
+    if (!target) return null;
+    await fs.writeFile(target, bytes);
+    return target;
+  },
+
+  /**
+   * Write the export into a chosen folder (Tauri). Overwrites same-named
+   * files only after the caller confirms; never deletes other files.
+   */
+  async writeToFolderTauri(
+    files: UiFile[],
+    onProgress?: ProgressFn,
+  ): Promise<{ folder: string; written: number } | null> {
+    const dialog = await import('@tauri-apps/plugin-dialog');
+    const fs = await import('@tauri-apps/plugin-fs');
+    const picked = await dialog.open({ directory: true, multiple: false, title: 'Save site files to folder' });
+    if (!picked || typeof picked !== 'string') return null;
+    const sep = picked.includes('\\') ? '\\' : '/';
+    let written = 0;
+    for (const file of files) {
+      const clean = Lib.sanitizeSitePath(file.path) as string | null;
+      if (!clean) throw new Error(`Refusing to write unsafe path “${file.path}”.`);
+      const parts = clean.split('/');
+      const dir = parts.slice(0, -1).join(sep);
+      if (dir) await fs.mkdir(`${picked}${sep}${dir}`, { recursive: true });
+      const bytes = Lib.fileBytes({
+        path: clean,
+        content: file.base64 ? undefined : file.content,
+        base64: file.base64,
+      }) as Uint8Array;
+      await fs.writeFile(`${picked}${sep}${parts.join(sep)}`, bytes);
+      written++;
+      onProgress?.(written, files.length, `Writing ${clean}`);
+    }
+    return { folder: picked, written };
   },
 };
 

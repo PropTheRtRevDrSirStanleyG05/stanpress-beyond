@@ -262,3 +262,29 @@
   playground-bundle 118,107,861 B. Run 50475555553. Windows staging
   failure and Android duplicate-asset failure from run #4 both fixed
   by shared-bundle restructure + wp-cli.phar.gz dedupe.
+
+- 2026-12-19 04:58 PST — Stanley asked whether full static-site
+  import/export without GitHub existed. Audit: NO (GitHub pull/push +
+  HTML tab + config export only). Implemented local sites as
+  first-class: Open local folder (Tauri dialog+fs recursive; browser
+  webkitdirectory), Import .zip/loose files (fflate 0.8.4 MIT, latest
+  stable verified 2026-12-19), New blank local site; Local vs GitHub
+  labeling in Sites/Header/Editor; export .zip (Tauri save dialog /
+  browser download) and Save to folder (Tauri fs, confirm overwrite,
+  never deletes other files). src/lib/localSite.ts: zip-slip/traversal
+  rejection, .git/node_modules skipped with notice, wrapper-folder
+  strip, 5000-file/200MB/50MB limits with plain errors, binary assets
+  base64 byte-identical, wp-content themes/plugins preserved, export
+  strips wp: block comments. Local sites+drafts persist on-device
+  (Tauri store + localStorage mirror), reopen after restart, fully
+  offline, no login. Tests: vitest 138/138 (+6 local-site round-trip:
+  zip import->edit->export byte-compare png/font/theme/plugin assets,
+  traversal, duplicates, blank site), tsc clean, vite build OK.
+  Headless QA scripts/qa-local-site.mjs PASS: fixture .zip imported
+  through real Sites UI, Editor shows Local label + assets + Export,
+  reload persistence, 0 page errors; screenshots qa/local-site/.
+  Limitations: Android folder picking depends on Tauri dialog/fs
+  scoped access (zip/loose-file import is the reliable Android path);
+  browser persistence subject to localStorage quota (warned in UI);
+  save-to-folder is Tauri-only (browser uses .zip download).
+  No release/tag.

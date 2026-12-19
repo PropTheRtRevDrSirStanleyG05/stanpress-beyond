@@ -7,9 +7,14 @@ export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 export interface SiteProfile {
   id: string;
   name: string;
+  /** "local" = folder/zip site on this device, no GitHub needed.
+   *  Absent = "github" (profiles saved before local sites existed). */
+  kind?: "github" | "local";
   owner: string;
   repo: string;
   branch: string;
+  /** For local sites: where it came from (folder path / zip name), display only. */
+  localSource?: string;
   /** Sub-directory of the repo that holds the static site, e.g. "docs". */
   path?: string;
   createdAt?: string;

@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { localAdapter, type LocalImportOutcome } from './libAdapter';
+import { errorMessage, isTauri } from './model';
 import { formatWhen, shortSha, uid, type Screen, type UiRepo, type UiSite } from './model';
 import { IconCheck, IconPlus, IconTrash } from './icons';
 import { Banner, EmptyState, Field, SearchSelect, Spinner } from './ui';
@@ -16,6 +18,7 @@ export function SitesScreen({
   onSelect,
   onLoadRepos,
   onLoadBranches,
+  onImportLocal,
   onNavigate,
   notify,
 }: {
@@ -29,6 +32,7 @@ export function SitesScreen({
   onSelect: (id: string) => void;
   onLoadRepos: () => void;
   onLoadBranches: (owner: string, repo: string) => Promise<string[]>;
+  onImportLocal: (outcome: LocalImportOutcome) => void;
   onNavigate: (screen: Screen) => void;
   notify: (kind: 'success' | 'error' | 'info', message: string) => void;
 }) {
@@ -38,6 +42,47 @@ export function SitesScreen({
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
+  const [blankName, setBlankName] = useState('');
+  const [importing, setImporting] = useState('');
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const filesInputRef = useRef<HTMLInputElement>(null);
+
+  async function runImport(label: string, work: () => Promise<LocalImportOutcome | null>) {
+    setImporting(label);
+    try {
+      const outcome = await work();
+      if (outcome) onImportLocal(outcome);
+    } catch (err) {
+      notify('error', `Import failed: ${errorMessage(err)}`);
+    } finally {
+      setImporting('');
+    }
+  }
+
+  const progress = (done: number, total: number, label: string) =>
+    setImporting(total > 0 ? `${label} (${done}/${total})` : label);
+
+  function openFolder() {
+    if (isTauri()) {
+      void runImport('Opening folder picker…', () => localAdapter.importTauriFolder(progress));
+    } else {
+      folderInputRef.current?.click();
+    }
+  }
+
+  function importZipOrFiles() {
+    if (isTauri()) {
+      void runImport('Opening file picker…', () => localAdapter.importTauriFiles(progress));
+    } else {
+      filesInputRef.current?.click();
+    }
+  }
+
+  async function onBrowserFiles(list: FileList | null) {
+    const files = list ? [...list] : [];
+    if (files.length === 0) return;
+    await runImport('Reading files…', () => localAdapter.importBrowserFiles(files, progress));
+  }
 
   useEffect(() => {
     if (githubConnected && repos.length === 0 && !reposLoading) onLoadRepos();
@@ -110,22 +155,85 @@ export function SitesScreen({
         <div>
           <h1 id="sites-heading">Sites</h1>
           <p className="screen-sub">
-            Each site is a static website living in a GitHub repo. Add it once here, then pull, edit, and push it
-            from the Editor.
+            Edit a static site from a folder or .zip on this device — no GitHub needed — or connect a GitHub
+            repo and pull, edit, and push it from the Editor.
           </p>
         </div>
       </div>
 
       <Banner kind="info" title="Static sites only">
         <p>
-          StanPress Beyond edits static websites in GitHub repos, on this device. It does not connect to a live
-          hosted WordPress site.
+          StanPress Beyond edits static websites on this device, from local folders/.zips or GitHub repos. It
+          does not connect to a live hosted WordPress site.
         </p>
       </Banner>
 
+      <div className="card local-site-card">
+        <h2>Local site — no GitHub needed</h2>
+        <p className="field-hint">
+          Open a site folder on this device, import a .zip, or start blank. Edit it in Gutenberg fully offline,
+          then export a .zip or save it back to a folder when you are ready. Nothing is uploaded anywhere.
+        </p>
+        {importing ? <Spinner label={importing} /> : null}
+        <div className="row-actions">
+          <button type="button" className="btn btn-primary" onClick={openFolder} disabled={Boolean(importing)}>
+            Open local folder
+          </button>
+          <button type="button" className="btn" onClick={importZipOrFiles} disabled={Boolean(importing)}>
+            Import .zip or files
+          </button>
+        </div>
+        <div className="form-row local-blank-row">
+          <Field label="New blank local site name" htmlFor="blank-site-name" hint="Starts with index.html + style.css, saved on this device.">
+            <input
+              id="blank-site-name"
+              type="text"
+              autoComplete="off"
+              value={blankName}
+              onChange={(e) => setBlankName(e.target.value)}
+              placeholder="My new site"
+            />
+          </Field>
+          <button
+            type="button"
+            className="btn"
+            disabled={Boolean(importing)}
+            onClick={() => {
+              onImportLocal(localAdapter.blankSite(blankName));
+              setBlankName('');
+            }}
+          >
+            New blank local site
+          </button>
+        </div>
+        <input
+          ref={folderInputRef}
+          type="file"
+          className="sr-only"
+          aria-label="Choose a site folder"
+          webkitdirectory=""
+          onChange={(e) => {
+            void onBrowserFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={filesInputRef}
+          type="file"
+          className="sr-only"
+          aria-label="Choose a site zip or loose files"
+          multiple
+          accept=".zip,.html,.htm,.css,.js,.json,.png,.jpg,.jpeg,.gif,.webp,.svg,.woff,.woff2,.mp4,.mp3"
+          onChange={(e) => {
+            void onBrowserFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+      </div>
+
       <div className="two-col">
         <div className="card">
-          <h2>{form.id ? 'Edit site' : 'Add a site'}</h2>
+          <h2>{form.id ? 'Edit GitHub site' : 'Add a GitHub site'}</h2>
           {!githubConnected ? (
             <p className="field-hint">
               Tip: connect GitHub first and your repositories become searchable here.{' '}
@@ -247,8 +355,8 @@ export function SitesScreen({
           {sites.length === 0 ? (
             <EmptyState title="No sites yet">
               <p>
-                Add your first static GitHub site with the form — pick the repo, check the branch, press “Add
-                site”. Then pull it in the Editor to start editing.
+                Open a local folder or .zip above — no GitHub needed — or add a GitHub repo with the form. Then
+                edit it in the Editor.
               </p>
             </EmptyState>
           ) : (
@@ -264,16 +372,21 @@ export function SitesScreen({
                       <strong>
                         {site.name}
                         {isActive ? <span className="tag tag-ok">Active — open in Editor</span> : null}
+                        {site.kind === 'local' ? <span className="tag tag-ok">Local — no GitHub</span> : null}
                         {repoInfo ? (
                           <span className="tag">{repoInfo.isPrivate ? 'Private repo' : 'Public repo'}</span>
                         ) : null}
                       </strong>
                       <span className="site-card-meta">
-                        {site.owner}/{site.repo} · branch {site.branch}
+                        {site.kind === 'local'
+                          ? (site.localSource ?? 'On this device')
+                          : `${site.owner}/${site.repo} · branch ${site.branch}`}
                       </span>
                       <span className="site-status">
                         {isActive
-                          ? 'This is the site the Editor pulls and pushes.'
+                          ? site.kind === 'local'
+                            ? 'This local site is open in the Editor. Export a .zip or save to a folder when ready.'
+                            : 'This is the site the Editor pulls and pushes.'
                           : 'Press “Make active” to edit this site in the Editor.'}
                         {lastPulled ? ` Last pulled ${lastPulled}.` : ''}
                         {lastPushed ? ` Last pushed ${lastPushed}.` : ''}
@@ -283,8 +396,10 @@ export function SitesScreen({
                       </span>
                       {confirmDeleteId === site.id ? (
                         <span className="site-status" role="alert">
-                          Remove {site.name} from StanPress? The GitHub repo itself is not touched — you can add it
-                          back any time.
+                          Remove {site.name} from StanPress?{' '}
+                          {site.kind === 'local'
+                            ? 'The copy saved in StanPress is deleted — export a .zip first if you want to keep it. Your original folder/zip is not touched.'
+                            : 'The GitHub repo itself is not touched — you can add it back any time.'}
                         </span>
                       ) : null}
                     </div>
@@ -299,6 +414,7 @@ export function SitesScreen({
                           Make active
                         </button>
                       ) : null}
+                      {site.kind !== 'local' ? (
                       <button
                         type="button"
                         className="btn btn-small btn-ghost"
@@ -311,6 +427,7 @@ export function SitesScreen({
                       >
                         Edit
                       </button>
+                      ) : null}
                       {confirmDeleteId === site.id ? (
                         <>
                           <button
@@ -320,7 +437,7 @@ export function SitesScreen({
                             onClick={() => {
                               onDelete(site.id);
                               setConfirmDeleteId('');
-                              notify('info', `Removed ${site.name} from StanPress. The GitHub repo itself is untouched.`);
+                              notify('info', site.kind === 'local' ? `Removed ${site.name} from StanPress. Your original folder/zip is untouched.` : `Removed ${site.name} from StanPress. The GitHub repo itself is untouched.`);
                             }}
                           >
                             Yes, remove

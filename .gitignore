@@ -61,3 +61,5 @@ src-tauri/resources/wordpress/*
 !src-tauri/resources/wordpress/README.txt
 qa/webview/*
 !qa/webview/README.md
+qa/local-site/*
+!qa/local-site/evidence.json

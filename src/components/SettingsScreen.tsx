@@ -56,7 +56,7 @@ export function SettingsScreen({
       </div>
 
       <Banner kind="info" title="Static sites only">
-        <p>StanPress Beyond is purely for static websites in GitHub repos, edited locally.</p>
+        <p>StanPress Beyond is purely for static websites — local folders/.zips (no GitHub needed) or GitHub repos — edited on this device.</p>
       </Banner>
 
       <div className="two-col">

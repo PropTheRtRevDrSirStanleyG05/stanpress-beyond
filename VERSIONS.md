@@ -31,6 +31,7 @@ crates = `cargo info <crate>@<major>` (plain `cargo search`/`cargo info` returns
 | @tauri-apps/plugin-shell / tauri-plugin-shell | 2.6.0 / 2.6.0 | npm view / cargo info @2 | yes |
 | @tauri-apps/plugin-process / tauri-plugin-process | 2.4.0 / 2.4.0 | npm view / cargo info @2 | yes |
 | @tauri-apps/plugin-notification / tauri-plugin-notification | 2.8.1 / 2.8.1 | npm view / cargo info @2 | yes |
+| fflate (zip import/export, MIT) | 0.8.4 | `npm view fflate version license` (checked 2026-12-19) | yes |
 | react | 19.3.1 | `npm view react version` | yes |
 | react-dom | 19.3.1 | `npm view react-dom version` | yes |
 | vite | 8.4.4 (engines node `^20.19.0 \|\| >=22.12.0`) | `npm view vite version peerDependencies engines` | yes |
