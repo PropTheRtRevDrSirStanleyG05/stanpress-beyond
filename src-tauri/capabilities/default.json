@@ -1,18 +1,14 @@
 {
     "$schema": "../gen/schemas/desktop-schema.json",
-    "description": "Least-privilege capability for the main window: core events/window basics, dialog/fs/store/os defaults (fs scoped by dialog picks + app dirs), opener for external links, process exit/restart, shell open only (no arbitrary command execution from the webview \u2014 MCP stdio goes through the Rust command), and HTTP scoped to GitHub + Internet Archive + localhost Playground.",
+    "description": "Least-privilege: dialog/fs/store + scoped HTTP (GitHub/IA/localhost). Opener/shell/process/os removed 2026-12-19 bug hunt \u2014 unused by frontend; external links use validated Rust command.",
     "identifier": "default",
     "permissions": [
         "core:default",
         "core:event:allow-listen",
         "core:event:allow-unlisten",
-        "opener:default",
         "dialog:default",
         "fs:default",
         "store:default",
-        "os:default",
-        "process:default",
-        "shell:allow-open",
         {
             "allow": [
                 {

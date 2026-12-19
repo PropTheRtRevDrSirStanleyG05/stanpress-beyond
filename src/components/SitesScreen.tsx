@@ -39,6 +39,7 @@ export function SitesScreen({
   const [form, setForm] = useState<UiSite>(BLANK);
   const [branches, setBranches] = useState<string[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchError, setBranchError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
@@ -102,8 +103,10 @@ export function SitesScreen({
     setBranchesLoading(true);
     try {
       setBranches(await onLoadBranches(owner, repo));
+      setBranchError('');
     } catch {
       setBranches([]);
+      setBranchError('Could not load branches from GitHub — you can still type the branch name (usually “main”).');
     } finally {
       setBranchesLoading(false);
     }
@@ -124,8 +127,10 @@ export function SitesScreen({
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
-    const owner = form.owner.trim();
-    const repo = form.repo.trim().replace(/\.git$/i, '');
+    // Beginners paste full GitHub URLs — accept them.
+    const urlMatch = `${form.owner.trim()} ${form.repo.trim()}`.match(/github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/?#\s]|$)/i);
+    const owner = urlMatch?.[1] ?? form.owner.trim().replace(/^https?:\/\/github\.com\//i, '').split('/')[0] ?? '';
+    const repo = (urlMatch?.[2] ?? form.repo.trim()).replace(/\.git$/i, '');
     if (!owner || !repo) {
       setFormError(
         'A site needs a GitHub owner and repository — for example owner “octocat”, repository “hello-world”. Pick one from the search box or type both fields.',
@@ -164,15 +169,20 @@ export function SitesScreen({
         </div>
       </div>
 
-      <Banner kind="info" title="Static sites only">
-        <p>
-          StanPress Beyond edits static websites on this device, from local folders/.zips or GitHub repos. It
-          does not connect to a live hosted WordPress site.
-        </p>
-      </Banner>
+      {sites.length === 0 ? (
+        <div className="card welcome-card">
+          <h2>Welcome — edit a website in 3 steps</h2>
+          <ol className="welcome-steps">
+            <li><strong>Open your site.</strong> Easiest: a folder or .zip on this device — no account needed. Or connect GitHub below.</li>
+            <li><strong>Edit visually</strong> in the WordPress/Gutenberg editor that runs on this device (offline).</li>
+            <li><strong>Export or publish.</strong> Save a .zip/folder, or push back to GitHub after reviewing changes.</li>
+          </ol>
+          <p className="field-hint">A static site is plain HTML/CSS files. StanPress edits them here and never touches a live hosted WordPress site.</p>
+        </div>
+      ) : null}
 
       <div className="card local-site-card">
-        <h2>Local site — no GitHub needed</h2>
+        <h2>Option A — on this device (easiest, no account)</h2>
         <p className="field-hint">
           Open a site folder on this device, import a .zip, or start blank. Edit it in Gutenberg fully offline,
           then export a .zip or save it back to a folder when you are ready. Nothing is uploaded anywhere.
@@ -186,7 +196,7 @@ export function SitesScreen({
             Import .zip or files
           </button>
         </div>
-        <div className="form-row local-blank-row">
+        <form className="form-row local-blank-row" onSubmit={(e) => { e.preventDefault(); if (!importing) { onImportLocal(localAdapter.blankSite(blankName)); setBlankName(''); } }}>
           <Field label="New blank local site name" htmlFor="blank-site-name" hint="Starts with index.html + style.css, saved on this device.">
             <input
               id="blank-site-name"
@@ -197,24 +207,17 @@ export function SitesScreen({
               placeholder="My new site"
             />
           </Field>
-          <button
-            type="button"
-            className="btn"
-            disabled={Boolean(importing)}
-            onClick={() => {
-              onImportLocal(localAdapter.blankSite(blankName));
-              setBlankName('');
-            }}
-          >
+          <button type="submit" className="btn" disabled={Boolean(importing)}>
             New blank local site
           </button>
-        </div>
+        </form>
         <input
           ref={folderInputRef}
           type="file"
           className="sr-only"
           aria-label="Choose a site folder"
           webkitdirectory=""
+          tabIndex={-1}
           onChange={(e) => {
             void onBrowserFiles(e.target.files);
             e.target.value = '';
@@ -227,6 +230,7 @@ export function SitesScreen({
           aria-label="Choose a site zip or loose files"
           multiple
           accept=".zip,.html,.htm,.css,.js,.json,.png,.jpg,.jpeg,.gif,.webp,.svg,.woff,.woff2,.mp4,.mp3"
+          tabIndex={-1}
           onChange={(e) => {
             void onBrowserFiles(e.target.files);
             e.target.value = '';
@@ -236,7 +240,7 @@ export function SitesScreen({
 
       <div className="two-col">
         <div className="card">
-          <h2>{form.id ? 'Edit GitHub site' : 'Add a GitHub site'}</h2>
+          <h2>{form.id ? 'Edit GitHub site' : 'Option B — from GitHub'}</h2>
           {!githubConnected ? (
             <p className="field-hint">
               Tip: connect GitHub first and your repositories become searchable here.{' '}
@@ -286,7 +290,6 @@ export function SitesScreen({
                   value={form.owner}
                   onChange={(e) => set('owner', e.target.value)}
                   placeholder="github-username-or-org"
-                  required
                 />
               </Field>
               <Field label="Repository" htmlFor="site-repo" hint="The repo name, exactly as it appears on GitHub.">
@@ -299,7 +302,6 @@ export function SitesScreen({
                   onChange={(e) => set('repo', e.target.value)}
                   onBlur={() => void fetchBranches(form.owner.trim(), form.repo.trim())}
                   placeholder="my-static-site"
-                  required
                 />
               </Field>
             </div>
@@ -322,7 +324,7 @@ export function SitesScreen({
               hint={
                 branchesLoading
                   ? 'Loading branches from GitHub…'
-                  : 'The branch your site files are pulled from and pushed back to. Usually “main”.'
+                  : branchError || 'The branch (version line) your site files come from and go back to. Usually “main”.'
               }
               onChange={(value) => set('branch', value)}
             />
@@ -374,7 +376,7 @@ export function SitesScreen({
                     <div className="site-card-main">
                       <strong>
                         {site.name}
-                        {isActive ? <span className="tag tag-ok">Active — open in Editor</span> : null}
+                        {isActive ? <span className="tag tag-ok">Currently open</span> : null}
                         {site.kind === 'local' ? <span className="tag tag-ok">Local — no GitHub</span> : null}
                         {repoInfo ? (
                           <span className="tag">{repoInfo.isPrivate ? 'Private repo' : 'Public repo'}</span>
@@ -411,10 +413,10 @@ export function SitesScreen({
                         <button
                           type="button"
                           className="btn btn-small"
-                          aria-label={`Make ${site.name} the active site`}
-                          onClick={() => onSelect(site.id)}
+                          aria-label={`Open ${site.name} in the Editor`}
+                          onClick={() => { onSelect(site.id); onNavigate('editor'); }}
                         >
-                          Make active
+                          Open in Editor
                         </button>
                       ) : null}
                       {site.kind !== 'local' ? (

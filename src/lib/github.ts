@@ -41,6 +41,8 @@ export interface GitHubErrorExtra {
   cause?: unknown;
 }
 
+function finiteOr(n: number, fallback: number): number { return Number.isFinite(n) && n > 0 ? n : fallback; }
+
 export class GitHubError extends Error {
   commitSha?: string;
   treeSha?: string;
@@ -327,7 +329,9 @@ export function validatePushFiles(
     if (seen.has(f.path))
       errors.push({ path: f.path, size, code: "duplicate_path", message: `"${f.path}" appears more than once in this push.` });
     seen.add(f.path);
-    if (!f.path || f.path.startsWith("/") || f.path.split("/").includes(".."))
+    if (!f.path || f.path.startsWith("/") || f.path.includes("\\") || f.path.includes("\0")
+      || f.path.split("/").some((seg) => seg === ".." || seg === "." || seg === "")
+      || f.path === ".git" || f.path.startsWith(".git/"))
       errors.push({ path: f.path, size, code: "unsafe_path", message: `"${f.path}" is not a safe repository-relative path.` });
     if (f.content !== undefined && f.base64 !== undefined)
       errors.push({ path: f.path, size, code: "ambiguous_content", message: `"${f.path}" has both text and binary content; keep only one.` });
@@ -731,7 +735,7 @@ export class GitHubClient {
     return {
       deviceCode: String(j.device_code), userCode: String(j.user_code),
       verificationUri: String(j.verification_uri ?? "https://github.com/login/device"),
-      expiresIn: Number(j.expires_in ?? 900), interval: Number(j.interval ?? 5),
+      expiresIn: finiteOr(Number(j.expires_in), 900), interval: Math.max(1, finiteOr(Number(j.interval), 5)),
     };
   }
 
@@ -745,7 +749,7 @@ export class GitHubClient {
       return { status: "authorized", accessToken: String(j.access_token), tokenType: String(j.token_type ?? "bearer"), scope: String(j.scope ?? "") };
     switch (j.error) {
       case "authorization_pending": return { status: "pending" };
-      case "slow_down": return { status: "slow_down", interval: Number(j.interval ?? 10) };
+      case "slow_down": return { status: "slow_down", interval: Math.max(1, finiteOr(Number(j.interval), 10)) };
       case "expired_token": return { status: "expired" };
       case "access_denied": return { status: "denied" };
       default:
@@ -765,7 +769,7 @@ export class GitHubClient {
     }): Promise<string> {
     const opts = typeof onPendingOrOpts === "function"
       ? { onPending: onPendingOrOpts } : (onPendingOrOpts ?? {});
-    let interval = Math.max(1, dc.interval);
+    let interval = Math.max(1, finiteOr(dc.interval, 5)); const expiresIn = finiteOr(dc.expiresIn, 900);
     let elapsed = 0;
     const expired = () => {
       opts.onState?.("expired", { elapsedSec: elapsed, intervalSec: interval });
@@ -773,9 +777,9 @@ export class GitHubClient {
     };
     for (;;) {
       if (opts.signal?.aborted) throw this.abortedError();
-      if (elapsed >= dc.expiresIn) throw expired();
+      if (elapsed >= expiresIn) throw expired();
       await this.sleepAbortable(interval * 1000, opts.signal); elapsed += interval;
-      if (elapsed >= dc.expiresIn) throw expired(); // expired before this poll
+      if (elapsed >= expiresIn) throw expired(); // expired before this poll
       const r = await this.pollDeviceTokenOnce(clientId, dc.deviceCode,
         { signal: opts.signal, timeoutMs: opts.timeoutMs });
       if (r.status === "authorized") {
@@ -1031,7 +1035,7 @@ export class GitHubClient {
         continue;
       }
       const f = byPath.get(d.path);
-      if (!f) continue;
+      if (!f) throw new Error(`Push plan is inconsistent: ${d.path} is marked ${d.status} but its file content is missing. Pull again and retry — nothing was pushed.`);
       const blob = await this.request<{ sha: string }>(`/repos/${seg(owner)}/${seg(repo)}/git/blobs`, {
         method: "POST",
         body: JSON.stringify(f.base64 !== undefined

@@ -58,7 +58,7 @@
 		var key = attrs.content != null ? 'content' : (attrs.value != null ? 'value' : null);
 		if (!key) return false;
 		var current = String(attrs[key]);
-		var next = current.split(original).join(replacement);
+		var next = current.split(original).join(escapeHtml(replacement));
 		if (next === current) return false;
 		wp.data.dispatch('core/block-editor').updateBlockAttributes(block.clientId, makeAttrs(key, next));
 		return true;
@@ -75,7 +75,7 @@
 		if (attrs.content == null) return false;
 		var sep = /[.!?]\s*$/.test(String(attrs.content)) ? ' ' : ' ';
 		wp.data.dispatch('core/block-editor').updateBlockAttributes(
-			block.clientId, { content: String(attrs.content) + sep + text });
+			block.clientId, { content: String(attrs.content) + sep + escapeHtml(text) });
 		return true;
 	}
 

@@ -84,6 +84,7 @@ export function EditorScreen({
   const wrapRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<PlaygroundHandle | null>(null);
   const [fullscreenMode, setFullscreenMode] = useState<FullscreenMode>('off');
+  const [fileFilter, setFileFilter] = useState('');
   const fullscreenActive = fullscreenMode !== 'off';
 
   const files = useMemo(() => (pulled ? sortFiles(pulled.files) : []), [pulled]);
@@ -203,6 +204,17 @@ export function EditorScreen({
     }
   }
 
+  /** Gutenberg edits only count after Import — guard publish/export. */
+  async function guardPublish(action: () => void) {
+    if (boot === 'ready') {
+      const choice = window.confirm(
+        'Edits made in the visual editor (Gutenberg) only count after “Import into draft”.\n\nOK = import them now, then continue. Cancel = continue without those edits.',
+      );
+      if (choice) await importFromGutenberg();
+    }
+    action();
+  }
+
   async function importFromGutenberg() {
     if (!selected) return;
     try {
@@ -257,7 +269,7 @@ export function EditorScreen({
           </p>
         </div>
         <div className="screen-head-actions">
-          <label className="check" title="Optional Orion-Synthexis plugin: export includes the client-side AI chat page, per-page chat box and a knowledge pack built from the whole site plus knowledge-pack/. Activate the Orion-Synthexis (StanPress AI) plugin in WordPress for editor assistance. Off = zero footprint.">
+          <details className="orion-details"><summary>Orion-Synthexis AI for visitors (optional)</summary><p className="field-hint">Adds a chat page + per-page chat box when you export/publish. Off = nothing added.</p><label className="check" title="Optional Orion-Synthexis plugin: export includes the client-side AI chat page, per-page chat box and a knowledge pack built from the whole site plus knowledge-pack/. Activate the Orion-Synthexis (StanPress AI) plugin in WordPress for editor assistance. Off = zero footprint.">
             <input
               type="checkbox"
               checked={Boolean(site.stanpressAi?.enabled)}
@@ -293,12 +305,13 @@ export function EditorScreen({
               </label>
             </span>
           ) : null}
+          </details>
           {site.kind === 'local' ? (
             <>
-              <button type="button" className="btn btn-ghost" onClick={onExportFolder} disabled={!pulled}>
+              <button type="button" className="btn btn-ghost" onClick={() => void guardPublish(onExportFolder)} disabled={!pulled}>
                 Save to folder
               </button>
-              <button type="button" className="btn btn-primary" onClick={onExportZip} disabled={!pulled}>
+              <button type="button" className="btn btn-primary" onClick={() => void guardPublish(onExportZip)} disabled={!pulled}>
                 <IconPush size={16} /> Export .zip{dirtyCount > 0 ? ` (${dirtyCount} changed)` : ''}
               </button>
             </>
@@ -307,7 +320,7 @@ export function EditorScreen({
               <button type="button" className="btn btn-ghost" onClick={onPull} disabled={pulling}>
                 <IconPull size={16} /> {pulling ? 'Pulling…' : pulled ? 'Pull latest' : 'Pull site'}
               </button>
-              <button type="button" className="btn btn-primary" onClick={onOpenPush} disabled={dirtyCount === 0}>
+              <button type="button" className="btn btn-primary" onClick={() => void guardPublish(onOpenPush)} disabled={dirtyCount === 0 && boot !== 'ready'} title={dirtyCount === 0 ? 'Make a change first — visual-editor edits count after Import into draft' : undefined}>
                 <IconPush size={16} /> Review &amp; push{dirtyCount > 0 ? ` (${dirtyCount})` : ''}
               </button>
             </>
@@ -364,10 +377,11 @@ export function EditorScreen({
         </EmptyState>
       ) : (
         <div className="editor-layout">
-          <aside className="page-list" aria-label="Pages in this site">
-            <h2>Pages</h2>
+          <aside className="page-list" aria-label="Files in this site">
+            <h2>Files</h2>
+            {files.length > 15 ? (<input type="search" aria-label="Filter files" placeholder="Filter files…" value={fileFilter} onChange={(e) => setFileFilter(e.target.value)} />) : null}
             <ul>
-              {files.map((file) => {
+              {files.filter((f) => !fileFilter || f.path.toLowerCase().includes(fileFilter.toLowerCase())).map((file) => {
                 const isDirty = file.path in dirty;
                 const isSelected = selected?.path === file.path;
                 return (
@@ -379,9 +393,8 @@ export function EditorScreen({
                       onClick={() => onSelectPath(file.path)}
                     >
                       <span className="page-path">{file.path}</span>
-                      {isDirty ? (
-                        <span className="dirty-dot" title="Unsaved local changes" aria-label="unsaved changes" />
-                      ) : null}
+                      {isDirty ? <span className="tag tag-warn">changed</span> : null}
+                      {!isHtmlPage(file.path) ? <span className="tag">asset</span> : null}
                     </button>
                   </li>
                 );
@@ -396,10 +409,10 @@ export function EditorScreen({
             <div className="tabs" role="tablist" aria-label="Editor views">
               {(
                 [
-                  ['gutenberg', 'Gutenberg'],
-                  ['html', 'HTML source'],
+                  ['gutenberg', 'Visual editor'],
+                  ['html', 'Code (HTML)'],
                   ['preview', 'Preview'],
-                  ['blocks', 'Blocks'],
+                  ['blocks', 'Blocks (advanced)'],
                 ] as Array<[EditorTab, string]>
               ).map(([value, label]) => (
                 <button
@@ -414,7 +427,13 @@ export function EditorScreen({
                 </button>
               ))}
               {selected && selected.path in dirty ? (
-                <span className="editor-dirty-note">Draft changes saved locally</span>
+                <>
+                  <span className="editor-dirty-note">Draft changes saved on this device</span>
+                  <button type="button" className="btn btn-small btn-ghost"
+                    onClick={() => { if (window.confirm(`Undo all draft changes to ${selected.path}? This cannot be undone.`)) onEdit(selected.path, selected.content); }}>
+                    Revert this page
+                  </button>
+                </>
               ) : null}
             </div>
 
@@ -439,17 +458,22 @@ export function EditorScreen({
                     <IconExitFullscreen size={15} /> Exit full screen
                   </button>
                 ) : null}
+                <p className="steps-strip" aria-label="Visual editor steps">
+                  <strong>1</strong> Start editor <span aria-hidden="true">→</span> <strong>2</strong> Edit visually{' '}
+                  <span aria-hidden="true">→</span> <strong>3</strong> Import into draft (required before export/publish)
+                </p>
                 <div className="playground-bar">
                   <span role="status" aria-live="polite">
-                    {boot === 'idle' && 'WordPress Playground has not started yet.'}
+                    {boot === 'idle' && 'Visual editor not started yet. First start can take up to a minute — it runs on this device, offline.'}
                     {boot === 'booting' && <Spinner label="Booting bundled WordPress Playground (offline)…" />}
                     {boot === 'ready' &&
-                      'Gutenberg ready. Edit there, then Import into draft to bring the page back.'}
+                      'Visual editor ready. Edit there, then press Import into draft — export/publish uses the draft.'}
                     {boot === 'error' && 'Playground failed to boot.'}
                   </span>
                   <span className="playground-actions">
-                    <button type="button" className="btn btn-small" onClick={bootEditor} disabled={boot === 'booting'}>
-                      {boot === 'ready' ? 'Reload page in Gutenberg' : 'Start Gutenberg editor'}
+                    <button type="button" className={boot === 'ready' ? 'btn btn-small' : 'btn btn-primary'} disabled={boot === 'booting'}
+                      onClick={() => { if (boot !== 'ready' || window.confirm('Reload the page in the visual editor? Edits not yet imported into your draft will be lost.')) void bootEditor(); }}>
+                      {boot === 'ready' ? 'Reload page in visual editor' : boot === 'error' ? 'Try starting again' : 'Start visual editor'}
                     </button>
                     <button
                       type="button"
@@ -517,12 +541,15 @@ export function EditorScreen({
             ) : null}
 
             {tab === 'preview' && selected ? (
+              <>
+              <p className="field-hint">Preview shows this page on its own — linked styles and images may not appear here. The exported site includes them.</p>
               <iframe
                 className="preview-frame"
                 title={`Preview of ${selected.path}`}
                 sandbox=""
                 srcDoc={currentContent}
               />
+              </>
             ) : null}
 
             {tab === 'blocks' && selected ? (

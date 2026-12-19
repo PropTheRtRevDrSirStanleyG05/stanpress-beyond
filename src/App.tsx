@@ -61,6 +61,7 @@ export default function App() {
   const [toolsLoading, setToolsLoading] = useState(false);
 
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [aiUndo, setAiUndo] = useState<{ path: string; before: string } | null>(null);
   const toastTimers = useRef<Map<string, number>>(new Map());
 
   const activeSite = useMemo(
@@ -74,11 +75,13 @@ export default function App() {
   const notify = useCallback((kind: Toast['kind'], message: string) => {
     const id = uid('toast');
     setToasts((prev) => [...prev.slice(-4), { id, kind, message }]);
-    const timer = window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-      toastTimers.current.delete(id);
-    }, 7000);
-    toastTimers.current.set(id, timer);
+    if (kind !== 'error') { // errors stay until dismissed — beginners need time to read them
+      const timer = window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+        toastTimers.current.delete(id);
+      }, 7000);
+      toastTimers.current.set(id, timer);
+    }
   }, []);
 
   /* ---------------- initial load + persistence ---------------- */
@@ -458,6 +461,7 @@ export default function App() {
       notify('info', 'Select a page in the Editor first.');
       return;
     }
+    setAiUndo({ path: selectedPath, before: dirty[selectedPath] ?? pulled?.files.find((f) => f.path === selectedPath)?.content ?? '' });
     editFile(selectedPath, html);
     setScreen('editor');
     notify('success', `AI HTML applied to ${selectedPath} draft — check Editor → Preview before pushing.`);
@@ -480,6 +484,17 @@ export default function App() {
       setToolsLoading(false);
     }
   }
+
+  const navigate = useCallback((next: Screen) => {
+    setScreen(next);
+    const titles: Record<Screen, string> = { editor: 'Editor', sites: 'Sites', github: 'GitHub', media: 'Media — Internet Archive', ai: 'AI assistant (optional)', settings: 'Settings' };
+    document.title = `${titles[next]} — StanPress Beyond`;
+    requestAnimationFrame(() => {
+      document.querySelector('.app-main')?.scrollTo({ top: 0 });
+      const h = document.querySelector<HTMLElement>('.app-main h1');
+      if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+    });
+  }, []);
 
   const selectedContent = selectedPath
     ? (dirty[selectedPath] ?? pulled?.files.find((f) => f.path === selectedPath)?.content)
@@ -505,18 +520,24 @@ export default function App() {
         onPull={() => void pullActiveSite()}
         onPush={() => void openPush()}
         onExportZip={() => void exportActiveZip()}
-        onNavigate={setScreen}
+        onNavigate={navigate}
       />
       <div className="app-body">
-        <Sidebar screen={screen} onNavigate={setScreen} dirtyCount={dirtyCount} />
+        <Sidebar screen={screen} onNavigate={navigate} dirtyCount={dirtyCount} />
         <main id="main" className="app-main" tabIndex={-1}>
           {!loaded ? (
-            <p className="loading-note" role="status">
-              Loading StanPress Beyond…
-            </p>
+            <p className="loading-note" role="status">Loading StanPress Beyond…</p>
+          ) : null}
+          {loaded && aiUndo ? (
+            <div className="banner banner-warn" role="alert">
+              <div className="banner-body"><strong>AI changed {aiUndo.path}</strong>
+                <div>Your local draft was updated — nothing is published until you export or push.</div></div>
+              <button type="button" className="btn btn-small" onClick={() => { editFile(aiUndo.path, aiUndo.before); setAiUndo(null); notify('success', `Undid the AI change to ${aiUndo.path}.`); }}>Undo AI change</button>
+              <button type="button" className="btn btn-small btn-ghost" onClick={() => setAiUndo(null)}>Keep it</button>
+            </div>
           ) : null}
 
-          {screen === 'editor' ? (
+          {loaded && screen === 'editor' ? (
             <EditorScreen
               site={activeSite}
               pulled={pulled}
@@ -533,7 +554,7 @@ export default function App() {
               onOpenPush={() => void openPush()}
               onExportZip={() => void exportActiveZip()}
               onExportFolder={() => void exportActiveFolder()}
-              onNavigate={setScreen}
+              onNavigate={navigate}
               notify={notify}
               onToggleStanpressAi={(enabled) => {
                 if (!activeSite) return;
@@ -553,7 +574,7 @@ export default function App() {
             />
           ) : null}
 
-          {screen === 'sites' ? (
+          {loaded && screen === 'sites' ? (
             <SitesScreen
               sites={sites}
               activeSiteId={activeSite?.id ?? ''}
@@ -566,12 +587,12 @@ export default function App() {
               onLoadRepos={() => void loadRepos()}
               onLoadBranches={loadBranches}
               onImportLocal={(outcome) => void importLocalSite(outcome)}
-              onNavigate={setScreen}
+              onNavigate={navigate}
               notify={notify}
             />
           ) : null}
 
-          {screen === 'github' ? (
+          {loaded && screen === 'github' ? (
             <GitHubScreen
               clientId={settings.githubClientId}
               onClientIdChange={(githubClientId) => setSettings((s) => ({ ...s, githubClientId }))}
@@ -582,7 +603,7 @@ export default function App() {
             />
           ) : null}
 
-          {screen === 'media' ? (
+          {loaded && screen === 'media' ? (
             <MediaScreen
               session={iaSession}
               onConnected={setIaSession}
@@ -596,7 +617,7 @@ export default function App() {
             />
           ) : null}
 
-          {screen === 'ai' ? (
+          {loaded && screen === 'ai' ? (
             <AiScreen
               config={settings.ai}
               onConfigChange={(ai) => setSettings((s) => ({ ...s, ai }))}
@@ -613,7 +634,7 @@ export default function App() {
             />
           ) : null}
 
-          {screen === 'settings' ? (
+          {loaded && screen === 'settings' ? (
             <SettingsScreen
               settings={settings}
               sites={sites}
@@ -642,6 +663,7 @@ export default function App() {
           pushing={pushing}
           onClose={() => setPushOpen(false)}
           onPush={(opts) => void doPush(opts)}
+          onPull={() => void pullActiveSite()}
         />
       ) : null}
 

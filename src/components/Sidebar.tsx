@@ -15,7 +15,7 @@ const NAV: Array<{ screen: Screen; label: string; Icon: ComponentType<{ size?: n
   { screen: 'sites', label: 'Sites', Icon: IconSites },
   { screen: 'github', label: 'GitHub', Icon: IconGitHub },
   { screen: 'media', label: 'Media', Icon: IconMedia },
-  { screen: 'ai', label: 'AI / MCP', Icon: IconAi },
+  { screen: 'ai', label: 'AI assistant', Icon: IconAi },
   { screen: 'settings', label: 'Settings', Icon: IconSettings },
 ];
 
@@ -56,9 +56,9 @@ export function Sidebar({
           <BrandMark size={22} />
           <span>StanPress Beyond</span>
         </span>
-        Static GitHub sites only.
+        1 Open a site · 2 Edit · 3 Export or publish.
         <br />
-        Pull before you edit, review before you push.
+        Local folders need no account.
       </p>
     </nav>
   );

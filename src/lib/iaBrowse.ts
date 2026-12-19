@@ -107,6 +107,9 @@ export function iaAccountEmail(account: IaBrowseAccount | null | undefined): str
   return "";
 }
 
+function escapeHtmlAttr(v: string): string { return String(v).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;"); }
+function escapeHtmlText(v: string): string { return String(v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+
 export function iaAccountSignedIn(account: IaBrowseAccount | null | undefined): boolean {
   return Boolean(account?.keys?.access && account?.keys?.secret) || iaAccountEmail(account) !== "";
 }
@@ -125,9 +128,10 @@ export function buildUploaderQuery(email: string, search?: string): string {
   const term = (search ?? "").trim();
   if (!term) return base;
   const words = term.split(/\s+/).filter(Boolean).slice(0, 8);
-  const clauses = words.map(
-    (w) => `(title:(${escapeIaQueryTerm(w)}*) OR identifier:(${escapeIaQueryTerm(w)}*))`,
-  );
+  const clauses = words.map((w) => {
+    const safe = escapeIaQueryTerm(w.replace(/[()\[\]{}^~*?:|&!+\-]/g, " "));
+    return `(title:("${safe}"*) OR identifier:("${safe}"*))`;
+  });
   return `${base} AND ${clauses.join(" AND ")}`;
 }
 
@@ -319,7 +323,7 @@ export function iaInsertDescriptor(file: IaBrowseFile): IaInsertDescriptor {
       return {
         block: "core/paragraph",
         attributes: {
-          content: `<a href="${file.url}">${file.title}</a>`,
+          content: `<a href="${escapeHtmlAttr(file.url)}">${escapeHtmlText(file.title)}</a>`,
         },
         attachment,
       };

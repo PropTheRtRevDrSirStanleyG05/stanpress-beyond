@@ -102,10 +102,17 @@ export class IndexedDbStore implements KeyValueStore {
   ): Promise<T> {
     const db = await this.db();
     return new Promise<T>((resolve, reject) => {
-      const request = run(db.transaction(this.storeName, mode).objectStore(this.storeName));
-      request.onsuccess = () => resolve(request.result);
+      const transaction = db.transaction(this.storeName, mode);
+      const request = run(transaction.objectStore(this.storeName));
+      let result: T;
+      request.onsuccess = () => { result = request.result; };
       request.onerror = () =>
         reject(isQuotaError(request.error) ? new StorageQuotaError() : request.error);
+      transaction.oncomplete = () => resolve(result);
+      transaction.onabort = () =>
+        reject(isQuotaError(transaction.error) ? new StorageQuotaError() : (transaction.error ?? new Error("IndexedDB transaction aborted.")));
+      transaction.onerror = () =>
+        reject(isQuotaError(transaction.error) ? new StorageQuotaError() : transaction.error);
     });
   }
 
@@ -281,14 +288,19 @@ export class AppStorage {
   }
   async saveSettings(settings: AppSettings): Promise<void> {
     // Defense in depth: strip anything secret-shaped before persisting.
-    const { ...safe } = settings as Record<string, unknown>;
-    for (const k of ["githubToken", "iaSecret", "aiApiKey", "password", "token"])
-      delete safe[k];
-    if (safe.ai && typeof safe.ai === "object") {
-      const ai = { ...(safe.ai as Record<string, unknown>) };
-      delete ai.apiKey;
-      safe.ai = ai;
-    }
+    const scrub = (v: unknown): unknown => {
+      if (Array.isArray(v)) return v.map(scrub);
+      if (v && typeof v === "object") {
+        const out: Record<string, unknown> = {};
+        for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+          if (/authorization|api[-_]?key|secret|token|password|credential/i.test(k)) continue;
+          out[k] = scrub(val);
+        }
+        return out;
+      }
+      return v;
+    };
+    const safe = scrub(settings) as Record<string, unknown>;
     await this.kv.set("settings", safe);
   }
 

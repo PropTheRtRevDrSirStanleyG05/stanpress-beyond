@@ -144,16 +144,17 @@ export function AiScreen({
     <section className="screen" aria-labelledby="ai-heading">
       <div className="screen-head">
         <div>
-          <h1 id="ai-heading">AI / MCP</h1>
+          <h1 id="ai-heading">AI assistant (optional)</h1>
           <p className="screen-sub">
-            Bring your own key, bring your own tools. Nothing is sent anywhere until you send a message.
+            Optional — StanPress works fully without this. Connect your own AI account/key if you want help writing.
+            Nothing is sent anywhere until you send a message.
           </p>
         </div>
       </div>
 
       <div className="two-col">
         <div className="card">
-          <h2>AI endpoint (BYOK)</h2>
+          <h2>Your AI account (bring your own key)</h2>
           <div className="form-stack">
             <Field label="Provider preset" htmlFor="ai-provider">
               <select id="ai-provider" value={config.provider} onChange={(e) => pickPreset(e.target.value)}>
@@ -164,7 +165,7 @@ export function AiScreen({
                 ))}
               </select>
             </Field>
-            <Field label="Endpoint (OpenAI-compatible base URL)" htmlFor="ai-endpoint">
+            <Field label="Service address (endpoint)" htmlFor="ai-endpoint" hint="From your AI provider or local app (LM Studio/Ollama). Example: http://localhost:1234/v1">
               <input
                 id="ai-endpoint"
                 type="url"
@@ -175,7 +176,7 @@ export function AiScreen({
                 placeholder="http://localhost:1234/v1"
               />
             </Field>
-            <Field label="Model" htmlFor="ai-model" hint={preset?.modelHint}>
+            <Field label="Model name" htmlFor="ai-model" hint={preset?.modelHint}>
               <input
                 id="ai-model"
                 type="text"
@@ -186,7 +187,7 @@ export function AiScreen({
                 placeholder="model-id"
               />
             </Field>
-            <Field label="API key" htmlFor="ai-key" hint={`${preset?.keyHint ?? ''} Stored on this device only.`}>
+            <Field label="Your API key" htmlFor="ai-key" hint={`${preset?.keyHint ?? ''} Stored on this device only.`}>
               <input
                 id="ai-key"
                 type="password"
@@ -209,7 +210,7 @@ export function AiScreen({
         </div>
 
         <div className="card">
-          <h2>MCP servers</h2>
+          <h2>Advanced: extra tools for the AI (MCP)</h2>
           <p className="field-hint">
             HTTP and SSE servers work everywhere. stdio servers run a local command, so they are desktop-only
             {isTauri() && !android ? ' (available in this desktop app)' : ''}.
@@ -356,6 +357,12 @@ export function AiScreen({
 
       <div className="card chat-card">
         <h2>Chat</h2>
+          <Banner kind="warn" title="What gets sent">
+            <p>When you send a message, your message{pageHtml ? ' and this page’s HTML' : ''} go to the AI service
+            above, which may charge your key. Suggested edits change your local draft only — nothing is published
+            until you export or push, and you can undo an AI change.</p>
+          </Banner>
+          <p className="field-hint" role="status">{config.endpoint && config.model ? `Ready: ${config.model}` : `Not ready yet — missing ${!config.endpoint ? 'service address' : 'model name'}. Fill in “Your AI account” first.`}</p>
         <p className="field-hint">
           Live preview: the model edits the current page with page tools (and any MCP tools); edits land in your
           local draft automatically — check them in Editor → Preview. A full page returned in an{' '}

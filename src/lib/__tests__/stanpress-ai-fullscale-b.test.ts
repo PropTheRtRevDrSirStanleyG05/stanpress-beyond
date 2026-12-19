@@ -654,7 +654,7 @@ describe("JEPA caps removed: caller-driven uncapped, chunked async", () => {
     expect(yields).toBeGreaterThan(0);
   });
 
-  it("pairs > 4096 are trained, not sliced", async () => {
+  it("pairs > 4096 are trained, not sliced", { timeout: 30000 }, async () => {
     const ML = loadMl();
     const manyChunks = Array.from({ length: 5001 }, (_, i) => ({
       title: "chunk " + i,

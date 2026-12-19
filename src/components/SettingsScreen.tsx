@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { downloadText, isAndroid, isTauri, type UiSettings, type UiSite } from './model';
 import { IconExternal } from './icons';
 import { Banner } from './ui';
@@ -19,6 +20,8 @@ export function SettingsScreen({
   onImportSites: (sites: UiSite[]) => void;
   notify: (kind: 'success' | 'error' | 'info', message: string) => void;
 }) {
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [pendingImport, setPendingImport] = useState<UiSite[] | null>(null);
   function exportConfig() {
     // Secrets never leave in an export.
     const safe = {
@@ -39,8 +42,7 @@ export function SettingsScreen({
     try {
       const parsed = JSON.parse(await file.text()) as { sites?: UiSite[] };
       if (!Array.isArray(parsed.sites)) throw new Error('That file has no sites list.');
-      onImportSites(parsed.sites);
-      notify('success', `Imported ${parsed.sites.length} site${parsed.sites.length === 1 ? '' : 's'}.`);
+      setPendingImport(parsed.sites); // confirm before replacing — see below
     } catch (err) {
       notify('error', `Import failed: ${err instanceof Error ? err.message : 'unreadable file'}`);
     }
@@ -50,8 +52,8 @@ export function SettingsScreen({
     <section className="screen" aria-labelledby="settings-heading">
       <div className="screen-head">
         <div>
-          <h1 id="settings-heading">Settings</h1>
-          <p className="screen-sub">Storage, safety, versions, and licensing.</p>
+          <h1 id="settings-heading">About, storage &amp; safety</h1>
+          <p className="screen-sub">Where your work is stored, how secrets are handled, version, and license. Sign-ins live on the GitHub, Media, and AI screens.</p>
         </div>
       </div>
 
@@ -90,7 +92,7 @@ export function SettingsScreen({
           </ul>
           <div className="row-actions">
             <button type="button" className="btn" onClick={exportConfig}>
-              Export config (no secrets)
+              Export sites + settings (no secrets)
             </button>
             <label className="btn btn-ghost file-btn">
               Import sites…
@@ -106,26 +108,32 @@ export function SettingsScreen({
                 }}
               />
             </label>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={dirtyCount === 0}
-              onClick={() => {
-                onClearDrafts();
-                notify('info', 'Local drafts for the active site cleared. Pulled files are unchanged.');
-              }}
-            >
-              Clear active site drafts
-            </button>
+            {confirmClear ? (
+              <>
+                <span role="alert">Delete {dirtyCount} unpublished draft change{dirtyCount === 1 ? '' : 's'} on the active site? This cannot be undone.</span>
+                <button type="button" className="btn btn-danger" onClick={() => { onClearDrafts(); setConfirmClear(false); notify('info', 'Local drafts for the active site cleared. Pulled files are unchanged.'); }}>Yes, delete drafts</button>
+                <button type="button" className="btn btn-ghost" onClick={() => setConfirmClear(false)}>Keep drafts</button>
+              </>
+            ) : (
+              <button type="button" className="btn btn-ghost" disabled={dirtyCount === 0} onClick={() => setConfirmClear(true)}>
+                Clear active site drafts{dirtyCount ? ` (${dirtyCount})` : ''}
+              </button>
+            )}
+            {pendingImport ? (
+              <span role="alert">
+                Replace your {sites.length} site{sites.length === 1 ? '' : 's'} with the {pendingImport.length} in this file?
+                Local drafts for removed sites will be lost.{' '}
+                <button type="button" className="btn btn-danger" onClick={() => { onImportSites(pendingImport); notify('success', `Imported ${pendingImport.length} site${pendingImport.length === 1 ? '' : 's'}.`); setPendingImport(null); }}>Yes, replace</button>{' '}
+                <button type="button" className="btn btn-ghost" onClick={() => setPendingImport(null)}>Cancel</button>
+              </span>
+            ) : null}
           </div>
         </div>
 
         <div className="card">
           <h2>Versions &amp; updates</h2>
-          <p>
-            StanPress Beyond tracks the latest stable WordPress / Playground, Tauri, and React releases. Check the
-            project releases for the current version and what changed:
-          </p>
+          <p><strong>This copy: version 0.1.0</strong> (pre-release). StanPress Beyond tracks the latest stable
+            WordPress, Tauri, and React releases. Check releases (opens in browser) for updates:</p>
           <p>
             <a href={`${REPO_URL}/releases`} target="_blank" rel="noreferrer">
               StanPress Beyond releases <IconExternal size={13} />

@@ -228,7 +228,7 @@ class StanPress_AI {
 		);
 		wp_add_inline_script(
 			'stanpress-ai',
-			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index() ) . ';',
+			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . ';',
 			'before'
 		);
 		self::inline_config( 'stanpress-ai' );
@@ -255,7 +255,7 @@ class StanPress_AI {
 		);
 		wp_add_inline_script(
 			'stanpress-ai',
-			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index() ) . ';',
+			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . ';',
 			'before'
 		);
 		self::inline_config( 'stanpress-ai' );
@@ -304,7 +304,7 @@ class StanPress_AI {
 		);
 		wp_add_inline_script(
 			'stanpress-ai-editor',
-			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index() ) . ';',
+			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . ';',
 			'before'
 		);
 		self::inline_config( 'stanpress-ai-editor' );

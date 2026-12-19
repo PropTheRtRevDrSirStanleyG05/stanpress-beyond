@@ -21,6 +21,7 @@ export function PushModal({
   pushing,
   onClose,
   onPush,
+  onPull,
   deletedPaths = [],
 }: {
   site: UiSite;
@@ -30,6 +31,7 @@ export function PushModal({
   pushing: boolean;
   onClose: () => void;
   onPush: (opts: { message: string }) => void;
+  onPull?: () => void;
   /** Additive/optional: deletions are not in `dirty` today, so App need not pass this yet. */
   deletedPaths?: string[];
 }) {
@@ -109,13 +111,19 @@ export function PushModal({
   return (
     <Modal
       wide
-      title={`Push to GitHub — ${site.name}`}
+      closeDisabled={pushing}
+      title={`Review & publish — ${site.name}`}
       onClose={onClose}
       footer={
         <>
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={pushing}>
-            Not yet
+            Cancel
           </button>
+          {conflict && onPull ? (
+            <button type="button" className="btn btn-primary" onClick={() => { onClose(); onPull(); }}>
+              Download latest now
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn btn-primary"
@@ -142,15 +150,19 @@ export function PushModal({
         <Banner kind="warn" title="GitHub has a newer version than the one you edited">
           <p>{conflict}</p>
           <p>
-            To avoid overwriting that newer work: close this, press “Pull latest” in the Editor, check your pages
-            still look right, then push again. Your local draft is kept while you pull.
+            To avoid overwriting that newer work, download the latest version first, check your pages still look
+            right, then publish again. Your local draft is kept while you download.
           </p>
         </Banner>
       ) : null}
 
-      <p className="push-summary" role="status">
-        {summary}
-      </p>
+      <p className="push-summary" role="status">{summary}</p>
+      {site.stanpressAi?.enabled ? (
+        <Banner kind="info" title="Orion-Synthexis is on for this site">
+          <p>Its AI chat page, per-page chat box, and knowledge pack (built from the whole site) will also be
+          included in this publish, even though they are generated files and not listed below.</p>
+        </Banner>
+      ) : null}
       <p className="modal-lede">
         These files go to <strong>{site.owner}/{site.repo}</strong>, branch <strong>{site.branch}</strong>, all
         together in one commit — GitHub never sees a half-pushed site. You are pushing on top of the version you
@@ -164,19 +176,18 @@ export function PushModal({
           {renderGroup('Added', added, 'New file')}
           {renderGroup('Changed', changed, 'Changed file')}
           {renderGroup('Deleted', deleted, 'Deleted file')}
-          <p className="field-hint">Press a file to preview it below. + and − are lines added and removed.</p>
+          <p className="field-hint">Press a file to preview the new version below. + and − are lines added and removed compared with GitHub.</p>
         </>
       )}
 
       {preview ? (
         <>
           <h3 className="modal-subhead">Preview — {preview.path}</h3>
-          <iframe
-            className="preview-frame preview-frame-small"
-            title={`Preview of ${preview.kind} file ${preview.path}`}
-            sandbox=""
-            srcDoc={preview.content}
-          />
+          {/\.html?$/i.test(preview.path) ? (
+            <iframe className="preview-frame preview-frame-small" title={`Preview of new version of ${preview.path}`} sandbox="" srcDoc={preview.content} />
+          ) : (
+            <pre className="code-preview" aria-label={`New version of ${preview.path}`}>{preview.content.slice(0, 20000)}</pre>
+          )}
         </>
       ) : null}
 

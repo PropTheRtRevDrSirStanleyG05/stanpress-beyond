@@ -2125,7 +2125,10 @@
 			result.citations.forEach(function (cite, i) {
 				if (i) cites.appendChild(document.createTextNode(' · '));
 				var a = el('a', null, cite.title || cite.url);
-				a.href = cite.url;
+				// Allowlist: relative or http(s) only — never javascript:/data: from hostile knowledge.
+				a.href = /^(https?:\/\/|\/|\.\/|\.\.\/|#|[\w.-]+(?:\/[\w./-]*)?(?:[?#].*)?$)/i.test(String(cite.url || '')) && !/^\s*(javascript|data|vbscript):/i.test(String(cite.url || ''))
+					? cite.url : '#';
+				a.rel = 'noopener';
 				cites.appendChild(a);
 			});
 			msg.appendChild(cites);

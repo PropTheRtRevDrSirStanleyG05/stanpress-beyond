@@ -484,7 +484,8 @@ class StanPress {
 					'version'       => self::VERSION,
 					'restNamespace' => self::REST_NAMESPACE,
 					'siteProfile'   => self::get_site_profile(),
-				)
+				),
+				JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
 			) . ';',
 			'before'
 		);
@@ -526,7 +527,8 @@ class StanPress {
 				array(
 					'version'       => self::VERSION,
 					'restNamespace' => self::REST_NAMESPACE,
-				)
+				),
+				JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
 			) . ';',
 			'before'
 		);

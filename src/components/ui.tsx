@@ -1,21 +1,17 @@
 /** Small shared UI primitives: chips, fields, searchable select, modal, banners. */
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { cloneElement, isValidElement, useEffect, useId, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { IconAlert, IconCheck, IconX } from './icons';
 
-export function StatusChip({
-  label,
-  state,
-  title,
-}: {
-  label: string;
-  state: 'ok' | 'off' | 'warn' | 'busy';
-  title?: string;
+export function StatusChip({ label, state, title, onClick }: {
+  label: string; state: 'ok' | 'off' | 'warn' | 'busy'; title?: string; onClick?: () => void;
 }) {
-  return (
-    <span className={`chip chip-${state}`} title={title} role="status" aria-label={`${label}: ${state === 'ok' ? 'connected' : state === 'busy' ? 'working' : state === 'warn' ? 'needs attention' : 'not connected'}`}>
-      <span className="chip-dot" aria-hidden="true" />
-      {label}
-    </span>
+  const stateText = state === 'ok' ? 'connected' : state === 'busy' ? 'working…' : state === 'warn' ? 'needs setup' : 'not connected';
+  const inner = (<><span className="chip-dot" aria-hidden="true" />{label}: {stateText}</>);
+  return onClick ? (
+    <button type="button" className={`chip chip-${state} chip-btn`} title={title} onClick={onClick}
+      aria-label={`${label}: ${stateText}. Open setup.`}>{inner}</button>
+  ) : (
+    <span className={`chip chip-${state}`} title={title} role="status" aria-label={`${label}: ${stateText}`}>{inner}</span>
   );
 }
 
@@ -30,13 +26,17 @@ export function Field({
   children: ReactNode;
   htmlFor?: string;
 }) {
+  const hintId = useId();
+  const child = hint && isValidElement(children)
+    ? cloneElement(children as ReactElement<Record<string, unknown>>, {
+        'aria-describedby': [ (children.props as Record<string, unknown>)['aria-describedby'], hintId ].filter(Boolean).join(' '),
+      })
+    : children;
   return (
     <div className="field">
-      <label className="field-label" htmlFor={htmlFor}>
-        {label}
-      </label>
-      {children}
-      {hint ? <p className="field-hint">{hint}</p> : null}
+      <label className="field-label" htmlFor={htmlFor}>{label}</label>
+      {child}
+      {hint ? <p className="field-hint" id={hintId}>{hint}</p> : null}
     </div>
   );
 }
@@ -149,6 +149,7 @@ export function SearchSelect({
           aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
+          aria-activedescendant={open && filtered[highlight] ? `${listId}-${highlight}` : undefined}
           autoComplete="off"
           spellCheck={false}
           value={value}
@@ -179,9 +180,10 @@ export function SearchSelect({
         {open && filtered.length > 0 ? (
           <ul className="search-select-list" id={listId} role="listbox" aria-label={label}>
             {filtered.map((option, index) => (
-              <li key={option} role="option" aria-selected={index === highlight}>
+              <li key={option} id={`${listId}-${index}`} role="option" aria-selected={index === highlight}>
                 <button
                   type="button"
+                  tabIndex={-1}
                   className={index === highlight ? 'search-option highlighted' : 'search-option'}
                   onMouseEnter={() => setHighlight(index)}
                   onClick={() => pick(option)}
@@ -197,47 +199,52 @@ export function SearchSelect({
   );
 }
 
-export function Modal({
-  title,
-  onClose,
-  children,
-  footer,
-  wide,
-}: {
-  title: string;
-  onClose: () => void;
-  children: ReactNode;
-  footer?: ReactNode;
-  wide?: boolean;
+export function Modal({ title, onClose, children, footer, wide, closeDisabled }: {
+  title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean;
+  /** While true, Esc/backdrop/X cannot close (e.g. a push is in flight). */
+  closeDisabled?: boolean;
 }) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-
+  const closeRef = useRef(closeDisabled);
+  closeRef.current = closeDisabled;
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    panelRef.current?.querySelector<HTMLElement>('input, textarea, select, button')?.focus();
+    panelRef.current?.focus();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape' && !closeRef.current) onClose();
+      if (event.key === 'Tab' && panelRef.current) {
+        const focusables = [...panelRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), textarea, select, a[href], [tabindex]:not([tabindex="-1"])')];
+        if (focusables.length === 0) return;
+        const first = focusables[0]!; const last = focusables[focusables.length - 1]!;
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
     }
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
       previous?.focus?.();
     };
   }, [onClose]);
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !closeDisabled && onClose()}>
       <div
         ref={panelRef}
         className={wide ? 'modal modal-wide' : 'modal'}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
       >
         <div className="modal-head">
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close dialog">
+          <button type="button" className="icon-btn" onClick={onClose} disabled={closeDisabled} aria-label="Close dialog">
             <IconX size={18} />
           </button>
         </div>

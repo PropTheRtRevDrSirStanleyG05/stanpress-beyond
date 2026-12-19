@@ -34,8 +34,8 @@ describe("uploader query", () => {
   it("narrows with search words over title/identifier and escapes quotes", () => {
     const q = buildUploaderQuery('a"b@example.com', 'cat "video"');
     expect(q).toContain('uploader:"a\\"b@example.com"');
-    expect(q).toContain("title:(cat*)");
-    expect(q).toContain("identifier:(cat*)");
+    expect(q).toContain('title:("cat"*)');
+    expect(q).toContain('identifier:("cat"*)');
   });
 
   it("builds a paginated advancedsearch URL", () => {

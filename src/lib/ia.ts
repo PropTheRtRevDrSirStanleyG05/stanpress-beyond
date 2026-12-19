@@ -821,12 +821,21 @@ export interface IaUploadRequest {
 }
 
 /** Build the S3 PUT request (pure; testable without network). */
+/** Reject traversal/empty segments — ".." must never reach an IA URL. */
+export function sanitizeIaFilename(filename: string): string {
+  const parts = String(filename).replace(/\\/g, "/").split("/");
+  if (parts.some((p) => p === "" || p === "." || p === ".." || p.includes("\0"))) {
+    throw new Error(`Unsafe Internet Archive filename: ${filename}`);
+  }
+  return parts.map(encodeURIComponent).join("/");
+}
+
 export function buildUploadRequest(args: {
   identifier: string; filename: string; keys: IaKeys;
   metadata?: IaMetadata; contentType?: string; makeBucket?: boolean;
 }): IaUploadRequest {
   const id = sanitizeIdentifier(args.identifier);
-  const file = args.filename.split("/").map(encodeURIComponent).join("/");
+  const file = sanitizeIaFilename(args.filename);
   const headers: Record<string, string> = {
     Authorization: `LOW ${args.keys.access}:${args.keys.secret}`,
     "x-amz-auto-make-bucket": args.makeBucket === false ? "0" : "1",
@@ -996,7 +1005,7 @@ export async function iaUpload(args: {
 
 // ------------------------------------------------------------ hotlink/embed
 export function hotlinkUrl(identifier: string, filename: string): string {
-  const file = filename.split("/").map(encodeURIComponent).join("/");
+  const file = sanitizeIaFilename(filename);
   return `https://archive.org/download/${sanitizeIdentifier(identifier)}/${file}`;
 }
 export function detailsUrl(identifier: string): string {

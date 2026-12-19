@@ -113,3 +113,24 @@ describe("local site import/export (no GitHub)", () => {
     expect(result.files.find((f) => f.path === "notes")!.base64).toBeTruthy();
   });
 });
+
+describe("bug hunt 2026-12-19: zip bomb + export traversal", () => {
+  it("rejects a zip whose central directory claims huge uncompressed size before inflating", async () => {
+    const { zipSync } = await import("fflate");
+    const zip = zipSync({ "index.html": new TextEncoder().encode("<h1>hi</h1>") });
+    // Patch central-directory uncompressed size to 500MB (zip bomb header).
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    for (let i = 0; i + 4 <= zip.length; i++) {
+      if (view.getUint32(i, true) === 0x02014b50) { view.setUint32(i + 24, 500 * 1024 * 1024, true); break; }
+    }
+    expect(() => importZip(zip)).toThrow(/expands to more than/);
+  });
+  it("exportFiles sanitizes hostile base paths (no zip-slip entries)", () => {
+    const out = exportFiles([
+      { path: "../evil.html", content: "x" },
+      { path: "ok/index.html", content: "y" },
+      { path: "/abs.html", content: "z" },
+    ]);
+    expect(out.map((f) => f.path)).toEqual(["ok/index.html"]);
+  });
+});

@@ -368,8 +368,8 @@ export function MediaScreen({
         <div>
           <h1 id="media-heading">Media — Internet Archive</h1>
           <p className="screen-sub">
-            Media is hosted free on archive.org and linked (hotlinked) into your pages, so big videos don&apos;t
-            bloat your Git repo.
+            Big files live free on archive.org and your pages link to them (hotlinking), so your site stays small.
+            Steps: 1 Sign in → 2 Add files → 3 Upload → 4 Insert into a page.
           </p>
         </div>
       </div>
@@ -540,6 +540,11 @@ export function MediaScreen({
 
       <div className="card">
         <h2>Upload media</h2>
+        <Banner kind="warn" title="Uploads are public">
+          <p>Files uploaded to archive.org are <strong>public</strong>, and the item name becomes a permanent web
+          address. Only upload files you have the right to share — never private documents or passwords.</p>
+        </Banner>
+        {!session ? <p className="field-hint"><strong>Sign in above first</strong> — you can look around here, but uploading needs your archive.org account.</p> : null}
         <p>
           Add one file or many. They all go into one archive.org item (one page on archive.org), and each file gets
           its own direct link for your pages.
@@ -907,7 +912,7 @@ export function MediaScreen({
                       ) : null}
                     </div>
                     {!canInsert ? (
-                      <span className="field-hint">Pull a site in the Editor to enable one-click insert.</span>
+                      <span className="field-hint">Open a site and page in the Editor to enable Insert. Insert adds media at the end of the page — move it in the Editor afterwards. Copy embed = code to paste; Copy link = just the address.</span>
                     ) : null}
                   </div>
                 </li>

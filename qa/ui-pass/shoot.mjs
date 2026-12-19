@@ -1,0 +1,27 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+process.env.PLAYWRIGHT_BROWSERS_PATH = new URL('../tools/browsers', import.meta.url).pathname;
+const { chromium } = await import('../tools/node_modules/playwright-core/index.mjs');
+const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.json':'application/json'};
+const srv=createServer(async(req,res)=>{let p=decodeURIComponent(new URL(req.url,'http://x').pathname); if(p==='/')p='/index.html';
+ try{const b=await readFile(join('dist',p));res.writeHead(200,{'content-type':types[extname(p)]||'application/octet-stream'});res.end(b);}
+ catch{const b=await readFile('dist/index.html');res.writeHead(200,{'content-type':'text/html'});res.end(b);}});
+await new Promise(r=>srv.listen(0,'127.0.0.1',r));
+const base=`http://127.0.0.1:${srv.address().port}`;
+const browser=await chromium.launch(); const errors=[];
+const page=await browser.newPage({viewport:{width:1280,height:900}});
+page.on('pageerror',e=>errors.push(e.message));
+await page.goto(base,{waitUntil:'networkidle'}); await page.waitForTimeout(800);
+await page.screenshot({path:'qa/ui-pass/sites-welcome.png',fullPage:true});
+const welcome=await page.locator('text=Welcome — edit a website in 3 steps').count();
+await page.getByRole('button',{name:/AI assistant/}).click(); await page.waitForTimeout(400);
+await page.screenshot({path:'qa/ui-pass/ai-optional.png',fullPage:true});
+await page.getByRole('button',{name:/Media/}).click(); await page.waitForTimeout(400);
+const pub=await page.locator('text=Uploads are public').count();
+await page.screenshot({path:'qa/ui-pass/media-public-warning.png',fullPage:true});
+const mob=await browser.newPage({viewport:{width:390,height:844}});
+await mob.goto(base,{waitUntil:'networkidle'}); await mob.waitForTimeout(800);
+await mob.screenshot({path:'qa/ui-pass/sites-mobile.png',fullPage:true});
+console.log(JSON.stringify({welcome,pub,errors}));
+await browser.close(); srv.close();

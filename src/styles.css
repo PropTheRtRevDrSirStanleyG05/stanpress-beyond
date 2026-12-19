@@ -1591,3 +1591,31 @@ details.advanced > summary:focus-visible {
   .local-blank-row { flex-direction: column; align-items: stretch; }
   .local-site-card .row-actions .btn { flex: 1 1 100%; }
 }
+
+/* --- Beginner UI pass (2026-12-19): contrast, touch, mobile --- */
+:root { --text-faint: #93a7bc; } /* was #6e8093 (~4.2:1) -> AA on card/raised */
+.btn, .tab, .nav-item { min-height: 44px; }
+.btn-small { min-height: 40px; }
+.icon-btn { min-width: 44px; min-height: 44px; }
+.link-btn { padding: 6px 2px; }
+.chip-btn { cursor: pointer; font: inherit; }
+.welcome-card { border-color: var(--accent-strong); }
+.welcome-steps li { margin: 6px 0; line-height: 1.5; }
+.steps-strip { margin: 0 0 8px; color: var(--text-muted); font-size: 0.92rem; }
+.steps-strip strong { color: var(--accent); }
+.tag-warn { color: var(--warn); border-color: var(--warn); }
+.orion-details { max-width: 420px; }
+.orion-details summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+.modal-foot { position: sticky; bottom: 0; background: var(--bg-card); }
+.code-preview { max-height: 300px; overflow: auto; background: var(--bg-input); padding: 12px; border-radius: var(--radius-small); white-space: pre-wrap; word-break: break-word; }
+@media (max-width: 720px) {
+  .btn { white-space: normal; max-width: 100%; }
+  input, select, textarea { font-size: 16px; } /* prevent iOS focus zoom */
+  .header-status { display: none; } /* status lives on each screen; header was 3 sticky rows */
+  .nav-label { font-size: 0.72rem; }
+  .btn-small, .tab, .page-item { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .btn, .chip, .nav-item, .tab { border: 1px solid ButtonText; }
+  :focus-visible { outline: 2px solid Highlight; }
+}

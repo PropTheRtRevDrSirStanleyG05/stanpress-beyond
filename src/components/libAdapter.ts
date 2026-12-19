@@ -87,12 +87,15 @@ function tauriInvoke(): ((cmd: string, args?: Record<string, unknown>) => Promis
     : undefined;
 }
 
+let cachedSecretStore: Any = undefined;
 function secretStore(): Any {
+  if (cachedSecretStore !== undefined) return cachedSecretStore;
   try {
-    return Lib.defaultSecretStore?.(tauriInvoke()) ?? null;
+    cachedSecretStore = Lib.defaultSecretStore?.(tauriInvoke()) ?? null;
   } catch {
-    return null;
+    cachedSecretStore = null;
   }
+  return cachedSecretStore;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1241,7 +1244,7 @@ export const iaAdapter = {
     }
     return {
       keys: { access, secret, screenname: pick(raw, 'screenname'), email } as IaKeys,
-      email: str(pick(raw, 'screenname', 'email'), email),
+      email: str(pick(raw, 'email'), email), // screenname is NOT the email (advancedsearch uploader needs email)
     };
   },
 

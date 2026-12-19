@@ -260,11 +260,11 @@ export function blocksToStaticHtml(markup: string, opts: ExportOptions): string 
   for (const extra of opts.headExtra ?? []) head.push(extra);
   for (const href of opts.stylesheetHrefs ?? [])
     head.push(`<link rel="stylesheet" href="${escapeHtml(href)}">`);
-  if (opts.css?.trim()) head.push(`<style>\n${opts.css.trim()}\n</style>`);
+  if (opts.css?.trim()) head.push(`<style>\n${opts.css.trim().replace(/<\/style/gi, "<\\/style")}\n</style>`);
   const tail: string[] = [];
   for (const src of opts.scriptSrcs ?? [])
     tail.push(`<script src="${escapeHtml(src)}"></script>`);
-  if (opts.js?.trim()) tail.push(`<script>\n${opts.js.trim()}\n</script>`);
+  if (opts.js?.trim()) tail.push(`<script>\n${opts.js.trim().replace(/<\/script/gi, "<\\/script")}\n</script>`);
   return [
     "<!DOCTYPE html>",
     `<html lang="${escapeHtml(opts.lang ?? "en")}">`,

@@ -34,6 +34,12 @@ export const LOCAL_LIMITS = {
 
 const SKIP_DIRS = new Set([".git", "node_modules", ".svn", ".hg", "__MACOSX"]);
 const SKIP_FILES = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
+/** Credential-shaped files never import/export/publish. */
+export function isSecretFilename(path: string): boolean {
+  const base = path.split("/").pop() ?? "";
+  return /^\.env(\..+)?$/i.test(base) || /^(credentials?|secrets?)\.(json|ya?ml|toml|txt)$/i.test(base)
+    || /\.(pem|key|p12|pfx|keystore|jks)$/i.test(base) || /^id_(rsa|ed25519|ecdsa)/i.test(base);
+}
 const TEXT_EXT =
   /\.(html?|css|m?js|json|txt|md|markdown|xml|svg|ya?ml|toml|csv|webmanifest|map|php|rss|atom|htaccess)$/i;
 
@@ -118,6 +124,10 @@ export function importEntries(
       skippedFiles++;
       continue;
     }
+    if (isSecretFilename(clean)) {
+      notices.push(`Skipped “${clean}” — credential files are never imported, exported, or published.`);
+      continue;
+    }
     if (entry.bytes.length > LOCAL_LIMITS.maxFileBytes) {
       throw new LocalSiteError(
         "file_too_large",
@@ -153,7 +163,7 @@ export function importEntries(
   let paths = accepted.map((f) => f.path);
   if (opts.stripCommonRoot !== false && paths.every((p) => p.includes("/"))) {
     const root = paths[0]!.split("/")[0]!;
-    if (paths.every((p) => p.startsWith(`${root}/`))) {
+    if (paths.every((p) => p.startsWith(`${root}/`)) && paths.includes(`${root}/index.html`)) {
       paths = paths.map((p) => p.slice(root.length + 1));
       notices.push(`Imported the site inside the “${root}” folder.`);
     }
@@ -162,15 +172,20 @@ export function importEntries(
   const seen = new Set<string>();
   const files: LocalSiteFile[] = accepted.map((entry, i) => {
     const path = paths[i]!;
-    if (seen.has(path)) {
+    if (seen.has(path.normalize('NFC').toLowerCase())) {
       throw new LocalSiteError(
         "duplicate_path",
         `“${path}” appears more than once in that selection, so the import was stopped. Remove the duplicate and import again.`,
       );
     }
-    seen.add(path);
+    seen.add(path.normalize('NFC').toLowerCase());
     if (isTextPath(path) && !looksBinary(entry.bytes)) {
-      return { path, content: new TextDecoder("utf-8").decode(entry.bytes) };
+      try {
+        // Strict UTF-8; BOM preserved as U+FEFF so re-export is byte-identical.
+        return { path, content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(entry.bytes) };
+      } catch {
+        return { path, base64: bytesToBase64(entry.bytes) }; // Latin-1/UTF-16 etc: keep bytes exact
+      }
     }
     return { path, base64: bytesToBase64(entry.bytes) };
   });
@@ -189,7 +204,34 @@ export function importEntries(
 }
 
 /** Import a .zip archive's bytes (zip-slip safe via importEntries). */
+/** Pre-scan zip central directory: reject zip bombs BEFORE inflating. */
+export function prescanZip(bytes: Uint8Array): { entries: number; totalUncompressed: number } {
+  // Find End Of Central Directory (last 64KiB + 22).
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65536); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new LocalSiteError("bad_zip", "That file could not be read as a .zip archive. Re-create the zip from your site folder and import it again.");
+  const entries = view.getUint16(eocd + 10, true);
+  let offset = view.getUint32(eocd + 16, true);
+  let total = 0;
+  for (let n = 0; n < entries; n++) {
+    if (offset + 46 > bytes.length || view.getUint32(offset, true) !== 0x02014b50) break;
+    const uncompressed = view.getUint32(offset + 24, true);
+    if (uncompressed === 0xffffffff) throw new LocalSiteError("too_big", "That .zip uses ZIP64 sizes StanPress cannot safely verify. Split the site into smaller zips and import again.");
+    total += uncompressed;
+    if (uncompressed > LOCAL_LIMITS.maxFileBytes || total > LOCAL_LIMITS.maxTotalBytes) {
+      throw new LocalSiteError("too_big", `That .zip expands to more than StanPress can safely import (limit ${Math.round(LOCAL_LIMITS.maxTotalBytes / 1048576)} MB total, ${Math.round(LOCAL_LIMITS.maxFileBytes / 1048576)} MB per file). Remove large media (host it on Internet Archive instead) and try again.`);
+    }
+    offset += 46 + view.getUint16(offset + 28, true) + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
+  }
+  if (entries > LOCAL_LIMITS.maxFiles) throw new LocalSiteError("too_many", `That .zip has ${entries} files — StanPress imports up to ${LOCAL_LIMITS.maxFiles}. Remove dependency/build folders and try again.`);
+  return { entries, totalUncompressed: total };
+}
+
 export function importZip(bytes: Uint8Array): LocalImportResult {
+  prescanZip(bytes); // zip-bomb guard before any inflation
   let unzipped: Record<string, Uint8Array>;
   try {
     unzipped = unzipSync(bytes);
@@ -213,7 +255,8 @@ export function exportFiles(
   base: LocalSiteFile[],
   drafts: Record<string, string> = {},
 ): LocalSiteFile[] {
-  const byPath = new Map(base.map((f) => [f.path, { ...f }]));
+  const byPath = new Map<string, LocalSiteFile>();
+  for (const f of base) { const clean = sanitizeSitePath(f.path); if (clean && !isSecretFilename(clean)) byPath.set(clean, { ...f, path: clean }); }
   for (const [path, content] of Object.entries(drafts)) {
     const clean = sanitizeSitePath(path);
     if (!clean) continue;

@@ -67,9 +67,9 @@ export function Header({
       </div>
 
       <div className="header-status" aria-label="Connection status">
-        <StatusChip label="GitHub" state={connections.github} title="GitHub sign-in" />
-        <StatusChip label="Archive" state={connections.ia} title="Internet Archive sign-in" />
-        <StatusChip label="AI" state={connections.ai} title="AI endpoint configured" />
+        <StatusChip label="GitHub" state={connections.github} title="GitHub sign-in — open setup" onClick={() => onNavigate('github')} />
+        <StatusChip label="Archive" state={connections.ia} title="Internet Archive sign-in — open Media" onClick={() => onNavigate('media')} />
+        <StatusChip label="AI" state={connections.ai} title="Optional AI assistant — open setup" onClick={() => onNavigate('ai')} />
       </div>
 
       <div className="header-actions">
@@ -93,7 +93,7 @@ export function Header({
           title={activeSite ? `Pull ${activeSite.owner}/${activeSite.repo}@${activeSite.branch} before editing` : 'Add a site first'}
         >
           <IconPull size={16} />
-          {pulling ? 'Pulling…' : 'Pull'}
+          {pulling ? 'Downloading…' : 'Download latest'}
         </button>
         <button
           type="button"
@@ -107,7 +107,7 @@ export function Header({
           }
         >
           <IconPush size={16} />
-          Push{dirtyCount > 0 ? ` (${dirtyCount})` : ''}
+          Review & publish{dirtyCount > 0 ? ` (${dirtyCount})` : ''}
         </button>
           </>
         )}
