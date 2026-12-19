@@ -184,9 +184,9 @@ describe("playground blueprint", () => {
     expect(opts.scope).toBe("stanpress-beyond");
     const bundled = buildClientOptions(
       {},
-      { remoteUrl: "http://127.0.0.1:47821/remote.html", hasPersistedSite: true },
+      { remoteUrl: "http://127.0.0.1:5400/remote.html", hasPersistedSite: true },
     );
-    expect(bundled.remoteUrl).toBe("http://127.0.0.1:47821/remote.html");
+    expect(bundled.remoteUrl).toBe("http://127.0.0.1:5400/remote.html");
     expect(bundled.scope).toBe("stanpress-beyond");
     expect(opts.mounts?.[0]).toMatchObject({ mountpoint: "/wordpress", device: { type: "opfs" } });
     expect(opts.wordpressInstallMode).toBe("download-and-install");

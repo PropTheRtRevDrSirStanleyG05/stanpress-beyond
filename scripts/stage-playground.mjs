@@ -8,7 +8,7 @@
  * WP 7.2 with the StanPress patched core (native patchset, NOT a
  * plugin), trim unused PHP/WP version data, and copy the result into
  * src-tauri/resources/playground/. The Tauri app serves that folder
- * from the Rust loopback server (127.0.0.1:47821) and boots
+ * from the Rust loopback server (127.0.0.1:5400) and boots
  * remote.html from there — fully offline, no playground.wordpress.net.
  *
  * Usage:
@@ -387,7 +387,7 @@ function bakePatchedCoreIntoSource(patchedTree) {
 }
 
 const DROP_PHP = ["5.2", "7.4", "8.0", "8.1", "8.2", "8.3", "8.4"];
-const DROP_WP = ["6.5", "6.6", "6.7", "6.8", "6.9", "7.0", "7.1", "latest", "beta", "nightly", "trunk"];
+const DROP_WP = ["6.3", "6.4", "6.5", "6.6", "6.7", "6.8", "6.9", "7.0", "7.1", "latest", "beta", "nightly", "trunk"];
 
 /** Trim data files for PHP/WP versions we never boot (pinned 8.5/7.2). */
 function trimBundle(bundleDir) {
@@ -407,12 +407,24 @@ function trimBundle(bundleDir) {
       fs.rmSync(full, { recursive: true, force: true });
     }
   }
+  // Sourcemaps + test fixtures are dev-only weight in a shipped app.
+  for (const rel of walk(bundleDir)) {
+    if (rel.endsWith(".map") || rel.startsWith(`test-fixtures${path.sep}`)) {
+      const full = path.join(bundleDir, rel);
+      removed.push({ rel, bytes: fs.statSync(full).size });
+      fs.rmSync(full);
+    }
+  }
   for (const rel of walk(bundleDir)) {
     const name = path.basename(rel).toLowerCase();
     const isData = /\.(zip|wasm|data|dat|zst|gz|br)$/.test(name) || rel.includes("data");
     if (!isData) continue;
     const dropPhp = DROP_PHP.some(
-      (v) => name.includes(`php-${v}`) || name.includes(`php${v}`) || name.includes(`-${v}-`) && name.includes("php"),
+      (v) =>
+        name.includes(`php-${v}`) ||
+        name.includes(`php${v}`) ||
+        name.includes(`php_${v.replace(".", "_")}`) || // php_8_4-*.wasm
+        (name.includes(`-${v}-`) && name.includes("php")),
     );
     const dropWp = DROP_WP.some(
       (v) =>
@@ -420,6 +432,21 @@ function trimBundle(bundleDir) {
         !name.includes(KEEP_WP),
     );
     if (dropPhp || dropWp) {
+      const full = path.join(bundleDir, rel);
+      removed.push({ rel, bytes: fs.statSync(full).size });
+      fs.rmSync(full);
+    }
+  }
+  // Android asset merger strips a trailing .gz, so a precompressed
+  // sibling (wp-cli.phar.gz next to wp-cli.phar) collides with the plain
+  // file in merge*Assets and fails the APK build (Release run #4).
+  // The runtime fetches the plain URL; the .gz is only a server-side
+  // Content-Encoding variant our loopback server never serves. Drop any
+  // .gz whose plain sibling exists.
+  for (const rel of walk(bundleDir)) {
+    if (!rel.endsWith(".gz")) continue;
+    const plain = rel.slice(0, -3);
+    if (fs.existsSync(path.join(bundleDir, plain))) {
       const full = path.join(bundleDir, rel);
       removed.push({ rel, bytes: fs.statSync(full).size });
       fs.rmSync(full);
@@ -450,6 +477,16 @@ function main() {
   fs.cpSync(bundleDir, OUT, { recursive: true });
 
   const trimmed = trimBundle(OUT);
+
+  // Fail closed on Android asset-merger collisions (.gz suffix stripped).
+  const assetKeys = new Map();
+  for (const rel of walk(OUT)) {
+    const key = rel.endsWith(".gz") ? rel.slice(0, -3) : rel;
+    if (assetKeys.has(key)) {
+      fail(`Android asset collision: ${assetKeys.get(key)} and ${rel} both map to ${key}`);
+    }
+    assetKeys.set(key, rel);
+  }
 
   if (!fs.existsSync(path.join(OUT, "remote.html"))) fail("staged bundle has no remote.html");
   const remoteHtml = fs.readFileSync(path.join(OUT, "remote.html"), "utf8");

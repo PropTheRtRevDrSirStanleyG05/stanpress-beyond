@@ -59,6 +59,7 @@ crates = `cargo info <crate>@<major>` (plain `cargo search`/`cargo info` returns
 | Swatinem/rust-cache | v2.9.3 (use `@v2`) | GitHub releases via search 2026-12-18 | yes |
 | tauri-apps/tauri-action | v1 (action-v1.0.0 line; use `@v1`) | https://tauri.app/distribute/pipelines/github/ ; tauri-action README | yes |
 | actions/upload-artifact | v7.0.2 (use `@v7`) | GitHub releases via search 2026-12-18 | yes |
+| actions/download-artifact | v8.0.2 (use `@v8`; pairs with upload-artifact v7) | GitHub releases via search 2026-12-18 | yes |
 | Node.js (build env) | v24.22.1 present; Playground client engines: node `>=24.18.0`, npm `>=11.16.0` | `node -v`; `npm view @wp-playground/client engines` | yes |
 | Rust (build env) | rustc/cargo 1.100.1 present (`~/.cargo/bin`, not on default PATH) | `cargo --version` | yes |
 

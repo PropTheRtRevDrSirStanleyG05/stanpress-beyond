@@ -2,7 +2,7 @@
 // QA WebView (round 3): proves the SHIPPING boot path offline — host UI
 // (dist/, as served by Tauri in the real app) + self-hosted Playground
 // bundle served exactly like the Rust loopback server
-// (http://127.0.0.1:47821/remote.html, COOP/COEP/CORP/ACAO, wasm MIME),
+// (http://127.0.0.1:5400/remote.html, CORP/ACAO, no COOP/COEP, wasm MIME),
 // with every other external request blocked and recorded. If Gutenberg
 // + the StanPress sidebar come up under those conditions, the bundle
 // needs no playground.wordpress.net / wordpress.org at runtime.
@@ -35,7 +35,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HOST_PORT = 47820; // host UI (dist/) — Tauri origin stand-in
-const BUNDLE_PORT = 47821; // bundled Playground — Rust loopback stand-in
+const BUNDLE_PORT = 5400; // bundled Playground — Rust loopback stand-in
 const HOST_ORIGIN = `http://127.0.0.1:${HOST_PORT}`;
 const BUNDLE_ORIGIN = `http://127.0.0.1:${BUNDLE_PORT}`;
 const REMOTE_URL = `${BUNDLE_ORIGIN}/remote.html`;
@@ -111,6 +111,11 @@ const evidence = {
     crossOriginIsolated: false,
     serviceWorkerRegistered: false,
     zeroExternalAllowed: false,
+    sLogoAdminBar: false,
+    dashboardWidget: false,
+    officialEditorStatement: false,
+    nativeStanPressScreen: false,
+    sLogoLogin: false,
   },
   error: null,
   warnings: [],
@@ -175,8 +180,7 @@ const MIME = {
 // EXACT header set of the Rust loopback server (src-tauri/src/lib.rs
 // ISOLATION_HEADERS), sent on every bundle response including errors.
 const BUNDLE_HEADERS = {
-  "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Embedder-Policy": "require-corp",
+  // No COOP/COEP — mirrors Rust server; COEP blocks the scope iframe.
   "Cross-Origin-Resource-Policy": "cross-origin",
   "Access-Control-Allow-Origin": "*",
   "Cache-Control": "no-cache",
@@ -579,14 +583,18 @@ async function main() {
   evidence.timingsMs.hostLoaded = Date.now() - t0;
   log("host UI loaded (sidebar visible)");
 
-  // GitHub screen (Sidebar label "GitHub"; GitHubScreen #github-pat,
-  // placeholder "github_pat_…", submit "Connect with token").
+  // GitHub screen (Sidebar label "GitHub"; PAT form lives in the
+  // collapsed "Advanced — token sign-in and app settings" <details>).
   await navButton("GitHub").click();
+  await page
+    .locator("summary", { hasText: "Advanced — token sign-in" })
+    .first()
+    .click({ timeout: 15_000 });
   await page.locator("#github-pat").waitFor({ state: "visible", timeout: 15_000 });
   await page.locator("#github-pat").fill("github_pat_qa_fake_token");
   await page.getByRole("button", { name: "Connect with token", exact: true }).click();
   await page
-    .getByText("Connected as qa-stanpress")
+    .getByText("Connected — ready to pull and push")
     .first()
     .waitFor({ state: "visible", timeout: 30_000 });
   evidence.checks.githubConnected = true;
@@ -739,6 +747,65 @@ async function main() {
 
   await screenshot("editor-gutenberg.png");
 
+  /* ---- wp-admin branding: S logo, dashboard widget, native screen ---- */
+  if (evidence.checks.gutenbergEditor) {
+    try {
+      const wpFrame = page.frames().find((f) => isScopeUrl(f.url()));
+      if (wpFrame) {
+        const scopeBase = wpFrame.url().split("/wp-admin/")[0].split("?")[0];
+        const statement =
+          "StanPress Beyond is the official Website Editor of STANBEYOND, " +
+          "The Stanley Garland Citizen, The Stanley Garland Ministry, and TreganFilms.";
+        await wpFrame.goto(`${scopeBase}/wp-admin/index.php`, {
+          waitUntil: "domcontentloaded",
+          timeout: 60_000,
+        });
+        await wpFrame
+          .locator("#stanpress_beyond_official_editor")
+          .waitFor({ state: "visible", timeout: 30_000 })
+          .catch(() => {});
+        const dash = await wpFrame.evaluate((stmt) => ({
+          sLogo: !!document.querySelector("#wp-admin-bar-stanpress-logo img, #wp-admin-bar-stanpress-logo .stanpress-logo"),
+          wpLogo: !!document.querySelector("#wp-admin-bar-wp-logo"),
+          widget: !!document.querySelector("#stanpress_beyond_official_editor"),
+          statement: (document.body?.innerText ?? "").includes(stmt),
+        }), statement);
+        evidence.checks.sLogoAdminBar = dash.sLogo && !dash.wpLogo;
+        evidence.checks.dashboardWidget = dash.widget;
+        evidence.checks.officialEditorStatement = dash.statement;
+        log(`wp-admin dashboard: sLogo=${dash.sLogo} wpLogo=${dash.wpLogo} widget=${dash.widget} statement=${dash.statement}`);
+        await screenshot("wp-admin-dashboard.png");
+
+        await wpFrame.goto(`${scopeBase}/wp-admin/stanpress.php`, {
+          waitUntil: "domcontentloaded",
+          timeout: 60_000,
+        });
+        const nativeText = await wpFrame.locator("body").innerText().catch(() => "");
+        evidence.checks.nativeStanPressScreen =
+          nativeText.includes("StanPress Beyond") && nativeText.includes(statement);
+        log(`native StanPress screen: ${evidence.checks.nativeStanPressScreen}`);
+        await screenshot("wp-admin-stanpress-native.png");
+
+        await wpFrame.goto(`${scopeBase}/wp-login.php`, {
+          waitUntil: "domcontentloaded",
+          timeout: 60_000,
+        });
+        evidence.checks.sLogoLogin = await wpFrame.evaluate(() =>
+          [...document.querySelectorAll("img")].some((i) =>
+            (i.getAttribute("src") ?? "").includes("stanpress-logo"),
+          ) ||
+          getComputedStyle(document.querySelector("#login h1 a") ?? document.body)
+            .backgroundImage.includes("stanpress-logo"),
+        ).catch(() => false);
+        log(`login S logo: ${evidence.checks.sLogoLogin}`);
+        await screenshot("wp-login.png");
+      }
+    } catch (e) {
+      evidence.warnings.push(`wp-admin branding checks errored: ${e.message}`);
+      log(`WARNING: wp-admin branding checks errored: ${e.message}`);
+    }
+  }
+
   /* ---- verdict ---- */
   const blockedSet = new Set(evidence.externalRequestsBlocked);
   evidence.externalRequestsAllowed = [...seenExternal].filter((u) => !blockedSet.has(u));
@@ -756,7 +823,11 @@ async function main() {
   evidence.pass =
     evidence.checks.gutenbergEditor &&
     evidence.checks.stanpressSidebar &&
-    evidence.checks.zeroExternalAllowed;
+    evidence.checks.zeroExternalAllowed &&
+    evidence.checks.sLogoAdminBar &&
+    evidence.checks.dashboardWidget &&
+    evidence.checks.officialEditorStatement &&
+    evidence.checks.nativeStanPressScreen;
 
   log(
     `checks: ${Object.entries(evidence.checks)

@@ -177,3 +177,62 @@
   progressed past blueprints but was SIGTERM-killed externally before
   completion — full staging success NOT yet proven; needs CI re-dispatch
   after push. Logs for run #3 require GitHub sign-in (parent browser).
+- 2026-12-18 ~22:04-22:26 PST — Release artifacts run #4
+  (50452230512, 3d5e714): FAILURE 21m33s, 1 artifact, no tag/release.
+  Linux desktop SUCCESS with bundled Playground staged — artifact
+  desktop-ubuntu-latest 523 MB (sha256:3d528033...), proving the
+  dts --no-check staging fix on ubuntu. Windows desktop FAILED 5m57s
+  at step 11 "Stage self-hosted Playground bundle" (job 155672755596,
+  log line ~899) — staging still broken on windows-latest despite
+  shell/longpaths fixes. Android FAILED 8m54s at step 14 "Build APK"
+  (job 155676447008, log line ~276; staging passed on ubuntu, debug
+  APK warning shown) — first APK build failure, after bundle staging
+  was added. Job logs require GitHub sign-in (parent browser must read
+  failing step logs for both jobs before fixing; unauthenticated API
+  was rate-limited). No fix guessed without logs.
+
+- 2026-12-18 22:43 PST — Stanley affirmed building/running upstream
+  Playground source; live bundled offline boot PROVEN. Staged bundle
+  (Playground v3.1.71, patched WP 7.2 baked in, manifest sha256
+  74d617b2…, trimmed 615->325 MB: php_8_4-style wasm naming, old WP
+  tars, sourcemaps, test-fixtures). Two boot bugs found+fixed:
+  (1) @wp-playground/client remoteUrl origin allowlist rejects
+  127.0.0.1:47821 — loopback moved to allowlisted 127.0.0.1:5400, no
+  fallback/ephemeral (clear busy-port error); (2) COOP/COEP headers on
+  remote.html blocked nested scope iframe (ERR_BLOCKED_BY_RESPONSE,
+  white editor) — removed from Rust+QA servers, CORP/ACAO kept.
+  qa-webview PASS in ~30s, twice (pre/post trim): Gutenberg +
+  StanPress sidebar, S logo admin bar (wp-logo gone) + login,
+  dashboard widget + exact official Website Editor statement, native
+  screen, SW registered, 19 external requests blocked / 0 allowed
+  (WP update checks only). Screenshots qa/webview/*.png, evidence
+  qa/webview/evidence.json. Battery: tsc clean, vitest 124/124,
+  cargo 25/25 + check clean, vite build OK, assemble 9/9 markers.
+  Local staging needs NX_PARALLEL=1 on small VMs (parallel nx OOM).
+  Still open: Android device editor check, signing keystore,
+  GitHub+IA round-trips with Stanley. No release/tag.
+
+- 2026-12-18 ~23:12 PST — Release run #4 failure fixes (logs read
+  signed-in by parent): Windows staging died in upstream nx unix
+  `mkdir -p` under cmd + vite-plugin-dts crashes; Android
+  mergeUniversalDebugAssets duplicate asset wp-cli.phar (.gz + plain).
+  Fixes: (1) release.yml stages the Playground bundle ONCE on ubuntu
+  (new playground-bundle job, upload-artifact v7) and desktop/android
+  download it (download-artifact v8.0.2) into
+  src-tauri/resources/playground with remote.html/manifest +
+  asset-collision verification — Windows never builds upstream
+  Playground again, staging runs once per release instead of 3x.
+  (2) stage-playground.mjs trim drops any .gz with a plain sibling
+  (runtime fetches plain wp-cli.phar; .gz was a server
+  Content-Encoding variant) and fails closed on any remaining
+  Android asset-merger (.gz-stripped) collision. Local bundle scan:
+  was exactly 1 collision (wp-cli.phar), now 0 / 2455 files.
+  (3) Bundle trim (615->325 MB) was already in stage script from
+  boot proof. Battery: stage --check OK, tsc clean, vitest 124/124,
+  qa-webview PASS post-dedupe (offline Gutenberg+sidebar, S logo,
+  dashboard widget, 18 external blocked / 0 allowed), release.yml
+  YAML parses (3 jobs). Note: run #4 log entry + boot-proof commits
+  (3601ece, da5820f) were local-only — earlier push approval timed
+  out; they ride along with this push. Workflow file itself still
+  needs parent web-UI upload (connector lacks workflows permission),
+  then workflow_dispatch artifacts-only re-run. No release/tag.

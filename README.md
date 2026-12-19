@@ -223,7 +223,7 @@ Verified so far (2026-12-18):
       badge composition) on app icon, host UI, wp-admin bar, login
       screen, editor sidebar, and native StanPress screen;
       WordPress credits kept in About/footer
-- [x] Local battery: tsc clean, vitest 52/52, cargo test 25/25,
+- [x] Local battery: tsc clean, vitest 124/124, cargo test 25/25,
       Vite build OK
 - [x] CI green on GitHub Actions + artifacts-only platform builds
       (`.exe` / `.apk` / `.deb` / AppImage) proven
@@ -231,15 +231,19 @@ Verified so far (2026-12-18):
       (`scripts/stage-playground.mjs`: pinned Playground v3.1.71
       source, patched WP 7.2 core baked into `wp-7.2.tar.zst`,
       trimmed to PHP 8.5/WP 7.2) + host boot wiring (Rust loopback
-      server on deterministic 127.0.0.1:47821, fixed scope, OPFS
+      server on deterministic 127.0.0.1:5400, fixed scope, OPFS
       persisted-site marker) + offline QA harness
       (`scripts/qa-webview.mjs`, external requests blocked)
 - [ ] Live GitHub pull/edit/push and Internet Archive
       login/upload/hotlink round-trips with a real account
 - [ ] Android release-signing keystore secret (debug APK meanwhile)
-- [ ] Live bundled-Playground boot proof in WebView/Chromium
-      (QA harness ready; bundle build + run pending) and Android
-      WebView device check (install debug APK, open Editor)
+- [x] Live bundled-Playground offline boot proof in Chromium
+      (`scripts/qa-webview.mjs` PASS 2026-12-18: host UI + bundled
+      remote.html on 127.0.0.1:5400, external requests blocked,
+      Gutenberg + StanPress sidebar, S logo in admin bar/login,
+      official-Website-Editor dashboard widget, native screen;
+      evidence in `qa/webview/evidence.json`)
+- [ ] Android WebView device check (install debug APK, open Editor)
 - [ ] First tagged release (only after the above)
 
 ## Contributing

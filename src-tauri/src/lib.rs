@@ -744,17 +744,19 @@ fn playground_root_candidates(app: &AppHandle) -> Vec<PathBuf> {
 /// Deterministic loopback port for the bundled Playground. OPFS and
 /// Service Worker registrations are keyed by origin (scheme+host+PORT),
 /// so an ephemeral port would orphan the persisted WordPress site on
-/// every launch. Fallbacks are tried in order only if the preferred
-/// port is taken; the host UI keys its persisted-site marker by the
-/// exact remoteUrl, so a fallback port reinstalls cleanly instead of
-/// claiming a site that lives under another origin.
-const PLAYGROUND_PORTS: [u16; 3] = [47821, 47822, 47823];
+/// every launch. 5400 specifically: @wp-playground/client validates
+/// remoteUrl against an origin allowlist that includes
+/// http://127.0.0.1:5400 (and bare localhost/127.0.0.1) but NOT
+/// arbitrary loopback ports — 47821 was rejected at boot (QA
+/// 2026-12-18). No fallback port is valid, so a busy 5400 is a clear
+/// error instead of a silently broken editor.
+const PLAYGROUND_PORTS: [u16; 1] = [5400];
 
 /// Start (or return the already-running) static server for the bundled
-/// WordPress Playground assets on `127.0.0.1:47821` (see
+/// WordPress Playground assets on `127.0.0.1:5400` (see
 /// PLAYGROUND_PORTS). Serving over http://127.0.0.1 gives the Playground
-/// iframe a secure context with Service Worker + SharedArrayBuffer
-/// support (via COOP/COEP headers), which the `tauri://` custom
+/// iframe a secure context with Service Worker support, which the
+/// `tauri://` custom
 /// protocol cannot guarantee — especially in the Android WebView.
 /// Pass `root` to override asset discovery.
 #[tauri::command]
@@ -815,16 +817,14 @@ async fn playground_server_start(
     }
     let listener = match listener {
         Some(l) => l,
-        // All deterministic ports taken (another app, or a second
-        // StanPress instance): ephemeral keeps the editor usable; the
-        // persisted-site marker mismatch forces a clean reinstall.
-        None => tokio::net::TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .map_err(|e| {
-                format!(
-                    "cannot bind localhost playground server: {e} (preferred ports: {last_err:?})"
-                )
-            })?,
+        None => {
+            return Err(format!(
+                "port 5400 on 127.0.0.1 is already in use ({last_err:?}). \
+                 StanPress Beyond needs that exact port for its bundled \
+                 WordPress editor — close the other app using it (or a \
+                 second StanPress Beyond window) and try again."
+            ))
+        }
     };
     let port = listener
         .local_addr()
@@ -931,13 +931,17 @@ async fn handle_static_connection(
         .find(|(name, _)| name.trim().eq_ignore_ascii_case("range"))
         .map(|(_, value)| value.trim().to_string());
 
-    // Headers sent on every response, including errors: COOP/COEP make the
-    // Playground document cross-origin isolated (SharedArrayBuffer for the
-    // PHP-WASM runtime); CORP cross-origin + ACAO let the app shell embed
-    // and fetch from it. The server only ever binds 127.0.0.1.
-    const ISOLATION_HEADERS: &str = "Cross-Origin-Opener-Policy: same-origin\r\n\
-        Cross-Origin-Embedder-Policy: require-corp\r\n\
-        Cross-Origin-Resource-Policy: cross-origin\r\n\
+    // Headers sent on every response, including errors. Deliberately NO
+    // COOP/COEP: COEP require-corp on remote.html blocks the nested
+    // scope:<site> iframe (its service-worker PHP response carries no
+    // COEP), giving a white editor — reproduced in qa-webview
+    // 2026-12-18 (ERR_BLOCKED_BY_RESPONSE). Upstream Playground converts
+    // COEP/COOP to Document-Isolation-Policy inside its service worker;
+    // the host shell is not cross-origin isolated either way, and the
+    // Asyncify/SW runtime does not need SharedArrayBuffer. CORP
+    // cross-origin + ACAO let the app shell embed and fetch from it.
+    // The server only ever binds 127.0.0.1.
+    const ISOLATION_HEADERS: &str = "Cross-Origin-Resource-Policy: cross-origin\r\n\
         Access-Control-Allow-Origin: *\r\n\
         Cache-Control: no-cache\r\n\
         Connection: close\r\n";
@@ -1194,7 +1198,7 @@ mod server_tests {
     fn playground_ports_are_deterministic_and_distinct() {
         // OPFS/SW persistence is origin-keyed: the preferred port must
         // never drift between releases or persisted sites are orphaned.
-        assert_eq!(PLAYGROUND_PORTS[0], 47821);
+        assert_eq!(PLAYGROUND_PORTS[0], 5400);
         let mut sorted = PLAYGROUND_PORTS.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -1230,11 +1234,11 @@ mod server_tests {
         let index = http_get(port, "/", "").await;
         assert!(index.starts_with("HTTP/1.1 200"), "{index}");
         assert!(
-            index.contains("Cross-Origin-Opener-Policy: same-origin"),
-            "{index}"
+            !index.contains("Cross-Origin-Embedder-Policy"),
+            "COEP breaks the nested scope iframe: {index}"
         );
         assert!(
-            index.contains("Cross-Origin-Embedder-Policy: require-corp"),
+            index.contains("Cross-Origin-Resource-Policy: cross-origin"),
             "{index}"
         );
         assert!(index.contains("<h1>playground</h1>"), "{index}");

@@ -26,7 +26,7 @@ other dependencies.
 
 ## How it works
 
-- **Bundle server** on `http://127.0.0.1:47821/` serves `--bundle` with
+- **Bundle server** on `http://127.0.0.1:5400/` serves `--bundle` with
   the exact Rust loopback headers on every response (including errors):
   `Cross-Origin-Opener-Policy: same-origin`,
   `Cross-Origin-Embedder-Policy: require-corp`,
@@ -47,7 +47,7 @@ other dependencies.
 - **UI drive** (labels from `src/components/`): seeds
   `localStorage["stanpress-beyond:sites"]` and
   `window.__STANPRESS_PLAYGROUND_REMOTE_URL__ =
-  http://127.0.0.1:47821/remote.html` via init script, then clicks
+  http://127.0.0.1:5400/remote.html` via init script, then clicks
   **GitHub** in the sidebar, fills `#github-pat`, clicks **Connect with
   token**, clicks **Editor**, clicks **Pull site now**, then **Start
   Gutenberg editor** on the (default) Gutenberg tab.
@@ -83,7 +83,7 @@ editor happened to come up; the script flags those in `warnings`.
 - *"Playground bundle not staged"* — stage the bundle so
   `<bundle>/remote.html` exists, or pass `--bundle`.
 - *"Host UI build missing"* — run `npm run build`.
-- *Port in use* — something already owns 47820/47821 (a running app or a
+- *Port in use* — something already owns 47820/5400 (a running app or a
   previous QA run); stop it first. The bundle port is deliberately the
   shipping one, since OPFS persistence is origin-keyed.
 - *Boot timeout* — check `evidence.json` (`frames`, `bootErrorText`,

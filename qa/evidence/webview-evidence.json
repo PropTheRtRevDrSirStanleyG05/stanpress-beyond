@@ -1,0 +1,115 @@
+{
+  "pass": true,
+  "startedAt": "2026-12-19T06:42:39.197Z",
+  "finishedAt": "2026-12-19T06:43:09.405Z",
+  "bundleDir": "/home/hatch/workspace/stanpress-beyond/src-tauri/resources/playground",
+  "distDir": "/home/hatch/workspace/stanpress-beyond/dist",
+  "hostUrl": "http://127.0.0.1:47820/",
+  "remoteUrl": "http://127.0.0.1:5400/remote.html",
+  "timeoutMs": 180000,
+  "checks": {
+    "bundlePresent": true,
+    "distPresent": true,
+    "hostLoaded": true,
+    "githubConnected": true,
+    "pulled": true,
+    "playgroundFramePresent": true,
+    "remoteFrameLoaded": true,
+    "scopeFramePresent": true,
+    "gutenbergEditor": true,
+    "stanpressSidebar": true,
+    "hostReportsReady": false,
+    "crossOriginIsolated": false,
+    "serviceWorkerRegistered": true,
+    "zeroExternalAllowed": true,
+    "sLogoAdminBar": true,
+    "dashboardWidget": true,
+    "officialEditorStatement": true,
+    "nativeStanPressScreen": true,
+    "sLogoLogin": true
+  },
+  "error": null,
+  "warnings": [
+    "16 blocked request(s) to playground.wordpress.net/wordpress.org — judge whether boot needed them (see externalRequestsBlocked)."
+  ],
+  "externalRequestsBlocked": [
+    "https://api.wordpress.org/core/version-check/1.7/?version=7.2&php=8.5.13&locale=en_US&mysql=8.0.38-mysql-on-sqlite-3.2.1&local_package=&blogs=1&users=1&multisite_enabled=0&initial_db_version=64486&extensions%5Bbcmath%5D=8.5.13&extensions%5Bcalendar%5D=8.5.13&extensions%5BCore%5D=8.5.13&extensions%5Bctype%5D=8.5.13&extensions%5Bcurl%5D=8.5.13&extensions%5Bdate%5D=8.5.13&extensions%5Bdns_polyfill%5D=1.0.0&extensions%5Bdom%5D=20031129&extensions%5Bexif%5D=8.5.13&extensions%5Bfileinfo%5D=8.5.13&extensions%5Bfilter%5D=8.5.13&extensions%5Bgd%5D=8.5.13&extensions%5Bhash%5D=8.5.13&extensions%5Biconv%5D=8.5.13&extensions%5Bjson%5D=8.5.13&extensions%5Blexbor%5D=8.5.13&extensions%5Blibxml%5D=8.5.13&extensions%5Bmbstring%5D=8.5.13&extensions%5Bopenssl%5D=8.5.13&extensions%5Bpcre%5D=8.5.13&extensions%5BPDO%5D=8.5.13&extensions%5Bpdo_sqlite%5D=8.5.13&extensions%5BPhar%5D=8.5.13&extensions%5Bpost_message_to_js%5D=1.0.0&extensions%5Brandom%5D=8.5.13&extensions%5BReflection%5D=8.5.13&extensions%5Bsession%5D=8.5.13&extensions%5BSimpleXML%5D=8.5.13&extensions%5Bsoap%5D=8.5.13&extensions%5BSPL%5D=8.5.13&extensions%5Bsqlite3%5D=8.5.13&extensions%5Bstandard%5D=8.5.13&extensions%5Btokenizer%5D=8.5.13&extensions%5Buri%5D=8.5.13&extensions%5Bwasm_memory_storage%5D=0.0.1&extensions%5Bxml%5D=8.5.13&extensions%5Bxmlreader%5D=8.5.13&extensions%5Bxmlwriter%5D=8.5.13&extensions%5BZend+OPcache%5D=8.5.13&extensions%5Bzip%5D=1.22.8&extensions%5Bzlib%5D=8.5.13&platform_flags%5Bos%5D=Linux&platform_flags%5Bbits%5D=64&image_support%5Bgd%5D%5B0%5D=webp&image_support%5Bgd%5D%5B1%5D=avif",
+    "https://wordpress-playground-cors-proxy.net/?https://api.wordpress.org/core/version-check/1.7/?version=7.2&php=8.5.13&locale=en_US&mysql=8.0.38-mysql-on-sqlite-3.2.1&local_package=&blogs=1&users=1&multisite_enabled=0&initial_db_version=64486&extensions%5Bbcmath%5D=8.5.13&extensions%5Bcalendar%5D=8.5.13&extensions%5BCore%5D=8.5.13&extensions%5Bctype%5D=8.5.13&extensions%5Bcurl%5D=8.5.13&extensions%5Bdate%5D=8.5.13&extensions%5Bdns_polyfill%5D=1.0.0&extensions%5Bdom%5D=20031129&extensions%5Bexif%5D=8.5.13&extensions%5Bfileinfo%5D=8.5.13&extensions%5Bfilter%5D=8.5.13&extensions%5Bgd%5D=8.5.13&extensions%5Bhash%5D=8.5.13&extensions%5Biconv%5D=8.5.13&extensions%5Bjson%5D=8.5.13&extensions%5Blexbor%5D=8.5.13&extensions%5Blibxml%5D=8.5.13&extensions%5Bmbstring%5D=8.5.13&extensions%5Bopenssl%5D=8.5.13&extensions%5Bpcre%5D=8.5.13&extensions%5BPDO%5D=8.5.13&extensions%5Bpdo_sqlite%5D=8.5.13&extensions%5BPhar%5D=8.5.13&extensions%5Bpost_message_to_js%5D=1.0.0&extensions%5Brandom%5D=8.5.13&extensions%5BReflection%5D=8.5.13&extensions%5Bsession%5D=8.5.13&extensions%5BSimpleXML%5D=8.5.13&extensions%5Bsoap%5D=8.5.13&extensions%5BSPL%5D=8.5.13&extensions%5Bsqlite3%5D=8.5.13&extensions%5Bstandard%5D=8.5.13&extensions%5Btokenizer%5D=8.5.13&extensions%5Buri%5D=8.5.13&extensions%5Bwasm_memory_storage%5D=0.0.1&extensions%5Bxml%5D=8.5.13&extensions%5Bxmlreader%5D=8.5.13&extensions%5Bxmlwriter%5D=8.5.13&extensions%5BZend+OPcache%5D=8.5.13&extensions%5Bzip%5D=1.22.8&extensions%5Bzlib%5D=8.5.13&platform_flags%5Bos%5D=Linux&platform_flags%5Bbits%5D=64&image_support%5Bgd%5D%5B0%5D=webp&image_support%5Bgd%5D%5B1%5D=avif",
+    "https://api.wordpress.org/plugins/update-check/1.1/",
+    "https://wordpress-playground-cors-proxy.net/?https://api.wordpress.org/plugins/update-check/1.1/",
+    "https://api.wordpress.org/themes/update-check/1.1/",
+    "https://wordpress-playground-cors-proxy.net/?https://api.wordpress.org/themes/update-check/1.1/",
+    "https://secure.gravatar.com/avatar/8c9689fb60bd7c4c56112540c064fea2dea8e61c4e527dd53f7adfea094b490b?s=28&d=mm&r=g",
+    "https://api.wordpress.org/core/browse-happy/1.1/",
+    "https://api.wordpress.org/core/serve-happy/1.0/?php_version=8.5.13",
+    "https://s.w.org/images/block-editor/welcome-canvas.gif",
+    "https://wordpress-playground-cors-proxy.net/?https://api.wordpress.org/core/browse-happy/1.1/",
+    "https://wordpress-playground-cors-proxy.net/?https://api.wordpress.org/core/serve-happy/1.0/?php_version=8.5.13",
+    "https://secure.gravatar.com/avatar/8c9689fb60bd7c4c56112540c064fea2dea8e61c4e527dd53f7adfea094b490b?s=48&d=mm&r=g",
+    "https://api.wordpress.org/events/1.0/?number=5&ip=127.0.0.0&locale=en_US&timezone=UTC",
+    "https://wordpress-playground-cors-proxy.net/?https://api.wordpress.org/events/1.0/?number=5&ip=127.0.0.0&locale=en_US&timezone=UTC",
+    "https://wordpress.org/news/feed/",
+    "https://wordpress-playground-cors-proxy.net/?https://wordpress.org/news/feed/",
+    "https://planet.wordpress.org/feed/",
+    "https://wordpress-playground-cors-proxy.net/?https://planet.wordpress.org/feed/"
+  ],
+  "externalRequestsAllowed": [],
+  "mockedGithubRequests": [
+    "GET https://api.github.com/user",
+    "GET https://api.github.com/repos/qa-owner/qa-site/git/ref/heads/main",
+    "GET https://api.github.com/repos/qa-owner/qa-site/git/trees/0123456789abcdef0123456789abcdef01234567?recursive=1",
+    "GET https://api.github.com/repos/qa-owner/qa-site/contents/index.html?ref=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "consoleErrors": [
+    "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector",
+    "Permissions policy violation: unload is not allowed in this document."
+  ],
+  "pageErrors": [],
+  "failedRequests": [
+    "https://api.wordpress.org/core/version-check/1.7/?version=7.2&php=8.5.13&locale=en_US&mysql=8.0.38-mysql-on-sqlite-3.2.1&local_package=&blogs=1&users=1&multisite_enabled=0&initial_db_version=64486&extensions%5Bbcmath%5D=8.5.13&extensions%5Bcalendar%5D=8.5.13&extensions%5BCore%5D=8.5.13&extensions%5Bctype%5D=8.5.13&extensions%5Bcurl%5D=8.5.13&extensions%5Bdate%5D=8.5.13&extensions%5Bdns_polyfill%5D=1.0.0&extensions%5Bdom%5D=20031129&extensions%5Bexif%5D=8.5.13&extensions%5Bfileinfo%5D=8.5.13&extensions%5Bfilter%5D=8.5.13&extensions%5Bgd%5D=8.5.13&extensions%5Bhash%5D=8.5.13&extensions%5Biconv%5D=8.5.13&extensions%5Bjson%5D=8.5.13&extensions%5Blexbor%5D=8.5.13&extensions%5Blibxml%5D=8.5.13&extensions%5Bmbstring%5D=8.5.13&extensions%5Bopenssl%5D=8.5.13&extensions%5Bpcre%5D=8.5.13&extensions%5BPDO%5D=8.5.13&extensions%5Bpdo_sqlite%5D=8.5.13&extensions%5BPhar%5D=8.5.13&extensions%5Bpost_message_to_js%5D=1.0.0&extensions%5Brandom%5D=8.5.13&extensions%5BReflection%5D=8.5.13&extensions%5Bsession%5D=8.5.13&extensions%5BSimpleXML%5D=8.5.13&extensions%5Bsoap%5D=8.5.13&extensions%5BSPL%5D=8.5.13&extensions%5Bsqlite3%5D=8.5.13&extensions%5Bstandard%5D=8.5.13&extensions%5Btokenizer%5D=8.5.13&extensions%5Buri%5D=8.5.13&extensions%5Bwasm_memory_storage%5D=0.0.1&extensions%5Bxml%5D=8.5.13&extensions%5Bxmlreader%5D=8.5.13&extensions%5Bxmlwriter%5D=8.5.13&extensions%5BZend+OPcache%5D=8.5.13&extensions%5Bzip%5D=1.22.8&extensions%5Bzlib%5D=8.5.13&platform_flags%5Bos%5D=Linux&platform_flags%5Bbits%5D=64&image_support%5Bgd%5D%5B0%5D=webp&image_support%5Bgd%5D%5B1%5D=avif (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://wordpress-playground-cors-proxy.net/?https://api.wordpress.org/core/version-check/1.7/?version=7.2&php=8.5.13&locale=en_US&mysql=8.0.38-mysql-on-sqlite-3.2.1&local_package=&blogs=1&users=1&multisite_enabled=0&initial_db_version=64486&extensions%5Bbcmath%5D=8.5.13&extensions%5Bcalendar%5D=8.5.13&extensions%5BCore%5D=8.5.13&extensions%5Bctype%5D=8.5.13&extensions%5Bcurl%5D=8.5.13&extensions%5Bdate%5D=8.5.13&extensions%5Bdns_polyfill%5D=1.0.0&extensions%5Bdom%5D=20031129&extensions%5Bexif%5D=8.5.13&extensions%5Bfileinfo%5D=8.5.13&extensions%5Bfilter%5D=8.5.13&extensions%5Bgd%5D=8.5.13&extensions%5Bhash%5D=8.5.13&extensions%5Biconv%5D=8.5.13&extensions%5Bjson%5D=8.5.13&extensions%5Blexbor%5D=8.5.13&extensions%5Blibxml%5D=8.5.13&extensions%5Bmbstring%5D=8.5.13&extensions%5Bopenssl%5D=8.5.13&extensions%5Bpcre%5D=8.5.13&extensions%5BPDO%5D=8.5.13&extensions%5Bpdo_sqlite%5D=8.5.13&extensions%5BPhar%5D=8.5.13&extensions%5Bpost_message_to_js%5D=1.0.0&extensions%5Brandom%5D=8.5.13&extensions%5BReflection%5D=8.5.13&extensions%5Bsession%5D=8.5.13&extensions%5BSimpleXML%5D=8.5.13&extensions%5Bsoap%5D=8.5.13&extensions%5BSPL%5D=8.5.13&extensions%5Bsqlite3%5D=8.5.13&extensions%5Bstandard%5D=8.5.13&extensions%5Btokenizer%5D=8.5.13&extensions%5Buri%5D=8.5.13&extensions%5Bwasm_memory_storage%5D=0.0.1&extensions%5Bxml%5D=8.5.13&extensions%5Bxmlreader%5D=8.5.13&extensions%5Bxmlwriter%5D=8.5.13&extensions%5BZend+OPcache%5D=8.5.13&extensions%5Bzip%5D=1.22.8&extensions%5Bzlib%5D=8.5.13&platform_flags%5Bos%5D=Linux&platform_flags%5Bbits%5D=64&image_support%5Bgd%5D%5B0%5D=webp&image_support%5Bgd%5D%5B1%5D=avif (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://api.wordpress.org/plugins/update-check/1.1/ (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://wordpress-playground-cors-proxy.net/?https://api.wordpress.org/plugins/update-check/1.1/ (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://api.wordpress.org/themes/update-check/1.1/ (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://wordpress-playground-cors-proxy.net/?https://api.wordpress.org/themes/update-check/1.1/ (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://secure.gravatar.com/avatar/8c9689fb60bd7c4c56112540c064fea2dea8e61c4e527dd53f7adfea094b490b?s=28&d=mm&r=g (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://api.wordpress.org/core/browse-happy/1.1/ (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://api.wordpress.org/core/serve-happy/1.0/?php_version=8.5.13 (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "http://127.0.0.1:5400/scope:stanpress-beyond/wp-includes/empty.html (net::ERR_ABORTED)",
+    "https://s.w.org/images/block-editor/welcome-canvas.gif (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://wordpress-playground-cors-proxy.net/?https://api.wordpress.org/core/browse-happy/1.1/ (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://secure.gravatar.com/avatar/8c9689fb60bd7c4c56112540c064fea2dea8e61c4e527dd53f7adfea094b490b?s=48&d=mm&r=g (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://wordpress-playground-cors-proxy.net/?https://api.wordpress.org/core/serve-happy/1.0/?php_version=8.5.13 (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "http://127.0.0.1:5400/scope:stanpress-beyond/wp-json/stanpress/v1/pages/4/blocks?_locale=user (net::ERR_ABORTED)",
+    "https://api.wordpress.org/events/1.0/?number=5&ip=127.0.0.0&locale=en_US&timezone=UTC (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://wordpress-playground-cors-proxy.net/?https://api.wordpress.org/events/1.0/?number=5&ip=127.0.0.0&locale=en_US&timezone=UTC (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://wordpress.org/news/feed/ (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://wordpress-playground-cors-proxy.net/?https://wordpress.org/news/feed/ (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://planet.wordpress.org/feed/ (net::ERR_BLOCKED_BY_CLIENT.Inspector)",
+    "https://wordpress-playground-cors-proxy.net/?https://planet.wordpress.org/feed/ (net::ERR_BLOCKED_BY_CLIENT.Inspector)"
+  ],
+  "frames": [
+    "http://127.0.0.1:47820/",
+    "http://127.0.0.1:5400/remote.html?progressbar=true",
+    "http://127.0.0.1:5400/scope:stanpress-beyond/wp-admin/post-new.php?post_type=page",
+    "http://127.0.0.1:5400/scope:stanpress-beyond/wp-includes/empty.html#blob%3Ahttp%3A%2F%2F127.0.0.1%3A5400%2Fe9f0ebb1-bd4e-44b3-8bcb-f33b76a31461"
+  ],
+  "crossOriginIsolatedRemote": false,
+  "serviceWorkerRegistrations": [
+    {
+      "frameUrl": "http://127.0.0.1:5400/scope:stanpress-beyond/wp-admin/post-new.php?post_type=page",
+      "scope": "http://127.0.0.1:5400/",
+      "scriptURL": "http://127.0.0.1:5400/sw.js"
+    }
+  ],
+  "bootErrorText": null,
+  "timingsMs": {
+    "hostLoaded": 1098,
+    "pull": 120,
+    "bootToRemoteFrame": 124,
+    "bootToScopeFrame": 14452,
+    "bootToGutenberg": 16912,
+    "bootToStanPress": 16912,
+    "total": 30208
+  }
+}
