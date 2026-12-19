@@ -8,7 +8,14 @@ import {
   type Screen,
   type UiSite,
 } from './model';
-import { IconPull, IconPush } from './icons';
+import { IconExitFullscreen, IconFullscreen, IconPull, IconPush } from './icons';
+import {
+  enterFullscreen,
+  exitFullscreen,
+  isElementFullscreen,
+  toggleTarget,
+  type FullscreenMode,
+} from '../lib/fullscreen';
 import { Banner, EmptyState, Spinner } from './ui';
 
 type EditorTab = 'gutenberg' | 'html' | 'preview' | 'blocks';
@@ -48,7 +55,10 @@ export function EditorScreen({
   const [bootError, setBootError] = useState('');
   const [blocksText, setBlocksText] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<PlaygroundHandle | null>(null);
+  const [fullscreenMode, setFullscreenMode] = useState<FullscreenMode>('off');
+  const fullscreenActive = fullscreenMode !== 'off';
 
   const files = useMemo(() => (pulled ? sortFiles(pulled.files) : []), [pulled]);
   const pages = useMemo(() => files.filter((f) => isHtmlPage(f.path)), [files]);
@@ -68,6 +78,44 @@ export function EditorScreen({
       handleRef.current = null;
     };
   }, []);
+
+  // Keep state in sync when the user exits true fullscreen with Esc
+  // or the WebView chrome, so the button label never lies.
+  useEffect(() => {
+    function onFullscreenChange() {
+      if (!isElementFullscreen(document, wrapRef.current)) {
+        setFullscreenMode((mode) => (mode === 'fullscreen' ? 'off' : mode));
+      }
+    }
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+    };
+  }, []);
+
+  // Leaving the Gutenberg tab ends maximized mode (true fullscreen is
+  // exited by the browser when its element unmounts).
+  useEffect(() => {
+    if (tab !== 'gutenberg') setFullscreenMode((mode) => (mode === 'maximized' ? 'off' : mode));
+  }, [tab]);
+
+  async function toggleFullscreen() {
+    if (toggleTarget(fullscreenMode) === 'exit') {
+      await exitFullscreen(document);
+      setFullscreenMode('off');
+      return;
+    }
+    const mode = await enterFullscreen(wrapRef.current);
+    setFullscreenMode(mode);
+    if (mode === 'maximized') {
+      notify(
+        'info',
+        'This WebView does not support true fullscreen, so the WordPress editor is maximized to fill the window instead. Press Exit full screen to return.',
+      );
+    }
+  }
 
   async function bootEditor() {
     const iframe = iframeRef.current;
@@ -246,7 +294,26 @@ export function EditorScreen({
             </div>
 
             {tab === 'gutenberg' ? (
-              <div className="playground-wrap">
+              <div
+                ref={wrapRef}
+                className={
+                  fullscreenMode === 'maximized'
+                    ? 'playground-wrap playground-maximized'
+                    : 'playground-wrap'
+                }
+              >
+                {fullscreenActive ? (
+                  <button
+                    type="button"
+                    className="btn btn-small playground-exit-fullscreen"
+                    onClick={toggleFullscreen}
+                    aria-label="Exit full screen WordPress editor"
+                    aria-pressed="true"
+                    title="Exit full screen (Esc)"
+                  >
+                    <IconExitFullscreen size={15} /> Exit full screen
+                  </button>
+                ) : null}
                 <div className="playground-bar">
                   <span role="status" aria-live="polite">
                     {boot === 'idle' && 'WordPress Playground has not started yet.'}
@@ -266,6 +333,21 @@ export function EditorScreen({
                       disabled={boot !== 'ready' || !selected}
                     >
                       Import into draft
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      onClick={toggleFullscreen}
+                      aria-label={
+                        fullscreenActive
+                          ? 'Exit full screen WordPress editor'
+                          : 'Show WordPress editor full screen'
+                      }
+                      aria-pressed={fullscreenActive}
+                      title={fullscreenActive ? 'Exit full screen (Esc)' : 'Full screen WordPress editor'}
+                    >
+                      {fullscreenActive ? <IconExitFullscreen size={15} /> : <IconFullscreen size={15} />}{' '}
+                      {fullscreenActive ? 'Exit full screen' : 'Full screen'}
                     </button>
                   </span>
                 </div>

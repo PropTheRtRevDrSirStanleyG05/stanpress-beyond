@@ -236,3 +236,18 @@
   out; they ride along with this push. Workflow file itself still
   needs parent web-UI upload (connector lacks workflows permission),
   then workflow_dispatch artifacts-only re-run. No release/tag.
+
+- 2026-12-19 02:29 PST — Stanley: WordPress UI full screen button.
+  Editor toolbar gains Full screen / Exit full screen toggle for the
+  Playground/Gutenberg pane (src/lib/fullscreen.ts + tests):
+  requestFullscreen/exitFullscreen with fullscreenchange sync (Esc
+  exits natively, label stays honest), webkit prefix fallback, and
+  maximize-in-window CSS fallback + plain-language notice where the
+  WebView lacks element fullscreen (some Android WebViews). Overlay
+  Exit button stays visible above the iframe while active;
+  aria-label/aria-pressed, keyboard accessible. Boot wiring
+  untouched (127.0.0.1:5400, scope stanpress-beyond). Battery: tsc
+  clean, vitest 132/132 (8 new fullscreen tests), vite build OK,
+  button + maximized CSS verified in dist bundle. Headless true-
+  fullscreen not exercised (no display); logic unit-tested with
+  fakes, device check still worthwhile. No release/tag.
