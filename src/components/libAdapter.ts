@@ -122,6 +122,10 @@ function normaliseSite(raw: Any): UiSite | null {
     owner,
     repo,
     branch: str(pick(raw, 'branch', 'defaultBranch'), 'main'),
+    // Optional status, preserved when present (site cards show it only then).
+    lastPulledAt: str(pick(raw, 'lastPulledAt', 'last_pulled_at', 'pulledAt')) || undefined,
+    lastPushedAt: str(pick(raw, 'lastPushedAt', 'last_pushed_at', 'pushedAt')) || undefined,
+    lastHeadSha: str(pick(raw, 'lastHeadSha', 'last_head_sha', 'headSha')) || undefined,
   };
 }
 
@@ -367,11 +371,20 @@ export const storageAdapter = {
 /* GitHub                                                              */
 /* ------------------------------------------------------------------ */
 
+/** Latest rate-limit headers any GitHub call reported (lib onRateLimit). */
+let lastRateLimitRaw: Any = null;
+
 function ghClient(token: string): Any {
   const Ctor = Lib.GitHubClient;
   if (typeof Ctor !== 'function') return null;
   try {
-    return new Ctor({ token: token || undefined });
+    return new Ctor({
+      token: token || undefined,
+      // Ignored by lib versions without rate-limit reporting.
+      onRateLimit: (state: Any) => {
+        if (state) lastRateLimitRaw = state;
+      },
+    });
   } catch {
     try {
       return new Ctor();
@@ -384,8 +397,98 @@ function ghClient(token: string): Any {
 const TEXT_FILE = /\.(html?|css|m?js|json|txt|md|xml|svg|ya?ml|toml|csv|webmanifest)$/i;
 const MAX_PULL_FILE_BYTES = 2_000_000;
 
+export type DeviceFlowUiState = 'starting' | 'waiting' | 'authorized' | 'expired' | 'denied' | 'error';
+
+export interface GitHubRateLimitState {
+  remaining?: number;
+  limit?: number;
+  /** ISO time or epoch ms when the limit resets, when known. */
+  resetAt?: string;
+  message?: string;
+  sessionExpired?: boolean;
+}
+
+/** Plain-words GitHub error, preferring a lib describer when one lands. */
+function describeGitHubErrorLocal(err: unknown): string {
+  const raw = errorMessage(err);
+  try {
+    const fn = Lib.describeGitHubError ?? Lib.describeGithubError ?? Lib.githubErrorMessage;
+    if (typeof fn === 'function') {
+      const described = fn(err);
+      const message = typeof described === 'string' ? described : str(pick(described, 'message', 'detail'));
+      const title = typeof described === 'object' ? str(pick(described, 'title')) : '';
+      const text = title && message && !message.includes(title) ? `${title}. ${message}` : message || title;
+      const next = typeof described === 'object' ? str(pick(described, 'nextStep', 'hint', 'action')) : '';
+      if (text) return next && !text.includes(next) ? `${text} ${next}` : text;
+    }
+  } catch {
+    /* fall through to local mapping */
+  }
+  if (/denied|access_denied/i.test(raw))
+    return 'Sign-in was denied on GitHub, so StanPress was not connected. Nothing changed — get a new code and approve it on GitHub if you want to connect.';
+  if (/expired|expir/i.test(raw))
+    return 'That code expired before it was approved. Get a new code and enter it on GitHub within the time shown.';
+  if (/rate.?limit|403.*limit|429/i.test(raw))
+    return 'GitHub is asking StanPress to slow down (rate limit). Wait a few minutes, then try again — your sites and drafts are safe.';
+  if (/401|unauthorized|bad credentials|invalid token|token.*expired/i.test(raw))
+    return 'GitHub did not accept that sign-in — it may have expired or been revoked. Sign in again to reconnect.';
+  if (/404|not found/i.test(raw))
+    return 'GitHub could not find that. Check the owner, repository, and branch names, and that this account can see the repo.';
+  if (/network|fetch|offline|failed to fetch/i.test(raw))
+    return 'StanPress could not reach GitHub. Check your internet connection, then try again.';
+  return raw;
+}
+
 export const githubAdapter = {
-  async startDeviceFlow(clientId: string): Promise<DeviceFlowStart> {
+  describeError(err: unknown): string {
+    return describeGitHubErrorLocal(err);
+  },
+
+  /**
+   * Rate-limit / session state, only when the lib exposes it (module
+   * getter or client property). Returns null when unknown — the UI
+   * shows no banner rather than guessing.
+   */
+  async getRateLimitState(token = ''): Promise<GitHubRateLimitState | null> {
+    try {
+      const getter =
+        Lib.getGitHubRateLimitState ?? Lib.getRateLimitState ?? Lib.githubRateLimitState ?? Lib.rateLimitState;
+      let raw: Any =
+        lastRateLimitRaw ?? (typeof getter === 'function' ? await getter(token || undefined) : getter);
+      if (raw == null) {
+        const client = ghClient(token);
+        raw =
+          (typeof client?.getRateLimitState === 'function' ? await client.getRateLimitState() : undefined) ??
+          (typeof client?.getRateLimit === 'function' ? await client.getRateLimit() : undefined) ??
+          client?.rateLimit ??
+          client?.rateLimitState ??
+          client?.lastRateLimit;
+      }
+      if (!raw || typeof raw !== 'object') return null;
+      const remaining = Number(pick(raw, 'remaining', 'rateRemaining'));
+      const limit = Number(pick(raw, 'limit', 'rateLimit'));
+      const resetRaw = pick(raw, 'resetAt', 'reset', 'reset_at', 'retryAfter');
+      const state: GitHubRateLimitState = {
+        remaining: Number.isFinite(remaining) ? remaining : undefined,
+        limit: Number.isFinite(limit) ? limit : undefined,
+        resetAt:
+          typeof resetRaw === 'number'
+            ? new Date(resetRaw > 1e12 ? resetRaw : resetRaw * 1000).toISOString()
+            : str(resetRaw) || undefined,
+        message: str(pick(raw, 'message')) || undefined,
+        sessionExpired: Boolean(pick(raw, 'sessionExpired', 'expired', 'unauthorized')) || undefined,
+      };
+      return Object.values(state).some((v) => v !== undefined) ? state : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async startDeviceFlow(
+    clientId: string,
+    onState?: (state: DeviceFlowUiState) => void,
+  ): Promise<DeviceFlowStart> {
+    onState?.('starting');
     // Blank field = built-in StanPress Beyond OAuth App (public client ID).
     const effectiveClientId = clientId.trim() || DEFAULT_SETTINGS.githubClientId;
     const client = ghClient('');
@@ -397,6 +500,7 @@ export const githubAdapter = {
     if (!userCode) {
       throw new Error('GitHub did not return a user code. Check the OAuth client ID and that Device Flow is enabled on the OAuth App.');
     }
+    onState?.('waiting');
     return {
       deviceCode: str(pick(raw, 'deviceCode', 'device_code')),
       userCode,
@@ -406,7 +510,11 @@ export const githubAdapter = {
     };
   },
 
-  async pollDeviceFlow(clientId: string, deviceCode: string): Promise<DevicePollResult> {
+  async pollDeviceFlow(
+    clientId: string,
+    deviceCode: string,
+    onState?: (state: DeviceFlowUiState) => void,
+  ): Promise<DevicePollResult> {
     const effectiveClientId = clientId.trim() || DEFAULT_SETTINGS.githubClientId;
     const client = ghClient('');
     let raw: Any;
@@ -418,24 +526,35 @@ export const githubAdapter = {
       const msg = errorMessage(err);
       if (/authorization_pending/i.test(msg)) return { status: 'pending' };
       if (/slow_down/i.test(msg)) return { status: 'pending', slowDown: true };
-      if (/expired/i.test(msg)) return { status: 'error', message: 'The device code expired. Start sign-in again.' };
-      if (/denied/i.test(msg)) return { status: 'error', message: 'Sign-in was denied on GitHub.' };
+      if (/expired/i.test(msg)) {
+        onState?.('expired');
+        return { status: 'error', message: 'The device code expired. Start sign-in again.' };
+      }
+      if (/denied/i.test(msg)) {
+        onState?.('denied');
+        return { status: 'error', message: 'Sign-in was denied on GitHub.' };
+      }
+      onState?.('error');
       throw err;
     }
     if (raw == null) throw notReady('GitHub Device Flow polling');
     const token = str(pick(raw, 'accessToken', 'access_token', 'token'));
     switch (str(pick(raw, 'status'))) {
       case 'authorized':
+        onState?.(token ? 'authorized' : 'error');
         return token
           ? { status: 'authorized', token }
           : { status: 'error', message: 'GitHub authorized but returned no token.' };
       case 'slow_down':
         return { status: 'pending', slowDown: true };
       case 'expired':
+        onState?.('expired');
         return { status: 'error', message: 'The device code expired. Start sign-in again.' };
       case 'denied':
+        onState?.('denied');
         return { status: 'error', message: 'Sign-in was denied on GitHub.' };
       default:
+        if (token) onState?.('authorized');
         return token ? { status: 'authorized', token } : { status: 'pending' };
     }
   },
@@ -446,6 +565,50 @@ export const githubAdapter = {
     const user = normaliseUser(raw?.user ?? raw);
     if (!user) throw new Error('That token did not return a GitHub profile. Check it has repo access and has not expired.');
     return user;
+  },
+
+  /**
+   * Detailed PAT check when the lib provides one (scopes / warnings /
+   * expiry); otherwise the plain profile check. Never invents warnings.
+   */
+  async validatePatDetailed(
+    token: string,
+  ): Promise<{ user: UiUser; warnings: string[]; scopes?: string[] }> {
+    const client = ghClient(token);
+    const fn =
+      Lib.validatePatDetailed ??
+      (typeof client?.validatePatDetailed === 'function'
+        ? (t: string) => client.validatePatDetailed(t)
+        : undefined);
+    if (typeof fn === 'function') {
+      const raw: Any = await fn(token);
+      if (raw && (raw.valid === false || raw.ok === false)) {
+        throw new Error(
+          str(pick(raw, 'message', 'error', 'reason')) ||
+            'GitHub did not accept that token. Check it has not expired and can read/write your site repos.',
+        );
+      }
+      const user = normaliseUser(raw?.user ?? raw?.profile ?? raw);
+      if (user) {
+        if (raw?.tokenInfo?.rateLimit) lastRateLimitRaw = raw.tokenInfo.rateLimit;
+        const warningsRaw = [
+          ...(Array.isArray(raw?.warnings) ? raw.warnings : []),
+          ...(Array.isArray(raw?.tokenInfo?.warnings) ? raw.tokenInfo.warnings : []),
+        ];
+        const scopesRaw = pick(raw, 'scopes', 'scope') ?? raw?.tokenInfo?.scopes;
+        return {
+          user,
+          warnings: [...new Set(warningsRaw.map((w: Any) => str(pick(w, 'message') ?? w)).filter(Boolean))],
+          scopes: Array.isArray(scopesRaw)
+            ? scopesRaw.map((s: Any) => str(s)).filter(Boolean)
+            : typeof scopesRaw === 'string'
+              ? scopesRaw.split(/[,\s]+/).filter(Boolean)
+              : undefined,
+        };
+      }
+      // Detailed shape without a profile: fall through to the profile check.
+    }
+    return { user: await githubAdapter.patLogin(token), warnings: [] };
   },
 
   async getMe(token: string): Promise<UiUser> {
@@ -561,7 +724,48 @@ export interface IaSession {
   email: string;
 }
 
+export interface IaUploadOptions {
+  metadata?: { title?: string; creator?: string; description?: string };
+  /** Called with 0–100 only if the lib reports progress; never faked. */
+  onProgress?: (percent: number) => void;
+  signal?: AbortSignal;
+}
+
+/** Plain-words Internet Archive error, preferring a lib describer. */
+function describeIaErrorLocal(err: unknown): string {
+  const raw = errorMessage(err);
+  try {
+    const fn = Lib.describeIaError ?? Lib.describeIAError ?? Lib.iaErrorMessage;
+    if (typeof fn === 'function') {
+      const described = fn(err);
+      const message = typeof described === 'string' ? described : str(pick(described, 'message', 'detail'));
+      const title = typeof described === 'object' ? str(pick(described, 'title')) : '';
+      const text = title && message && !message.includes(title) ? `${title}. ${message}` : message || title;
+      const next = typeof described === 'object' ? str(pick(described, 'nextStep', 'hint', 'action')) : '';
+      if (text) return next && !text.includes(next) ? `${text} ${next}` : text;
+    }
+  } catch {
+    /* fall through to local mapping */
+  }
+  if (/two-factor|2fa|totp/i.test(raw))
+    return 'This account needs two-factor authentication, which password sign-in cannot complete. Use Advanced manual keys below instead.';
+  if (/invalid credentials|login failed|401|403|unauthorized|forbidden/i.test(raw))
+    return 'Internet Archive did not accept that. Check the email and password (or the manual keys), then try again.';
+  if (/identifier.*(taken|exists|in use)|already exists|409/i.test(raw))
+    return 'That item name is already taken on archive.org. Pick a different identifier and upload again.';
+  if (/too short|identifier/i.test(raw))
+    return 'That item name (identifier) is not valid. Use 5–100 lowercase letters, numbers, dashes, dots, or underscores.';
+  if (/network|fetch|offline|failed to fetch/i.test(raw))
+    return 'StanPress could not reach archive.org. Check your internet connection, then retry — the file is still in the list below.';
+  if (/abort|cancel/i.test(raw)) return 'Upload cancelled. The file is still in the list if you want to retry.';
+  return raw;
+}
+
 export const iaAdapter = {
+  describeError(err: unknown): string {
+    return describeIaErrorLocal(err);
+  },
+
   /** xauth login: password used once for S3 keys, discarded by the caller. */
   async xauthLogin(email: string, password: string): Promise<IaSession> {
     if (typeof Lib.iaLogin !== 'function') throw notReady('Internet Archive sign-in');
@@ -577,19 +781,213 @@ export const iaAdapter = {
     };
   },
 
+  /**
+   * Check manual S3 keys when the lib can. `verified: false` means no
+   * checker is available yet — the UI connects anyway and says the
+   * first upload will confirm the keys, rather than blocking on a guess.
+   */
+  async validateIaKeys(
+    access: string,
+    secret: string,
+  ): Promise<{ ok: boolean; verified: boolean; message?: string; email?: string }> {
+    const fn = Lib.validateIaKeys ?? Lib.iaValidateKeys ?? Lib.checkIaKeys ?? Lib.validateKeys;
+    if (typeof fn !== 'function') return { ok: true, verified: false };
+    const keys = { access, secret };
+    let lastErr: unknown;
+    for (const args of [[keys], [{ keys }], [access, secret]] as Any[][]) {
+      try {
+        const raw: Any = await fn(...args);
+        if (typeof raw === 'boolean') {
+          return raw
+            ? { ok: true, verified: true }
+            : { ok: false, verified: true, message: 'Internet Archive did not accept those keys. Copy them again from archive.org and check for missing characters.' };
+        }
+        if (raw && typeof raw === 'object') {
+          const ok = raw.ok ?? raw.valid ?? raw.success;
+          if (typeof ok === 'boolean') {
+            const detail = str(pick(raw, 'message', 'detail', 'error', 'reason')) || undefined;
+            // Only a clear key rejection blocks connecting; a check that
+            // merely could not confirm (network/5xx) lets the first
+            // upload be the judge, per the lib's own contract.
+            if (!ok && raw.code && raw.code !== 'invalid_keys') {
+              return { ok: true, verified: false, message: detail };
+            }
+            return {
+              ok,
+              verified: true,
+              message: detail,
+              email: str(pick(raw, 'email', 'screenname')) || undefined,
+            };
+          }
+          return { ok: true, verified: true, email: str(pick(raw, 'email', 'screenname')) || undefined };
+        }
+        return { ok: true, verified: true };
+      } catch (err) {
+        lastErr = err;
+        // A clear auth refusal is an answer, not a shape mismatch.
+        if (/401|403|invalid|unauthorized|forbidden|credentials/i.test(errorMessage(err))) break;
+      }
+    }
+    const message = describeIaErrorLocal(lastErr);
+    return /401|403|invalid|unauthorized|forbidden|credentials/i.test(errorMessage(lastErr))
+      ? { ok: false, verified: true, message }
+      : { ok: true, verified: false, message };
+  },
+
+  /** true = taken, false = free, null = could not check (never guessed). */
+  async checkIdentifierExists(identifier: string): Promise<boolean | null> {
+    const fn =
+      Lib.checkIdentifierExists ?? Lib.iaIdentifierExists ?? Lib.identifierExists ?? Lib.checkIdentifier;
+    if (typeof fn !== 'function') return null;
+    try {
+      const raw: Any = await fn(identifier);
+      if (typeof raw === 'boolean') return raw;
+      if (raw && typeof raw === 'object') {
+        if (typeof raw.exists === 'boolean') return raw.exists;
+        if (typeof raw.taken === 'boolean') return raw.taken;
+        if (typeof raw.available === 'boolean') return !raw.available;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+
+  /** Suggested metadata from the lib when available; null otherwise. */
+  defaultMetadata(input: { title?: string; filename?: string }): { title?: string; creator?: string } | null {
+    const fn = Lib.defaultMetadata ?? Lib.iaDefaultMetadata ?? Lib.buildDefaultMetadata;
+    if (typeof fn !== 'function') return null;
+    try {
+      let raw: Any;
+      try {
+        raw = fn(input);
+      } catch {
+        raw = fn(input.title ?? input.filename ?? '');
+      }
+      if (!raw || typeof raw !== 'object') return null;
+      const title = str(pick(raw, 'title')) || undefined;
+      const creator = str(pick(raw, 'creator')) || undefined;
+      return title || creator ? { title, creator } : null;
+    } catch {
+      return null;
+    }
+  },
+
+  /** true = link answered, false = it did not, null = could not check. */
+  async verifyHotlink(url: string): Promise<{ ok: boolean | null; message: string }> {
+    const fn = Lib.verifyHotlink ?? Lib.iaVerifyHotlink ?? Lib.checkHotlink;
+    if (typeof fn === 'function') {
+      try {
+        const raw: Any = await fn(url, { retries: 1, retryBaseMs: 1500 });
+        const ok = typeof raw === 'boolean' ? raw : typeof raw?.ok === 'boolean' ? raw.ok : null;
+        return {
+          ok,
+          message:
+            str(pick(raw, 'message', 'detail')) ||
+            (ok === true
+              ? 'Link works — the file is reachable on archive.org.'
+              : ok === false
+                ? 'That link did not answer yet. New uploads can take a minute to appear; try again shortly.'
+                : 'Could not check that link from here. Open it on archive.org to confirm.'),
+        };
+      } catch {
+        return { ok: null, message: 'Could not check that link from here. Open it on archive.org to confirm.' };
+      }
+    }
+    try {
+      const res = await fetch(url, { method: 'HEAD' });
+      return res.ok
+        ? { ok: true, message: 'Link works — the file is reachable on archive.org.' }
+        : { ok: false, message: `That link answered HTTP ${res.status}. New uploads can take a minute to appear; try again shortly.` };
+    } catch {
+      return { ok: null, message: 'Could not check that link from here. Open it on archive.org to confirm.' };
+    }
+  },
+
+  /** First free identifier near `base` via lib; null = could not check. */
+  async suggestIdentifier(base: string): Promise<string | null> {
+    if (typeof Lib.suggestIdentifier !== 'function') return null;
+    try {
+      const raw: Any = await Lib.suggestIdentifier(base);
+      return typeof raw === 'string' && raw ? raw : null;
+    } catch {
+      return null;
+    }
+  },
+
+  /** Pre-upload file guidance (kind/mediatype/warnings) via lib; null if absent. */
+  describeFile(file: File): { kind: string; mediatype: string; warnings: string[] } | null {
+    if (typeof Lib.describeFileForUpload !== 'function') return null;
+    try {
+      const raw: Any = Lib.describeFileForUpload({ name: file.name, size: file.size, type: file.type });
+      if (!raw || typeof raw !== 'object') return null;
+      return {
+        kind: str(pick(raw, 'kind'), 'file'),
+        mediatype: str(pick(raw, 'mediatype'), 'data'),
+        warnings: Array.isArray(raw.warnings) ? raw.warnings.map((w: Any) => str(w)).filter(Boolean) : [],
+      };
+    } catch {
+      return null;
+    }
+  },
+
   async upload(
     session: IaSession,
     file: File,
     identifier: string,
-  ): Promise<{ identifier: string; url: string }> {
-    if (typeof Lib.iaUpload !== 'function') throw notReady('Internet Archive upload');
-    const raw = await Lib.iaUpload({
+    opts: IaUploadOptions = {},
+  ): Promise<{ identifier: string; url: string; warnings: string[]; attempts?: number }> {
+    const uploadFn = Lib.iaUpload ?? Lib.iaUploadWithProgress ?? Lib.uploadToIa;
+    if (typeof uploadFn !== 'function') throw notReady('Internet Archive upload');
+    const fallbackTitle = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ');
+    // Lib defaultMetadata supplies mediatype/date/humanized title; explicit
+    // UI metadata wins. Extra fields are ignored by lib versions that do
+    // not support them yet — progress is only ever reported when the lib
+    // actually calls back (browser fetch has no byte progress, so the lib
+    // reports phases: start/retry/done/failed, mapped to 0/keep/100/keep).
+    let libDefaults: Any = {};
+    try {
+      if (typeof Lib.defaultMetadata === 'function') {
+        libDefaults = Lib.defaultMetadata({
+          filename: file.name,
+          contentType: file.type || undefined,
+          creator: opts.metadata?.creator?.trim() || undefined,
+        }) ?? {};
+      }
+    } catch {
+      libDefaults = {};
+    }
+    const raw = await uploadFn({
       identifier,
       filename: file.name,
       keys: session.keys,
       body: file,
       contentType: file.type || undefined,
-      metadata: { title: file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ') },
+      sizeBytes: file.size,
+      metadata: {
+        ...libDefaults,
+        title: opts.metadata?.title?.trim() || str(pick(libDefaults, 'title')) || fallbackTitle,
+        ...(opts.metadata?.creator?.trim() ? { creator: opts.metadata.creator.trim() } : {}),
+        ...(opts.metadata?.description?.trim() ? { description: opts.metadata.description.trim() } : {}),
+      },
+      onProgress: opts.onProgress
+        ? (progress: Any) => {
+            if (progress && typeof progress === 'object' && typeof progress.phase === 'string') {
+              if (progress.phase === 'start' && progress.attempt === 1) opts.onProgress?.(0);
+              else if (progress.phase === 'done') opts.onProgress?.(100);
+              return;
+            }
+            const pct =
+              typeof progress === 'number'
+                ? progress <= 1
+                  ? progress * 100
+                  : progress
+                : Number(pick(progress, 'percent', 'percentage')) ||
+                  (Number(pick(progress, 'loaded')) / Math.max(1, Number(pick(progress, 'total')))) * 100;
+            if (Number.isFinite(pct)) opts.onProgress?.(Math.min(100, Math.max(0, Math.round(pct))));
+          }
+        : undefined,
+      signal: opts.signal,
     });
     const id = str(pick(raw, 'identifier'), identifier);
     return {
@@ -598,16 +996,25 @@ export const iaAdapter = {
         pick(raw, 'hotlink', 'url'),
         `https://archive.org/download/${id}/${encodeURIComponent(file.name)}`,
       ),
+      warnings: Array.isArray(raw?.warnings) ? raw.warnings.map((w: Any) => str(w)).filter(Boolean) : [],
+      attempts: typeof raw?.attempts === 'number' ? raw.attempts : undefined,
     };
   },
 
   /** Embed markup via lib (kind derived from filename); local fallback. */
-  buildEmbed(kind: 'video' | 'audio' | 'image', identifier: string, filename: string, title: string): string {
+  buildEmbed(
+    kind: 'video' | 'audio' | 'image' | 'pdf' | 'file',
+    identifier: string,
+    filename: string,
+    title: string,
+  ): string {
     try {
       if (typeof Lib.buildEmbedMarkup === 'function') {
         const markup = Lib.buildEmbedMarkup({
           identifier,
           filename,
+          kind,
+          title: title || undefined,
           alt: title || undefined,
           caption: kind !== 'image' && title ? title : undefined,
         });
@@ -620,6 +1027,9 @@ export const iaAdapter = {
     const safeTitle = title.replace(/"/g, '&quot;');
     if (kind === 'video') return `<video controls preload="metadata" src="${src}"${safeTitle ? ` title="${safeTitle}"` : ''}></video>`;
     if (kind === 'audio') return `<audio controls preload="metadata" src="${src}"${safeTitle ? ` title="${safeTitle}"` : ''}></audio>`;
+    if (kind === 'pdf')
+      return `<iframe src="${src}"${safeTitle ? ` title="${safeTitle}"` : ''} loading="lazy" width="100%" height="600"></iframe><p><a href="${src}" download>Download ${filename.replace(/</g, '&lt;')}</a></p>`;
+    if (kind === 'file') return `<a href="${src}" download>${safeTitle || filename.replace(/</g, '&lt;')}</a>`;
     return `<img src="${src}" alt="${safeTitle}" loading="lazy" />`;
   },
 };

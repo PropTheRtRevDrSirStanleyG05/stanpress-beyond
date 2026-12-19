@@ -124,17 +124,22 @@ export function EditorScreen({
         <div>
           <h1 id="editor-heading">Editor — {site.name}</h1>
           <p className="screen-sub">
-            {site.owner}/{site.repo}@{site.branch}
+            {site.owner}/{site.repo} · branch {site.branch}
             {pulled ? (
               <>
-                {' · HEAD '}
-                <code title={pulled.headSha}>{shortSha(pulled.headSha)}</code>
                 {' · pulled '}
                 {new Date(pulled.pulledAt).toLocaleTimeString()}
+                {' · version '}
+                <code title={pulled.headSha}>{shortSha(pulled.headSha)}</code>
               </>
             ) : (
-              ' · not pulled yet'
+              ' · not pulled yet — pull to load its pages'
             )}
+            {dirtyCount > 0
+              ? ` · ${dirtyCount} file${dirtyCount === 1 ? '' : 's'} with unpublished changes`
+              : pulled
+                ? ' · no unpublished changes'
+                : ''}
           </p>
         </div>
         <div className="screen-head-actions">
@@ -148,17 +153,25 @@ export function EditorScreen({
       </div>
 
       {conflict ? (
-        <Banner kind="warn" title="Remote has moved since you pulled">
+        <Banner kind="warn" title="GitHub has a newer version than the one you pulled">
+          <p>{conflict}</p>
           <p>
-            {conflict} Pull latest before pushing so nothing is overwritten blind.
+            Next step: press “Pull latest” above, check your pages still look right, then push. Your local draft
+            is kept while you pull, and pushing is paused until then so nothing newer gets overwritten.
           </p>
+          <div className="row-actions">
+            <button type="button" className="btn btn-small" onClick={onPull} disabled={pulling}>
+              <IconPull size={15} /> {pulling ? 'Pulling…' : 'Pull latest now'}
+            </button>
+          </div>
         </Banner>
       ) : null}
 
       {!githubConnected ? (
-        <Banner kind="info" title="GitHub is not connected">
+        <Banner kind="info" title="GitHub is not connected yet">
           <p>
-            You can look around, but pulling and pushing need GitHub sign-in.{' '}
+            Your static sites live in GitHub repos, so pulling a site and pushing your changes need GitHub sign-in.
+            It takes one short code — no password touches StanPress.{' '}
             <button type="button" className="link-btn" onClick={() => onNavigate('github')}>
               Connect GitHub
             </button>

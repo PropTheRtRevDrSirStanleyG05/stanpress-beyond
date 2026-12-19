@@ -40,3 +40,14 @@ only to archive.org and discarded; only S3 keys are stored locally).
 Prepared 2026-12-18 (round 2). Device-flow endpoint verified live
 against the real client ID (200 + user code issued, authorization not
 completed). Full round-trips pending Stanley's authorization step.
+
+## Update 2026-12-18 (robustness/UI round)
+GitHub sign-in is now a guided 3-step screen (get code → enter at
+github.com/login/device → approve); expired/denied/rate-limit/session
+states explain themselves in plain words. Media screen: drag-and-drop
+multi-file upload queue, identifier availability check with suggested
+alternative, uploaded-items library with copy/insert/check-link.
+Round-trip steps above are unchanged; also verify: binary image in the
+test repo round-trips byte-identical, a deleted file pushes as a
+deletion, and an IA hotlink passes the in-app "check link" after
+upload propagation.

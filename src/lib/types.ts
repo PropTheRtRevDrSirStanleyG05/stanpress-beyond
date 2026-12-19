@@ -131,6 +131,9 @@ export interface DiffEntry {
   localSha?: string;
   /** Git blob SHA currently in the remote tree (undefined for additions). */
   remoteSha?: string;
+  /** Display-only rename hint (see detectRenames): this added path has the
+   *  same blob SHA as the deleted path named here. */
+  renamedFrom?: string;
 }
 
 export interface LocalFile {
@@ -141,6 +144,9 @@ export interface LocalFile {
   base64?: string;
   /** When true the file is removed from the tree. */
   deleted?: boolean;
+  /** Known byte size (e.g. File.size) before content is loaded; used by
+   *  push size validation when larger than the computed content size. */
+  size?: number;
 }
 
 export interface PushPlan {
@@ -152,6 +158,9 @@ export interface PushPlan {
   message: string;
   files: LocalFile[];
   diff: DiffEntry[];
+  /** True when the diff was built with pruneRemoteOnly (remote files
+   *  absent locally are deleted). Default/absent = never prune. */
+  pruneRemoteOnly?: boolean;
 }
 
 export interface PushResult {

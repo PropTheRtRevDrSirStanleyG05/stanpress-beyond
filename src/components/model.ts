@@ -20,6 +20,10 @@ export interface UiSite {
   owner: string;
   repo: string;
   branch: string;
+  /** Additive, optional: shown on site cards only when a value exists. */
+  lastPulledAt?: string;
+  lastPushedAt?: string;
+  lastHeadSha?: string;
 }
 
 export interface UiUser {
@@ -223,6 +227,75 @@ export function downloadText(filename: string, text: string, mime = 'application
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Plain file size for end users: "840 KB", "12.4 MB". */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return 'unknown size';
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = bytes / 1024;
+  let unit = units[0]!;
+  for (const next of units) {
+    unit = next;
+    if (value < 1024 || next === 'GB') break;
+    value /= 1024;
+  }
+  return `${value >= 100 ? Math.round(value) : value.toFixed(1).replace(/\.0$/, '')} ${unit}`;
+}
+
+/** Plain "when" for end users, or '' when the value is missing/unparseable. */
+export function formatWhen(iso: string | undefined): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const seconds = Math.round((Date.now() - date.getTime()) / 1000);
+  if (seconds >= 0 && seconds < 60) return 'just now';
+  if (seconds >= 60 && seconds < 3600) {
+    const mins = Math.floor(seconds / 60);
+    return `${mins} minute${mins === 1 ? '' : 's'} ago`;
+  }
+  if (seconds >= 3600 && seconds < 86400) {
+    const hours = Math.floor(seconds / 3600);
+    return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  }
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+/**
+ * Suggest an archive.org item identifier from a title or filename.
+ * Mirrors the lib's identifier rules (lowercase, 5–100 chars) locally so
+ * the UI can preview it before any lib call; '' when nothing usable.
+ */
+export function suggestIaIdentifier(raw: string): string {
+  const base = raw
+    .replace(/\.[^.]+$/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .slice(0, 100)
+    .replace(/[._-]+$/, '');
+  return base.length >= 5 ? base : '';
+}
+
+export type UiMediaKind = 'video' | 'audio' | 'image' | 'file';
+
+export function mediaKindOf(file: { name: string; type?: string }): UiMediaKind {
+  const type = file.type ?? '';
+  if (type.startsWith('video/')) return 'video';
+  if (type.startsWith('audio/')) return 'audio';
+  if (type.startsWith('image/')) return 'image';
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  if (['mp4', 'webm', 'ogv', 'mov', 'm4v'].includes(ext)) return 'video';
+  if (['mp3', 'ogg', 'oga', 'wav', 'flac', 'm4a', 'opus'].includes(ext)) return 'audio';
+  if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg'].includes(ext)) return 'image';
+  return 'file';
 }
 
 export function errorMessage(err: unknown): string {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { uid, type Screen, type UiRepo, type UiSite } from './model';
+import { formatWhen, shortSha, uid, type Screen, type UiRepo, type UiSite } from './model';
 import { IconCheck, IconPlus, IconTrash } from './icons';
 import { Banner, EmptyState, Field, SearchSelect, Spinner } from './ui';
 
@@ -36,6 +36,8 @@ export function SitesScreen({
   const [branches, setBranches] = useState<string[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
+  const [formError, setFormError] = useState('');
+  const [formSuccess, setFormSuccess] = useState('');
 
   useEffect(() => {
     if (githubConnected && repos.length === 0 && !reposLoading) onLoadRepos();
@@ -77,10 +79,14 @@ export function SitesScreen({
     const owner = form.owner.trim();
     const repo = form.repo.trim().replace(/\.git$/i, '');
     if (!owner || !repo) {
-      notify('error', 'A site needs a GitHub owner and repository (for example octocat / hello-world).');
+      setFormError(
+        'A site needs a GitHub owner and repository — for example owner “octocat”, repository “hello-world”. Pick one from the search box or type both fields.',
+      );
+      setFormSuccess('');
       return;
     }
     const site: UiSite = {
+      ...form,
       id: form.id || uid('site'),
       name: form.name.trim() || repo,
       owner,
@@ -88,9 +94,14 @@ export function SitesScreen({
       branch: form.branch.trim() || 'main',
     };
     onSave(site);
+    const message = form.id
+      ? `Saved ${site.name}.`
+      : `Added ${site.name} — open the Editor and press “Pull site” to load its pages.`;
     setForm(BLANK);
     setBranches([]);
-    notify('success', form.id ? `Saved ${site.name}.` : `Added ${site.name} — pull it from the Editor to start.`);
+    setFormError('');
+    setFormSuccess(message);
+    notify('success', message);
   }
 
   return (
@@ -98,27 +109,46 @@ export function SitesScreen({
       <div className="screen-head">
         <div>
           <h1 id="sites-heading">Sites</h1>
-          <p className="screen-sub">Static sites living in GitHub repos. One profile per repo + branch.</p>
+          <p className="screen-sub">
+            Each site is a static website living in a GitHub repo. Add it once here, then pull, edit, and push it
+            from the Editor.
+          </p>
         </div>
       </div>
 
       <Banner kind="info" title="Static sites only">
-        <p>StanPress Beyond is purely for static websites in GitHub repos, edited locally.</p>
+        <p>
+          StanPress Beyond edits static websites in GitHub repos, on this device. It does not connect to a live
+          hosted WordPress site.
+        </p>
       </Banner>
 
       <div className="two-col">
         <div className="card">
-          <h2>{form.id ? `Edit site` : 'Add a site'}</h2>
+          <h2>{form.id ? 'Edit site' : 'Add a site'}</h2>
           {!githubConnected ? (
             <p className="field-hint">
               Tip: connect GitHub first and your repositories become searchable here.{' '}
               <button type="button" className="link-btn" onClick={() => onNavigate('github')}>
                 Connect GitHub
               </button>{' '}
-              — or just type owner/repo by hand.
+              — or just type the owner and repository by hand below.
             </p>
           ) : reposLoading ? (
-            <Spinner label="Loading your repositories…" />
+            <Spinner label="Loading your GitHub repositories…" />
+          ) : (
+            <p className="field-hint">Search your GitHub repos, or type the owner and repository by hand.</p>
+          )}
+
+          {formError ? (
+            <Banner kind="error" title="Site not added yet">
+              <p>{formError}</p>
+            </Banner>
+          ) : null}
+          {formSuccess ? (
+            <Banner kind="success" title="Done">
+              <p>{formSuccess}</p>
+            </Banner>
           ) : null}
 
           <form onSubmit={submit} className="form-stack">
@@ -128,7 +158,7 @@ export function SitesScreen({
               value={form.owner && form.repo ? `${form.owner}/${form.repo}` : ''}
               options={repos.map((r) => r.fullName)}
               placeholder={githubConnected ? 'Start typing to search…' : 'owner/repository'}
-              hint="Picking a repo fills owner, repo, and its default branch. Free text works too."
+              hint="Picking a repo fills in the owner, repository, and its usual branch for you. Typing by hand works too."
               onChange={(value) => {
                 const [owner = '', ...rest] = value.split('/');
                 setForm((prev) => ({ ...prev, owner, repo: rest.join('/') }));
@@ -136,7 +166,7 @@ export function SitesScreen({
               onPick={pickRepo}
             />
             <div className="form-row">
-              <Field label="Owner" htmlFor="site-owner">
+              <Field label="Owner" htmlFor="site-owner" hint="The GitHub username or organisation that owns the repo.">
                 <input
                   id="site-owner"
                   type="text"
@@ -148,7 +178,7 @@ export function SitesScreen({
                   required
                 />
               </Field>
-              <Field label="Repository" htmlFor="site-repo">
+              <Field label="Repository" htmlFor="site-repo" hint="The repo name, exactly as it appears on GitHub.">
                 <input
                   id="site-repo"
                   type="text"
@@ -162,7 +192,7 @@ export function SitesScreen({
                 />
               </Field>
             </div>
-            <Field label="Display name" htmlFor="site-name">
+            <Field label="Display name" htmlFor="site-name" hint="What StanPress calls this site. Blank = repository name.">
               <input
                 id="site-name"
                 type="text"
@@ -180,8 +210,8 @@ export function SitesScreen({
               placeholder="main"
               hint={
                 branchesLoading
-                  ? 'Loading branches…'
-                  : 'The branch static files are pulled from and pushed back to.'
+                  ? 'Loading branches from GitHub…'
+                  : 'The branch your site files are pulled from and pushed back to. Usually “main”.'
               }
               onChange={(value) => set('branch', value)}
             />
@@ -197,6 +227,7 @@ export function SitesScreen({
                   onClick={() => {
                     setForm(BLANK);
                     setBranches([]);
+                    setFormError('');
                   }}
                 >
                   Cancel editing
@@ -215,66 +246,107 @@ export function SitesScreen({
           <h2>Your sites ({sites.length})</h2>
           {sites.length === 0 ? (
             <EmptyState title="No sites yet">
-              <p>Add your first static GitHub site with the form — name, owner/repo, and branch.</p>
+              <p>
+                Add your first static GitHub site with the form — pick the repo, check the branch, press “Add
+                site”. Then pull it in the Editor to start editing.
+              </p>
             </EmptyState>
           ) : (
             <ul className="site-list">
-              {sites.map((site) => (
-                <li key={site.id} className={site.id === activeSiteId ? 'site-card active' : 'site-card'}>
-                  <div className="site-card-main">
-                    <strong>{site.name}</strong>
-                    <span className="site-card-meta">
-                      {site.owner}/{site.repo}@{site.branch}
-                    </span>
-                  </div>
-                  <div className="site-card-actions">
-                    {site.id === activeSiteId ? (
-                      <span className="tag tag-ok">Active</span>
-                    ) : (
-                      <button type="button" className="btn btn-small" onClick={() => onSelect(site.id)}>
-                        Make active
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-small btn-ghost"
-                      onClick={() => {
-                        setForm(site);
-                        void fetchBranches(site.owner, site.repo);
-                      }}
-                    >
-                      Edit
-                    </button>
-                    {confirmDeleteId === site.id ? (
-                      <>
+              {sites.map((site) => {
+                const repoInfo = repos.find((r) => r.fullName === `${site.owner}/${site.repo}`);
+                const lastPulled = formatWhen(site.lastPulledAt);
+                const lastPushed = formatWhen(site.lastPushedAt);
+                const isActive = site.id === activeSiteId;
+                return (
+                  <li key={site.id} className={isActive ? 'site-card active' : 'site-card'}>
+                    <div className="site-card-main">
+                      <strong>
+                        {site.name}
+                        {isActive ? <span className="tag tag-ok">Active — open in Editor</span> : null}
+                        {repoInfo ? (
+                          <span className="tag">{repoInfo.isPrivate ? 'Private repo' : 'Public repo'}</span>
+                        ) : null}
+                      </strong>
+                      <span className="site-card-meta">
+                        {site.owner}/{site.repo} · branch {site.branch}
+                      </span>
+                      <span className="site-status">
+                        {isActive
+                          ? 'This is the site the Editor pulls and pushes.'
+                          : 'Press “Make active” to edit this site in the Editor.'}
+                        {lastPulled ? ` Last pulled ${lastPulled}.` : ''}
+                        {lastPushed ? ` Last pushed ${lastPushed}.` : ''}
+                        {!lastPulled && !lastPushed && site.lastHeadSha
+                          ? ` Last known version ${shortSha(site.lastHeadSha)}.`
+                          : ''}
+                      </span>
+                      {confirmDeleteId === site.id ? (
+                        <span className="site-status" role="alert">
+                          Remove {site.name} from StanPress? The GitHub repo itself is not touched — you can add it
+                          back any time.
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="site-card-actions">
+                      {!isActive ? (
                         <button
                           type="button"
-                          className="btn btn-small btn-danger"
-                          onClick={() => {
-                            onDelete(site.id);
-                            setConfirmDeleteId('');
-                            notify('info', `Removed ${site.name} from StanPress. The GitHub repo itself is untouched.`);
-                          }}
+                          className="btn btn-small"
+                          aria-label={`Make ${site.name} the active site`}
+                          onClick={() => onSelect(site.id)}
                         >
-                          Confirm remove
+                          Make active
                         </button>
-                        <button type="button" className="btn btn-small btn-ghost" onClick={() => setConfirmDeleteId('')}>
-                          Keep
-                        </button>
-                      </>
-                    ) : (
+                      ) : null}
                       <button
                         type="button"
-                        className="icon-btn"
-                        aria-label={`Remove ${site.name}`}
-                        onClick={() => setConfirmDeleteId(site.id)}
+                        className="btn btn-small btn-ghost"
+                        aria-label={`Edit ${site.name}`}
+                        onClick={() => {
+                          setForm(site);
+                          setFormSuccess('');
+                          void fetchBranches(site.owner, site.repo);
+                        }}
                       >
-                        <IconTrash size={16} />
+                        Edit
                       </button>
-                    )}
-                  </div>
-                </li>
-              ))}
+                      {confirmDeleteId === site.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-small btn-danger"
+                            aria-label={`Confirm removing ${site.name} from StanPress`}
+                            onClick={() => {
+                              onDelete(site.id);
+                              setConfirmDeleteId('');
+                              notify('info', `Removed ${site.name} from StanPress. The GitHub repo itself is untouched.`);
+                            }}
+                          >
+                            Yes, remove
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-small btn-ghost"
+                            onClick={() => setConfirmDeleteId('')}
+                          >
+                            Keep it
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label={`Remove ${site.name} from StanPress`}
+                          onClick={() => setConfirmDeleteId(site.id)}
+                        >
+                          <IconTrash size={16} />
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
