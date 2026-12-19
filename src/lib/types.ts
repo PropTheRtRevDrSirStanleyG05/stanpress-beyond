@@ -1,0 +1,171 @@
+// StanPress Beyond by STANBEYOND — shared types (GPLv2+)
+// Framework-agnostic: no React, no Tauri imports in this module.
+
+/** Injectable fetch so every network client is unit-testable. */
+export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
+
+export interface SiteProfile {
+  id: string;
+  name: string;
+  owner: string;
+  repo: string;
+  branch: string;
+  /** Sub-directory of the repo that holds the static site, e.g. "docs". */
+  path?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface GitHubUser {
+  id: number;
+  login: string;
+  name?: string | null;
+  avatarUrl?: string;
+  htmlUrl?: string;
+  email?: string | null;
+}
+
+export interface RepoSummary {
+  id: number;
+  name: string;
+  fullName: string;
+  owner: string;
+  private: boolean;
+  defaultBranch: string;
+  description?: string | null;
+  htmlUrl?: string;
+  updatedAt?: string;
+  language?: string | null;
+}
+
+export interface BranchSummary {
+  name: string;
+  sha: string;
+  protected?: boolean;
+}
+
+export interface TreeEntry {
+  path: string;
+  type: "blob" | "tree" | "commit";
+  sha: string;
+  size?: number;
+  mode?: string;
+}
+
+/** One editable page of a static site, in Gutenberg block markup form. */
+export interface PageDoc {
+  /** Repo-relative path, e.g. "index.html" or "about/index.html". */
+  path: string;
+  title: string;
+  /** Serialized Gutenberg block markup (block comments + HTML). */
+  blocks: string;
+  /** Page-level CSS injected on export (without <style> wrapper). */
+  css?: string;
+  /** Page-level JS injected on export (without <script> wrapper). */
+  js?: string;
+  /** Preserved <link rel=stylesheet> hrefs from the source document. */
+  stylesheetHrefs?: string[];
+  /** Preserved external <script src> paths from the source document. */
+  scriptSrcs?: string[];
+  /** Original <html lang>. */
+  lang?: string;
+  /** Original <meta name="description"> content. */
+  description?: string;
+  /** Git blob SHA of the file as last read from the repo, if known. */
+  remoteSha?: string;
+  dirty?: boolean;
+}
+
+export interface BlockState {
+  /** Stable client-side id (not persisted into markup). */
+  clientId: string;
+  /** e.g. "core/paragraph", "core/heading", "core/html". */
+  name: string;
+  attributes: Record<string, unknown>;
+  /** Inner HTML between the block delimiters. */
+  innerHTML: string;
+  innerBlocks: BlockState[];
+}
+
+export interface IaKeys {
+  access: string;
+  secret: string;
+  /** Screen name / itemname returned by xauth, when present. */
+  screenname?: string;
+  email?: string;
+}
+
+export interface AiConfig {
+  /** OpenAI-compatible base URL, e.g. http://localhost:1234/v1 (LM Studio),
+   *  http://localhost:11434/v1 (Ollama), https://openrouter.ai/api/v1,
+   *  https://generativelanguage.googleapis.com/v1beta/openai/ (Gemini). */
+  baseUrl: string;
+  apiKey?: string;
+  model: string;
+  temperature?: number;
+  maxTokens?: number;
+}
+
+export type McpTransportKind = "http" | "sse" | "stdio";
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: McpTransportKind;
+  /** For http/sse transports. */
+  url?: string;
+  headers?: Record<string, string>;
+  /** For stdio transport (desktop only): executable + args + env. */
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  enabled?: boolean;
+}
+
+export type DiffStatus = "added" | "modified" | "deleted" | "unchanged";
+
+export interface DiffEntry {
+  path: string;
+  status: DiffStatus;
+  /** Git blob SHA of the local content (undefined for deletions). */
+  localSha?: string;
+  /** Git blob SHA currently in the remote tree (undefined for additions). */
+  remoteSha?: string;
+}
+
+export interface LocalFile {
+  path: string;
+  /** UTF-8 text content. Mutually exclusive with `base64`. */
+  content?: string;
+  /** Base64 content for binary files. */
+  base64?: string;
+  /** When true the file is removed from the tree. */
+  deleted?: boolean;
+}
+
+export interface PushPlan {
+  owner: string;
+  repo: string;
+  branch: string;
+  /** Head commit SHA the plan was built against; push refuses if it moved. */
+  expectedHeadSha: string;
+  message: string;
+  files: LocalFile[];
+  diff: DiffEntry[];
+}
+
+export interface PushResult {
+  commitSha: string;
+  treeSha: string;
+  branch: string;
+  /** Number of blobs actually uploaded (unchanged files are skipped). */
+  blobsUploaded: number;
+}
+
+export interface AppSettings {
+  githubClientId?: string;
+  ai?: AiConfig;
+  mcpServers?: McpServerConfig[];
+  theme?: "system" | "light" | "dark";
+  [key: string]: unknown;
+}

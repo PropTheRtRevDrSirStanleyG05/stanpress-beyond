@@ -1,0 +1,281 @@
+/**
+ * StanPress Beyond — Gutenberg sidebar (WordPress core overlay).
+ *
+ * Plain JS, no build step: enqueued from core
+ * (wp-includes/stanpress/class-stanpress.php) and built only on wp.*
+ * globals — wp.plugins.registerPlugin, wp.editor.PluginSidebar (with a
+ * wp.editPost fallback for older cores), wp.element, wp.components,
+ * wp.data, wp.blocks, wp.apiFetch.
+ *
+ * Talks to the stanpress/v1 REST namespace and to the Tauri host via
+ * window.postMessage ({ source: 'stanpress', type: 'stanpress:...' }).
+ * The host listens for 'stanpress:export' / 'stanpress:publish-request'
+ * and can send 'stanpress:media-inserted' back in.
+ *
+ * Copyright (C) 2026 Stanley Garland
+ * GPL-2.0-or-later. See wordpress/README.md.
+ */
+( function () {
+	'use strict';
+
+	var wp = window.wp || {};
+	if ( ! wp.plugins || ! wp.element || ! wp.components || ! wp.apiFetch ) {
+		return;
+	}
+	var PluginSidebar =
+		( wp.editor && wp.editor.PluginSidebar ) ||
+		( wp.editPost && wp.editPost.PluginSidebar );
+	if ( ! PluginSidebar ) {
+		return;
+	}
+
+	var el = wp.element.createElement;
+	var useState = wp.element.useState;
+	var useEffect = wp.element.useEffect;
+	var PanelBody = wp.components.PanelBody;
+	var TextControl = wp.components.TextControl;
+	var TextareaControl = wp.components.TextareaControl;
+	var Button = wp.components.Button;
+	var Notice = wp.components.Notice;
+	var Spinner = wp.components.Spinner;
+	var __ = ( wp.i18n && wp.i18n.__ ) || function ( s ) { return s; };
+
+	var config = window.StanPressConfig || {};
+	var NS = '/' + ( config.restNamespace || 'stanpress/v1' );
+
+	function api( path, options ) {
+		return wp.apiFetch( Object.assign( { path: NS + path }, options || {} ) );
+	}
+
+	function postToHost( type, payload ) {
+		var message = Object.assign( { source: 'stanpress', type: type }, payload || {} );
+		if ( window.parent && window.parent !== window ) {
+			window.parent.postMessage( message, '*' );
+		}
+		window.dispatchEvent( new window.CustomEvent( type, { detail: message } ) );
+	}
+
+	function currentPageId() {
+		if ( ! wp.data ) {
+			return 0;
+		}
+		var editor = wp.data.select( 'core/editor' );
+		return editor && editor.getCurrentPostId ? editor.getCurrentPostId() : 0;
+	}
+
+	function StanPressSidebar() {
+		var pageState = useState( null );
+		var page = pageState[ 0 ];
+		var setPage = pageState[ 1 ];
+		var pathState = useState( '' );
+		var path = pathState[ 0 ];
+		var setPath = pathState[ 1 ];
+		var injectionState = useState( { css: '', js_head: '', js_footer: '' } );
+		var injection = injectionState[ 0 ];
+		var setInjection = injectionState[ 1 ];
+		var mediaUrlState = useState( '' );
+		var mediaUrl = mediaUrlState[ 0 ];
+		var setMediaUrl = mediaUrlState[ 1 ];
+		var statusState = useState( '' );
+		var status = statusState[ 0 ];
+		var setStatus = statusState[ 1 ];
+		var busyState = useState( false );
+		var busy = busyState[ 0 ];
+		var setBusy = busyState[ 1 ];
+
+		useEffect( function () {
+			var id = currentPageId();
+			if ( id ) {
+				api( '/pages/' + id + '/blocks' )
+					.then( function ( state ) {
+						setPage( state );
+						setPath( state.path || '' );
+					} )
+					.catch( function () { setStatus( __( 'Could not load page state.', 'stanpress' ) ); } );
+			}
+			api( '/assets/injection' )
+				.then( setInjection )
+				.catch( function () { /* Injection store is optional in the sidebar. */ } );
+		}, [] );
+
+		function run( label, promise ) {
+			setBusy( true );
+			setStatus( '' );
+			return promise
+				.then( function ( result ) {
+					setStatus( label );
+					return result;
+				} )
+				.catch( function ( error ) {
+					setStatus( ( error && error.message ) || __( 'Request failed.', 'stanpress' ) );
+					throw error;
+				} )
+				.finally( function () { setBusy( false ); } );
+		}
+
+		function savePath() {
+			var id = currentPageId();
+			if ( ! id ) {
+				return;
+			}
+			run(
+				__( 'Static path saved.', 'stanpress' ),
+				api( '/pages/' + id + '/blocks', {
+					method: 'POST',
+					data: { path: path },
+				} ).then( setPage )
+			).catch( function () {} );
+		}
+
+		function saveInjection() {
+			run(
+				__( 'CSS/JS injection saved.', 'stanpress' ),
+				api( '/assets/injection', { method: 'POST', data: injection } ).then( setInjection )
+			).catch( function () {} );
+		}
+
+		function exportPage() {
+			var id = currentPageId();
+			if ( ! id ) {
+				return;
+			}
+			run(
+				__( 'Exported — sent to the StanPress app.', 'stanpress' ),
+				api( '/pages/' + id + '/export?document=1' ).then( function ( exported ) {
+					postToHost( 'stanpress:export', { page: exported } );
+					return exported;
+				} )
+			).catch( function () {} );
+		}
+
+		function insertRemoteMedia() {
+			if ( ! mediaUrl ) {
+				return;
+			}
+			run(
+				__( 'Media inserted.', 'stanpress' ),
+				api( '/media/insert', {
+					method: 'POST',
+					data: { url: mediaUrl, source: 'internet-archive' },
+				} ).then( function ( inserted ) {
+					if ( wp.blocks && wp.data ) {
+						var block = wp.blocks.createBlock( 'core/image', {
+							id: inserted.attachment_id,
+							url: inserted.url,
+							sizeSlug: 'full',
+							linkDestination: 'none',
+						} );
+						wp.data.dispatch( 'core/block-editor' ).insertBlocks( block );
+					}
+					setMediaUrl( '' );
+					return inserted;
+				} )
+			).catch( function () {} );
+		}
+
+		var profile = config.siteProfile || {};
+		var repoLabel = profile.repo_owner && profile.repo_name
+			? profile.repo_owner + '/' + profile.repo_name + ' (' + ( profile.branch || 'main' ) + ')'
+			: __( 'No GitHub repo connected yet — connect one in the StanPress app.', 'stanpress' );
+
+		return el(
+			PluginSidebar,
+			{ name: 'stanpress-sidebar', title: __( 'StanPress Beyond', 'stanpress' ), icon: 'admin-site-alt3' },
+			el(
+				PanelBody,
+				{ title: __( 'Static site', 'stanpress' ), initialOpen: true },
+				el( 'p', null, repoLabel ),
+				page
+					? el( 'p', null, __( 'Page:', 'stanpress' ) + ' ' + page.title )
+					: el( Spinner, null ),
+				el( TextControl, {
+					label: __( 'Static path in repo', 'stanpress' ),
+					value: path,
+					onChange: setPath,
+					help: __( 'Where this page publishes, e.g. about.html', 'stanpress' ),
+				} ),
+				el(
+					Button,
+					{ variant: 'secondary', onClick: savePath, disabled: busy || ! page },
+					__( 'Save path', 'stanpress' )
+				),
+				' ',
+				el(
+					Button,
+					{ variant: 'primary', onClick: exportPage, disabled: busy || ! page },
+					__( 'Export HTML', 'stanpress' )
+				),
+				' ',
+				el(
+					Button,
+					{
+						variant: 'secondary',
+						disabled: busy,
+						onClick: function () {
+							postToHost( 'stanpress:publish-request', { pageId: currentPageId(), path: path } );
+							setStatus( __( 'Publish requested in the StanPress app.', 'stanpress' ) );
+						},
+					},
+					__( 'Publish via app', 'stanpress' )
+				)
+			),
+			el(
+				PanelBody,
+				{ title: __( 'Media (Internet Archive)', 'stanpress' ), initialOpen: false },
+				el( TextControl, {
+					label: __( 'Remote media URL', 'stanpress' ),
+					value: mediaUrl,
+					onChange: setMediaUrl,
+					placeholder: 'https://archive.org/download/…',
+					help: __( 'Registers the file in the media library and inserts it as an image block hotlinking the archive.', 'stanpress' ),
+				} ),
+				el(
+					Button,
+					{ variant: 'secondary', onClick: insertRemoteMedia, disabled: busy || ! mediaUrl },
+					__( 'Insert media', 'stanpress' )
+				)
+			),
+			el(
+				PanelBody,
+				{ title: __( 'Site CSS / JS', 'stanpress' ), initialOpen: false },
+				el( TextareaControl, {
+					label: __( 'CSS', 'stanpress' ),
+					value: injection.css,
+					rows: 6,
+					onChange: function ( css ) {
+						setInjection( Object.assign( {}, injection, { css: css } ) );
+					},
+				} ),
+				el( TextareaControl, {
+					label: __( 'JavaScript (head)', 'stanpress' ),
+					value: injection.js_head,
+					rows: 4,
+					onChange: function ( jsHead ) {
+						setInjection( Object.assign( {}, injection, { js_head: jsHead } ) );
+					},
+				} ),
+				el( TextareaControl, {
+					label: __( 'JavaScript (footer)', 'stanpress' ),
+					value: injection.js_footer,
+					rows: 4,
+					onChange: function ( jsFooter ) {
+						setInjection( Object.assign( {}, injection, { js_footer: jsFooter } ) );
+					},
+				} ),
+				el(
+					Button,
+					{ variant: 'secondary', onClick: saveInjection, disabled: busy },
+					__( 'Save CSS/JS', 'stanpress' )
+				)
+			),
+			status
+				? el( Notice, { status: 'info', isDismissible: false }, status )
+				: null
+		);
+	}
+
+	wp.plugins.registerPlugin( 'stanpress-sidebar', {
+		render: StanPressSidebar,
+		icon: 'admin-site-alt3',
+	} );
+} )();

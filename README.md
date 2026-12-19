@@ -1,0 +1,217 @@
+# StanPress Beyond by STANBEYOND
+
+Edit your **static GitHub sites** with the real WordPress **Gutenberg**
+block editor, in a native desktop/mobile app — no server, no hosting,
+no PHP install. StanPress Beyond embeds
+[WordPress Playground](https://wordpress.github.io/wordpress-playground/)
+(WordPress running in WebAssembly) inside a [Tauri](https://tauri.app/)
+shell, pulls your site from GitHub, lets you edit it in Gutenberg, and
+pushes the result back atomically.
+
+- **Bundle ID:** `com.stanbeyond.stanpressbeyond`
+- **License:** **GPLv2-or-later** (see [Licensing](#licensing))
+- **Targets:** Windows (`.exe` NSIS installer + portable `.exe`),
+  Linux (`.deb` + AppImage), Android (`.apk`)
+
+## Scope
+
+Static GitHub sites only — purely a static-website workflow.
+
+StanPress's own features are native WordPress core integration, not a
+plugin — but the local WordPress instance keeps normal WordPress
+ability to install and use **themes and plugins from the
+WordPress.org hub** (and uploaded zips). See [docs/hub.md](docs/hub.md).
+
+## Architecture
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ Tauri shell (Rust)                                           │
+│  native GitHub login · atomic push · secure token storage    │
+│  Internet Archive upload · BYOK/MCP AI (incl. stdio, desktop)│
+│ ┌──────────────────────────────────────────────────────────┐ │
+│ │ Frontend (TypeScript)                                    │ │
+│ │ ┌──────────────────────────────────────────────────────┐ │ │
+│ │ │ WordPress Playground (WASM PHP + SQLite)             │ │ │
+│ │ │  WordPress core + Gutenberg, with the StanPress      │ │ │
+│ │ │  Beyond NATIVE CORE PATCHSET applied                 │ │ │
+│ │ └──────────────────────────────────────────────────────┘ │ │
+│ └──────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────┘
+        │ pull / atomic push                │ media hotlink
+        ▼                                   ▼
+   GitHub repo (static site)        Internet Archive item
+```
+
+### Native core patchset — not a plugin
+
+StanPress Beyond's WordPress integration is a **patchset applied
+directly to WordPress core**, not a WordPress plugin. Because WordPress
+is GPL open source, forking/patching core is explicitly possible, and
+core-level integration goes deeper than plugin hooks allow: static
+export, editor behaviour, and Playground glue live where they belong
+instead of fighting the plugin API.
+
+How it stays maintainable:
+
+- `wordpress/patches/` holds the patchset; `wordpress/scripts/assemble.mjs`
+  downloads the pinned upstream WordPress release, applies every patch
+  to a pristine tree, and **fails loudly if any patch does not apply
+  cleanly**.
+- CI runs that assemble + patch-apply check on every push, so a
+  WordPress update that breaks the patchset is caught immediately.
+- Updating WordPress = bump the pinned version, re-run assemble, fix
+  any patch that no longer applies (re-apply), ship. The assembled tree
+  itself is build output and is never committed.
+
+### Every component at the latest stable version
+
+Tauri, WordPress, Gutenberg, Playground, Node, Rust, and every GitHub
+Action are kept at their latest stable releases; Dependabot checks npm,
+Cargo, and GitHub Actions weekly.
+
+## Features
+
+- **GitHub login, natively** — OAuth **Device Flow** (enter a code at
+  github.com; no client secret ships in the app) with a fine-grained
+  **Personal Access Token (PAT)** fallback. See
+  [docs/setup.md](docs/setup.md).
+- **Pull / atomic push** — clone your static site repo, edit, and push
+  the whole change as one atomic update; a failed push never leaves the
+  repo half-written.
+- **Gutenberg editing** — the real block editor, running locally in
+  WordPress Playground, on the patched core described above.
+- **Internet Archive media** — log in with IA **xauth** (your
+  archive.org account), upload media to your own IA item, and hotlink
+  it into posts/pages instead of bloating the git repo.
+- **BYOK AI** — bring your own key/endpoint: LM Studio, Ollama,
+  OpenRouter, Gemini, or any OpenAI-compatible endpoint. Your keys stay
+  on your device; no AI is bundled or proxied.
+- **MCP tools** — connect Model Context Protocol servers over
+  **HTTP/SSE on every platform**, plus **stdio** servers on desktop
+  (Windows/Linux) only, where spawning a local process is possible.
+
+## Platform targets
+
+| Platform | Artifact | Notes |
+| --- | --- | --- |
+| Windows | NSIS `.exe` installer + portable `.exe` | Portable build is the plain binary; Tauri does not officially support a portable mode |
+| Linux | `.deb` + AppImage | WebKitGTK system libraries (see build deps) |
+| Android | `.apk` | Release signing needs a keystore secret in CI; unsigned/debug-signed builds are for testing only |
+
+## Quick start (users)
+
+1. Download the build for your platform from the GitHub release
+   (releases are drafted first and published after review).
+2. Sign in to GitHub with Device Flow (or paste a fine-grained PAT) —
+   step-by-step in [docs/setup.md](docs/setup.md).
+3. Pick a static-site repository, edit in Gutenberg, push.
+4. Optional: connect Internet Archive for media, and/or a BYOK AI
+   endpoint / MCP server.
+
+## Build from source
+
+Prerequisites (latest stable): Node 24+, Rust (stable, via rustup), and
+the Tauri system dependencies for your platform
+(<https://tauri.app/start/prerequisites/>).
+
+```bash
+git clone https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond
+cd stanpress-beyond
+npm install
+node wordpress/scripts/assemble.mjs   # download WP + apply core patchset
+npm run tauri dev                     # run in development
+```
+
+### Windows
+
+Install the Microsoft C++ Build Tools and WebView2 (preinstalled on
+current Windows), then:
+
+```bash
+npm run tauri build -- --bundles nsis
+```
+
+The portable `.exe` is `src-tauri/target/release/`'s plain binary.
+
+### Linux
+
+```bash
+sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+  libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf xdg-utils
+npm run tauri build -- --bundles deb,appimage
+```
+
+### Android
+
+Install Android Studio (SDK + NDK), JDK 17, and the Rust Android
+targets, then:
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi \
+  i686-linux-android x86_64-linux-android
+npm run tauri -- android init    # first time only
+npm run tauri -- android build --apk
+```
+
+For a distributable (signed) APK, configure a keystore — see
+[docs/setup.md](docs/setup.md) and the signing note in
+`.github/workflows/release.yml`. CI builds unsigned/debug-signed APKs
+until the `ANDROID_KEYSTORE_*` secrets are provided.
+
+### CI / releases
+
+- `.github/workflows/ci.yml` — every push: frontend
+  typecheck + tests + build, Rust `cargo check`/`cargo test`, and the
+  WordPress patchset assemble + patch-apply check, with artifacts.
+- `.github/workflows/release.yml` — pushing a `v*` tag builds
+  Windows/Linux via `tauri-action` plus the Android APK and attaches
+  everything to a **draft** release; running it manually
+  (`workflow_dispatch`) builds all platforms and uploads artifacts
+  without creating a release.
+
+## Licensing
+
+**StanPress Beyond is free software under the GNU General Public
+License, version 2 or (at your option) any later version
+(GPLv2-or-later / GPL-2.0-or-later).** Copyright (C) 2026 Stanley
+Garland. See [LICENSE](LICENSE); the full GPLv2 text is at
+<https://www.gnu.org/licenses/gpl-2.0.html>.
+
+This is not a preference choice: the app embeds and patches WordPress
+core, which is GPLv2-or-later, so the derivative work is distributed
+under the same license.
+
+### Credits
+
+- [WordPress](https://wordpress.org/) — GPLv2-or-later, © the WordPress
+  contributors.
+- [Gutenberg](https://github.com/WordPress/gutenberg) — GPLv2-or-later,
+  © the Gutenberg contributors.
+- [WordPress Playground](https://wordpress.github.io/wordpress-playground/)
+  — GPLv2-or-later, © Automattic and contributors.
+- [Tauri](https://tauri.app/) — MIT/Apache-2.0, © the Tauri Programme.
+
+### Trademark note
+
+WordPress and Gutenberg are trademarks of their respective owners.
+StanPress Beyond is an independent project by STANBEYOND and is **not
+affiliated with, sponsored by, or endorsed by** Automattic, the
+WordPress Foundation, or the WordPress project. The name describes
+what the app does (beyond-the-browser WordPress editing); it does not
+imply endorsement.
+
+## Status
+
+> _Coordinator to finalize before first release._
+
+- [ ] Status of each subsystem (patchset, GitHub sync, IA, AI/MCP)
+- [ ] Blocked items / known limitations
+- [ ] First tagged release + draft-release review
+- [ ] Android release-signing keystore secret
+- [ ] GitHub OAuth App client ID baked into release config
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). By contributing you agree your
+contributions are licensed under GPLv2-or-later.

@@ -1,0 +1,16 @@
+--- a/wp-settings.php
++++ b/wp-settings.php
+@@ -793,6 +793,13 @@
+ // Set up current user.
+ $GLOBALS['wp']->init();
+ 
++// StanPress Beyond (core overlay, not a plugin): load the StanPress core
++// modules from wp-includes/stanpress/ and register their hooks before
++// 'init' fires. Maintained patchset: see wordpress/README.md in the
++// StanPress Beyond repo. Copyright (C) 2026 Stanley Garland, GPLv2+.
++require_once ABSPATH . WPINC . '/stanpress/class-stanpress.php';
++StanPress::bootstrap();
++
+ /**
+  * Fires after WordPress has finished loading but before any headers are sent.
+  *

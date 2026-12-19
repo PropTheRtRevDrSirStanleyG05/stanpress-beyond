@@ -1,0 +1,380 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { bootPlaygroundAdapter, sortFiles, transformAdapter, type PlaygroundHandle } from './libAdapter';
+import {
+  errorMessage,
+  isHtmlPage,
+  shortSha,
+  type PulledSite,
+  type Screen,
+  type UiSite,
+} from './model';
+import { IconPull, IconPush } from './icons';
+import { Banner, EmptyState, Spinner } from './ui';
+
+type EditorTab = 'gutenberg' | 'html' | 'preview' | 'blocks';
+type BootState = 'idle' | 'booting' | 'ready' | 'error';
+
+export function EditorScreen({
+  site,
+  pulled,
+  dirty,
+  selectedPath,
+  onSelectPath,
+  onEdit,
+  onPull,
+  pulling,
+  conflict,
+  githubConnected,
+  onOpenPush,
+  onNavigate,
+  notify,
+}: {
+  site: UiSite | null;
+  pulled: PulledSite | null;
+  dirty: Record<string, string>;
+  selectedPath: string;
+  onSelectPath: (path: string) => void;
+  onEdit: (path: string, content: string) => void;
+  onPull: () => void;
+  pulling: boolean;
+  conflict: string | null;
+  githubConnected: boolean;
+  onOpenPush: () => void;
+  onNavigate: (screen: Screen) => void;
+  notify: (kind: 'success' | 'error' | 'info', message: string) => void;
+}) {
+  const [tab, setTab] = useState<EditorTab>('gutenberg');
+  const [boot, setBoot] = useState<BootState>('idle');
+  const [bootError, setBootError] = useState('');
+  const [blocksText, setBlocksText] = useState<string | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const handleRef = useRef<PlaygroundHandle | null>(null);
+
+  const files = useMemo(() => (pulled ? sortFiles(pulled.files) : []), [pulled]);
+  const pages = useMemo(() => files.filter((f) => isHtmlPage(f.path)), [files]);
+  const selected = files.find((f) => f.path === selectedPath) ?? pages[0] ?? files[0];
+  const currentContent = selected ? (dirty[selected.path] ?? selected.content) : '';
+  const dirtyCount = Object.keys(dirty).length;
+
+  // Keep the blocks view in sync when the page (or its HTML) changes,
+  // unless the user is actively editing blocks.
+  useEffect(() => {
+    setBlocksText(null);
+  }, [selected?.path]);
+
+  useEffect(() => {
+    return () => {
+      handleRef.current?.dispose?.();
+      handleRef.current = null;
+    };
+  }, []);
+
+  async function bootEditor() {
+    const iframe = iframeRef.current;
+    if (!iframe) return;
+    setBoot('booting');
+    setBootError('');
+    try {
+      handleRef.current?.dispose?.();
+      const handle = await bootPlaygroundAdapter(iframe, {
+        siteName: site?.name,
+        pagePath: selected?.path,
+      });
+      handleRef.current = handle;
+      setBoot('ready');
+      notify('success', 'WordPress Playground / Gutenberg is ready.');
+    } catch (err) {
+      setBoot('error');
+      setBootError(errorMessage(err));
+    }
+  }
+
+  async function importFromGutenberg() {
+    if (!selected) return;
+    try {
+      const html = await handleRef.current?.exportHtml?.();
+      if (!html) {
+        notify('info', 'Playground did not hand back page HTML yet. Edit in Gutenberg, then try Import again — or use the HTML tab.');
+        return;
+      }
+      onEdit(selected.path, html);
+      notify('success', `Imported Gutenberg content into ${selected.path} as a local draft.`);
+    } catch (err) {
+      notify('error', `Import from Gutenberg failed: ${errorMessage(err)}`);
+    }
+  }
+
+  if (!site) {
+    return (
+      <section className="screen" aria-labelledby="editor-heading">
+        <h1 id="editor-heading">Editor</h1>
+        <EmptyState title="No site selected">
+          <p>Add a static GitHub site first, then pull it here to edit its pages in Gutenberg.</p>
+          <button type="button" className="btn btn-primary" onClick={() => onNavigate('sites')}>
+            Add a site
+          </button>
+        </EmptyState>
+      </section>
+    );
+  }
+
+  return (
+    <section className="screen screen-editor" aria-labelledby="editor-heading">
+      <div className="screen-head">
+        <div>
+          <h1 id="editor-heading">Editor — {site.name}</h1>
+          <p className="screen-sub">
+            {site.owner}/{site.repo}@{site.branch}
+            {pulled ? (
+              <>
+                {' · HEAD '}
+                <code title={pulled.headSha}>{shortSha(pulled.headSha)}</code>
+                {' · pulled '}
+                {new Date(pulled.pulledAt).toLocaleTimeString()}
+              </>
+            ) : (
+              ' · not pulled yet'
+            )}
+          </p>
+        </div>
+        <div className="screen-head-actions">
+          <button type="button" className="btn btn-ghost" onClick={onPull} disabled={pulling}>
+            <IconPull size={16} /> {pulling ? 'Pulling…' : pulled ? 'Pull latest' : 'Pull site'}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={onOpenPush} disabled={dirtyCount === 0}>
+            <IconPush size={16} /> Review &amp; push{dirtyCount > 0 ? ` (${dirtyCount})` : ''}
+          </button>
+        </div>
+      </div>
+
+      {conflict ? (
+        <Banner kind="warn" title="Remote has moved since you pulled">
+          <p>
+            {conflict} Pull latest before pushing so nothing is overwritten blind.
+          </p>
+        </Banner>
+      ) : null}
+
+      {!githubConnected ? (
+        <Banner kind="info" title="GitHub is not connected">
+          <p>
+            You can look around, but pulling and pushing need GitHub sign-in.{' '}
+            <button type="button" className="link-btn" onClick={() => onNavigate('github')}>
+              Connect GitHub
+            </button>
+          </p>
+        </Banner>
+      ) : null}
+
+      {!pulled ? (
+        <EmptyState title="Pull before you edit">
+          <p>
+            StanPress always edits from a fresh pull, so you never overwrite someone else&apos;s change by
+            accident. Pull <strong>{site.owner}/{site.repo}@{site.branch}</strong> to load its pages.
+          </p>
+          <button type="button" className="btn btn-primary" onClick={onPull} disabled={pulling}>
+            <IconPull size={16} /> {pulling ? 'Pulling…' : 'Pull site now'}
+          </button>
+        </EmptyState>
+      ) : (
+        <div className="editor-layout">
+          <aside className="page-list" aria-label="Pages in this site">
+            <h2>Pages</h2>
+            <ul>
+              {files.map((file) => {
+                const isDirty = file.path in dirty;
+                const isSelected = selected?.path === file.path;
+                return (
+                  <li key={file.path}>
+                    <button
+                      type="button"
+                      className={isSelected ? 'page-item active' : 'page-item'}
+                      aria-current={isSelected ? 'true' : undefined}
+                      onClick={() => onSelectPath(file.path)}
+                    >
+                      <span className="page-path">{file.path}</span>
+                      {isDirty ? (
+                        <span className="dirty-dot" title="Unsaved local changes" aria-label="unsaved changes" />
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="page-list-note">
+              {pages.length} HTML page{pages.length === 1 ? '' : 's'} · {files.length} files total
+            </p>
+          </aside>
+
+          <div className="editor-main">
+            <div className="tabs" role="tablist" aria-label="Editor views">
+              {(
+                [
+                  ['gutenberg', 'Gutenberg'],
+                  ['html', 'HTML source'],
+                  ['preview', 'Preview'],
+                  ['blocks', 'Blocks'],
+                ] as Array<[EditorTab, string]>
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === value}
+                  className={tab === value ? 'tab active' : 'tab'}
+                  onClick={() => setTab(value)}
+                >
+                  {label}
+                </button>
+              ))}
+              {selected && selected.path in dirty ? (
+                <span className="editor-dirty-note">Draft changes saved locally</span>
+              ) : null}
+            </div>
+
+            {tab === 'gutenberg' ? (
+              <div className="playground-wrap">
+                <div className="playground-bar">
+                  <span role="status" aria-live="polite">
+                    {boot === 'idle' && 'WordPress Playground has not started yet.'}
+                    {boot === 'booting' && <Spinner label="Booting WordPress Playground (first boot downloads WordPress)…" />}
+                    {boot === 'ready' &&
+                      'Gutenberg ready. Edit there, then Import into draft to bring the page back.'}
+                    {boot === 'error' && 'Playground failed to boot.'}
+                  </span>
+                  <span className="playground-actions">
+                    <button type="button" className="btn btn-small" onClick={bootEditor} disabled={boot === 'booting'}>
+                      {boot === 'ready' ? 'Reload page in Gutenberg' : 'Start Gutenberg editor'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-small btn-primary"
+                      onClick={importFromGutenberg}
+                      disabled={boot !== 'ready' || !selected}
+                    >
+                      Import into draft
+                    </button>
+                  </span>
+                </div>
+                {boot === 'error' ? (
+                  <Banner kind="error" title="Could not boot WordPress Playground">
+                    <p>{bootError}</p>
+                    <p>You can still edit the HTML source tab and push — Gutenberg is an editor, not a requirement.</p>
+                  </Banner>
+                ) : null}
+                <iframe
+                  ref={iframeRef}
+                  className="playground-frame"
+                  title={`WordPress Playground Gutenberg editor for ${site.name}`}
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+                />
+              </div>
+            ) : null}
+
+            {tab === 'html' && selected ? (
+              <div className="source-wrap">
+                <label className="sr-only" htmlFor="html-source">
+                  HTML source of {selected.path}
+                </label>
+                <textarea
+                  id="html-source"
+                  className="code-editor"
+                  value={currentContent}
+                  spellCheck={false}
+                  onChange={(e) => onEdit(selected.path, e.target.value)}
+                />
+                <p className="field-hint">
+                  Editing here updates your local draft immediately. Nothing reaches GitHub until you review and push.
+                </p>
+              </div>
+            ) : null}
+
+            {tab === 'preview' && selected ? (
+              <iframe
+                className="preview-frame"
+                title={`Preview of ${selected.path}`}
+                sandbox=""
+                srcDoc={currentContent}
+              />
+            ) : null}
+
+            {tab === 'blocks' && selected ? (
+              <BlocksView
+                html={currentContent}
+                blocksText={blocksText}
+                onBlocksChange={setBlocksText}
+                onApply={(html) => {
+                  onEdit(selected.path, html);
+                  notify('success', `Blocks converted back to HTML in ${selected.path}.`);
+                }}
+                notify={notify}
+              />
+            ) : null}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function BlocksView({
+  html,
+  blocksText,
+  onBlocksChange,
+  onApply,
+  notify,
+}: {
+  html: string;
+  blocksText: string | null;
+  onBlocksChange: (value: string | null) => void;
+  onApply: (html: string) => void;
+  notify: (kind: 'success' | 'error' | 'info', message: string) => void;
+}) {
+  const generated = useMemo(() => transformAdapter.htmlToBlocks(html), [html]);
+  const value = blocksText ?? generated ?? '';
+
+  if (generated === null && blocksText === null) {
+    return (
+      <EmptyState title="Block transform not available yet">
+        <p>
+          The HTML-to-blocks transform from the core library has not landed, so this view cannot be generated.
+          Gutenberg and HTML source editing still work.
+        </p>
+      </EmptyState>
+    );
+  }
+
+  return (
+    <div className="source-wrap">
+      <label className="sr-only" htmlFor="blocks-source">
+        Gutenberg block markup for this page
+      </label>
+      <textarea
+        id="blocks-source"
+        className="code-editor"
+        value={value}
+        spellCheck={false}
+        onChange={(e) => onBlocksChange(e.target.value)}
+      />
+      <div className="row-actions">
+        <button
+          type="button"
+          className="btn btn-small"
+          onClick={() => {
+            const converted = transformAdapter.blocksToHtml(value);
+            if (converted === null) {
+              notify('error', 'Blocks-to-HTML transform is not available yet.');
+              return;
+            }
+            onApply(converted);
+          }}
+        >
+          Apply blocks as HTML
+        </button>
+        <button type="button" className="btn btn-small btn-ghost" onClick={() => onBlocksChange(null)}>
+          Regenerate from HTML
+        </button>
+      </div>
+    </div>
+  );
+}

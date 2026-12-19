@@ -1,0 +1,25 @@
+version: 2
+updates:
+  # Frontend (npm) — latest stable everything, checked weekly.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    labels: [dependencies, npm]
+
+  # Rust backend (Cargo workspace in src-tauri).
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    labels: [dependencies, cargo]
+
+  # GitHub Actions used by CI/release workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    labels: [dependencies, github-actions]

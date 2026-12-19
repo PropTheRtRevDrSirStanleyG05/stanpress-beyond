@@ -1,0 +1,14 @@
+--- a/wp-admin/menu.php
++++ b/wp-admin/menu.php
+@@ -67,6 +67,11 @@
+ 	unset( $capability );
+ }
+ 
++// StanPress Beyond (core overlay, not a plugin): native admin screen at
++// wp-admin/stanpress.php, right under Dashboard. Copyright (C) 2026
++// Stanley Garland, GPLv2+. See wordpress/README.md in the StanPress repo.
++$menu[3] = array( __( 'StanPress' ), 'manage_options', 'stanpress.php', '', 'menu-top menu-icon-stanpress', 'menu-stanpress', 'dashicons-admin-site-alt3' );
++
+ $menu[4] = array( '', 'read', 'separator1', '', 'wp-menu-separator' );
+ 
+ // $menu[5] = Posts.

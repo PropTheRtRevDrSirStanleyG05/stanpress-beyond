@@ -1,0 +1,84 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$HOME/**",
+          "$APPDATA/**",
+          "$RESOURCE/**"
+        ]
+      },
+      "csp": "default-src 'self' ipc: http://ipc.localhost; connect-src 'self' ipc: http://ipc.localhost https://archive.org https://*.archive.org https://api.github.com https://github.com https://*.githubusercontent.com http://127.0.0.1:* http://localhost:* ws://localhost:1420 ws://127.0.0.1:*; img-src 'self' asset: http://asset.localhost data: blob: https://archive.org https://*.archive.org https://*.githubusercontent.com; media-src 'self' asset: http://asset.localhost blob: https://archive.org https://*.archive.org; frame-src 'self' http://127.0.0.1:* http://localhost:* https://archive.org https://*.archive.org; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'"
+    },
+    "windows": [
+      {
+        "fullscreen": false,
+        "height": 800,
+        "label": "main",
+        "minHeight": 600,
+        "minWidth": 900,
+        "resizable": true,
+        "title": "StanPress Beyond",
+        "width": 1280
+      }
+    ]
+  },
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "bundle": {
+    "active": true,
+    "android": {
+      "minSdkVersion": 24
+    },
+    "category": "DeveloperTool",
+    "copyright": "Copyright \u00a9 Stanley Garland / STANBEYOND. GPL-2.0-or-later.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
+      },
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0"
+        ]
+      }
+    },
+    "longDescription": "StanPress Beyond by STANBEYOND embeds WordPress Playground/Gutenberg (native WordPress core patchset) to edit static GitHub sites, with GitHub pull/push, Internet Archive media upload, and BYOK/MCP AI.",
+    "publisher": "STANBEYOND",
+    "resources": {
+      "resources/wordpress/": "wordpress/",
+      "resources/playground/": "playground/"
+    },
+    "shortDescription": "Edit static GitHub sites with WordPress Playground/Gutenberg",
+    "targets": [
+      "nsis",
+      "deb",
+      "appimage"
+    ],
+    "windows": {
+      "nsis": {
+        "displayLanguageSelector": false,
+        "installMode": "currentUser",
+        "languages": [
+          "English"
+        ]
+      }
+    }
+  },
+  "identifier": "com.stanbeyond.stanpressbeyond",
+  "productName": "StanPress Beyond",
+  "version": "0.1.0"
+}

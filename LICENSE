@@ -1,0 +1,30 @@
+StanPress Beyond by STANBEYOND
+Copyright (C) 2026 Stanley Garland
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version. (GPLv2-or-later / GPL-2.0-or-later)
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program. The full, canonical text of version 2 of
+the GNU General Public License (June 1991) is published by the Free
+Software Foundation at:
+
+    https://www.gnu.org/licenses/gpl-2.0.html
+
+(Plain-text and other formats are linked from that page. If that URL
+is unavailable, write to the Free Software Foundation, Inc., 51
+Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.)
+
+Why GPLv2-or-later: StanPress Beyond embeds WordPress and the
+Gutenberg block editor (via WordPress Playground) and applies a
+native patchset to WordPress core. WordPress is licensed under
+GPLv2-or-later, so this derivative work is distributed under the
+same license. Component licenses remain with their respective
+projects; see README.md for credits.

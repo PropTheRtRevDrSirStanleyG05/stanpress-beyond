@@ -1,0 +1,5 @@
+# Assembled WordPress tree + download cache are build outputs.
+# Rebuild any time with: node wordpress/scripts/assemble.mjs
+build/
+.cache/
+*.zip
