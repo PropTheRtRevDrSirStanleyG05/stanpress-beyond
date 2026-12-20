@@ -1,6 +1,6 @@
 # StanPress Beyond — first-release checklist (prep only, no tag yet)
 
-Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import/export done. Release artifacts run #7 SUCCESS (all four: .EXE/.APK/.Deb/AppImage). Android keystore secrets set 2026-12-19; run #8 (50550184637) desktop/bundle SUCCESS, Android Build APK FAILED: injected signing block used java.util.Properties()/java.io.FileInputStream, unresolved in Kotlin DSL (`java` = JavaPluginExtension). Fixed in scripts/patch-android-signing.py (import + Properties().apply/inputStream, self-repairing, simulation-validated); awaiting push + artifacts re-run. **Do not tag/release until Stanley says gaps are ironed out.**
+Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import/export done. Release artifacts run #7 SUCCESS (all four: .EXE/.APK/.Deb/AppImage). Android keystore secrets set 2026-12-19; run #8 (50550184637) desktop/bundle SUCCESS, Android Build APK FAILED: injected signing block used java.util.Properties()/java.io.FileInputStream, unresolved in Kotlin DSL (`java` = JavaPluginExtension). Fixed in scripts/patch-android-signing.py (import + Properties().apply/inputStream, self-repairing, simulation-validated); run #9 (50553816994, 7188614) STILL FAILED at Build APK after signing configure succeeded, no debug warning, no android-apk artifact — signed-in log needed for exact Gradle error. **Do not tag/release until Stanley says gaps are ironed out.**
 
 ## Version proposal
 - App: **0.1.0** (already consistent: package.json, tauri.conf.json, Cargo.toml, core VERSION). Plugin Orion-Synthexis: 0.4.1.
@@ -27,7 +27,7 @@ Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import
 
 ## Signing / distribution gaps (Stanley)
 - [x] Android release keystore: created 2026-12-19, `ANDROID_KEYSTORE_*` secrets set. Stanley: back up keystore+passwords offline. Never commit keystore.
-- [ ] Push signing-snippet fix (scripts/patch-android-signing.py), re-run artifacts, confirm signed APK (run #8 root cause fixed locally).
+- [ ] Signed APK still failing: run #9 Build APK failed post-signing-configure; read signed-in log, fix, re-run artifacts, confirm signed APK + no debug warning.
 - [ ] Windows code-signing decision (cert vs documented SmartScreen warning).
 - [ ] Checksums/SBOM/provenance with release assets; Tauri updater decision (none configured — say so in notes).
 - [ ] GPL source-offer/license bundle check for WP/Playground/PHP-WASM components.

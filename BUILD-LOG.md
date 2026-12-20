@@ -612,3 +612,15 @@
   fully-qualified refs). Secrets were fine. Fix is in the script
   (connector-pushable); release.yml unchanged by this fix. Awaiting
   push + artifacts re-run to confirm signed APK. No tag/release.
+
+- 2026-12-19 — Release run #9 (50553816994, commit 7188614,
+  artifacts only, signing fix included): Stage bundle SUCCESS
+  (23:28–23:33Z), Linux .Deb+AppImage SUCCESS (artifact
+  desktop-ubuntu-latest 327,535,912 B), Windows NSIS .EXE SUCCESS
+  (desktop-windows-latest 90,877,973 B); Android FAILED again at
+  "Build APK" (step 14, 23:43–00:00Z) after "Configure Android
+  signing" succeeded — no debug-APK warning annotation (only
+  "Process completed with exit code 1"), so secrets picked up and
+  signed build attempted, but no android-apk artifact. Exact
+  Gradle error needs signed-in log view (API logs 403
+  unauthenticated). No tag/release.
