@@ -30,6 +30,7 @@ crates = `cargo info <crate>@<major>` (plain `cargo search`/`cargo info` returns
 | @tauri-apps/plugin-os / tauri-plugin-os | 2.4.0 / 2.4.0 | npm view / cargo info @2 | yes |
 | @tauri-apps/plugin-shell / tauri-plugin-shell | 2.6.0 / 2.6.0 | npm view / cargo info @2 | yes |
 | @tauri-apps/plugin-process / tauri-plugin-process | 2.4.0 / 2.4.0 | npm view / cargo info @2 | yes |
+| @tauri-apps/plugin-updater / tauri-plugin-updater | 2.14.1 / 2.14.1 (MIT OR Apache-2.0; checked 2026-12-20) | npm view / cargo info @2 | yes |
 | @tauri-apps/plugin-notification / tauri-plugin-notification | 2.8.1 / 2.8.1 | npm view / cargo info @2 | yes |
 | fflate (zip import/export, MIT) | 0.8.4 | `npm view fflate version license` (checked 2026-12-19) | yes |
 | tauri-plugin-android-fs (crate, Android SAF folder import/export, MIT OR Apache-2.0) | 31.0.1 | `cargo info tauri-plugin-android-fs` (checked 2026-12-19) | yes |

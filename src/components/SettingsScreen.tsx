@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { downloadText, isAndroid, isTauri, type UiSettings, type UiSite } from './model';
 import { IconExternal } from './icons';
 import { Banner } from './ui';
+import { UpdatesPanel } from './UpdatesPanel';
 
 const REPO_URL = 'https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond';
 
@@ -132,8 +133,8 @@ export function SettingsScreen({
 
         <div className="card">
           <h2>Versions &amp; updates</h2>
-          <p><strong>This copy: version 0.1.0</strong> (pre-release). StanPress Beyond tracks the latest stable
-            WordPress, Tauri, and React releases. Check releases (opens in browser) for updates:</p>
+          <UpdatesPanel notify={notify} />
+          <p>StanPress Beyond tracks the latest stable WordPress, Tauri, and React releases. All releases:</p>
           <p>
             <a href={`${REPO_URL}/releases`} target="_blank" rel="noreferrer">
               StanPress Beyond releases <IconExternal size={13} />

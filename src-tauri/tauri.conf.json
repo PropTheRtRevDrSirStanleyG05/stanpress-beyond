@@ -75,9 +75,21 @@
           "English"
         ]
       }
-    }
+    },
+    "createUpdaterArtifacts": true
   },
   "identifier": "com.stanbeyond.stanpressbeyond",
   "productName": "StanPress Beyond",
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYwREQ5QkRFNzhFRDlFQUIKUldTcm51MTQzcHZkWU5saDFoMllFbzRQWHVITTN5QWt0dGtheGV3SmVNM1JsS0Rld3NHd1RXTTgK",
+      "endpoints": [
+        "https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
 }

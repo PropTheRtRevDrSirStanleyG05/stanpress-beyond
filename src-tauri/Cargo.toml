@@ -43,6 +43,8 @@ base64 = "=0.23.1"
 # this crate, so it is cfg-gated out there; lib.rs falls back to an
 # app-data file store (see logic::FileSecretStore and NOTES.md).
 [target.'cfg(not(target_os = "android"))'.dependencies]
+# OTA updates (desktop only; Android uses GitHub release check + APK guidance)
+tauri-plugin-updater = "=2.14.1"
 keyring = "=4.2.0"
 
 # Android Storage Access Framework folder import/export (document-tree
