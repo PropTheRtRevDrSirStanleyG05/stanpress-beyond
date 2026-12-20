@@ -246,7 +246,7 @@ imply endorsement.
 
 ## Status
 
-**v0.1.2 released 2026-12-20** (device-flow external browser + background-resilient polling; notes in docs/release-notes-v0.1.2.md; Release run #17 SUCCESS, all 9 assets verified incl. latest.json OTA manifest). **v0.1.1 released 2026-12-20** (native-HTTP sign-in fix, Orion-Synthexis harness 0.6.0, OTA updates, plugin zip; notes in docs/release-notes-v0.1.1.md). **v0.1.0 released 2026-12-20** —
+**v0.1.3 prepared** (private repos, site detection, zipball pull, editor page reconstruction; notes in docs/release-notes-v0.1.3.md). **v0.1.2 released 2026-12-20** (device-flow external browser + background-resilient polling; notes in docs/release-notes-v0.1.2.md; Release run #17 SUCCESS, all 9 assets verified incl. latest.json OTA manifest). **v0.1.1 released 2026-12-20** (native-HTTP sign-in fix, Orion-Synthexis harness 0.6.0, OTA updates, plugin zip; notes in docs/release-notes-v0.1.1.md). **v0.1.0 released 2026-12-20** —
 https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond/releases/tag/v0.1.0
 (tag-triggered Release run #12 SUCCESS, all jobs; Windows .exe,
 signed Android .apk, Linux .deb + AppImage attached and verified,

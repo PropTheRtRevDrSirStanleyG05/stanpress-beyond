@@ -730,3 +730,5 @@
   | `StanPress.Beyond_0.1.2_amd64.AppImage.sig` | 448 B | `sha256:94e5f1c97db9d959a33fb1cadef7943011d0b7a55560067fbdbb40de0a1f745b` |
   | `orion-synthexis-0.6.0.zip` | 526,667 B (0.5 MiB) | `sha256:4180b1a758a4fe47ee50e1c89728ae482c69b6dee9a9fb6a3d4a3c7b8162a5a7` |
   | `latest.json` | 3,560 B | `sha256:93915bfd9c4f04aedf41a480e5187d8d0980985b80cbcc645214963121a1201e` |
+
+- 2026-12-20 — v0.1.3 prepared (private GitHub repos, automatic site detection, zipball pull for large sites, editor full-page reconstruction; stanbeyond read-only compatibility test, website repo untouched); approved by Stanley, ready to tag.
