@@ -1,0 +1,17 @@
+name: Retag v0.1.1 (temporary)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  retag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Re-point v0.1.1 to fixed commit
+        run: git tag -f v0.1.1 b82c9343e9ac14399565e05ac59bc541cf1cae1a && git push origin v0.1.1 --force
