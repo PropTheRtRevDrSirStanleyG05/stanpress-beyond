@@ -50,7 +50,7 @@ require_once ABSPATH . WPINC . '/stanpress/rest-routes.php';
  */
 class StanPress {
 
-	const VERSION        = '0.1.1';
+	const VERSION        = '0.1.2';
 	const REST_NAMESPACE = 'stanpress/v1';
 
 	const PROFILE_OPTION   = 'stanpress_site_profile';

@@ -1,10 +1,10 @@
-# StanPress Beyond — release checklist (v0.1.0 published 2026-12-20; v0.1.1 approved by Stanley 2026-12-20, ready to tag)
+# StanPress Beyond — release checklist (v0.1.0 published 2026-12-20; v0.1.1 published 2026-12-20; v0.1.2 approved by Stanley 2026-12-20, ready to tag)
 
 Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import/export done. Release artifacts run #7 SUCCESS (all four: .EXE/.APK/.Deb/AppImage). Android keystore secrets set 2026-12-19; run #8 (50550184637) desktop/bundle SUCCESS, Android Build APK FAILED: injected signing block used java.util.Properties()/java.io.FileInputStream, unresolved in Kotlin DSL (`java` = JavaPluginExtension). Fixed in scripts/patch-android-signing.py (import + Properties().apply/inputStream, self-repairing, simulation-validated); run #9/#10 still failed (PKCS12 key password must equal store password); fixed, and run #11 (50564597131, a4fcc80) SUCCESS all jobs with signed release APK (android-apk 149,479,888 B, no debug warning) + .EXE/.Deb/AppImage. **Stanley gave the go-ahead and v0.1.0 was tagged/released 2026-12-20 (see verified assets below).**
 
 ## Version proposal
-- App: **0.1.1** (consistent: package.json, package-lock, tauri.conf.json, Cargo.toml/lock, core VERSION, UpdatesPanel; Android versionName 0.1.1 / versionCode 1001 — Tauri scheme, was 1000 for 0.1.0). Plugin Orion-Synthexis: 0.6.0.
-- v0.1.1 notes: docs/release-notes-v0.1.1.md. Packages: .EXE/.APK(signed)/.Deb/AppImage + orion-synthexis-0.6.0.zip + latest.json OTA manifest.
+- App: **0.1.2** (consistent: package.json, package-lock, tauri.conf.json, Cargo.toml/lock, core VERSION, UpdatesPanel; Android versionName 0.1.2 / versionCode 1002 — Tauri scheme, was 1000 for 0.1.0). Plugin Orion-Synthexis: 0.6.0.
+- v0.1.2 notes: docs/release-notes-v0.1.2.md. Packages: .EXE/.APK(signed)/.Deb/AppImage + orion-synthexis-0.6.0.zip + latest.json OTA manifest.
 - Before tagging: add tag-vs-version gate in release.yml (tag must equal app version), set Android `versionCode` (currently defaults to 1) and bump per release.
 
 ## Changelog draft (v0.1.0)

@@ -702,3 +702,5 @@
 | `StanPress.Beyond_0.1.1_amd64.AppImage.sig` | 448 B | `sha256:c38fb7161995f116640e9d523fca7db38f2b12cbdb4908c6c01f43c32dbc83ec` |
 | `orion-synthexis-0.6.0.zip` | 526,667 B (0.5 MiB) | `sha256:4180b1a758a4fe47ee50e1c89728ae482c69b6dee9a9fb6a3d4a3c7b8162a5a7` |
 | `latest.json` | 3,560 B | `sha256:7519ed670f374cc7e9bc1efaa4bf7f6a1873653189aa6583b0d4481fb8fc9121` |
+
+- 2026-12-20 — v0.1.2 prepared (device-flow external-browser + background-resilient polling fix, Stanley real-device bug); approved by Stanley, ready to tag.
