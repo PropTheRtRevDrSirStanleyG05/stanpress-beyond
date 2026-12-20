@@ -164,6 +164,7 @@ jobs:
             - Windows: NSIS installer (.exe)
             - Linux: .deb + AppImage
             - Android: .apk (see signing note in the README)
+            - WordPress plugin: Orion-Synthexis plugin zip  (.zip)
 
             Licensed under GPLv2-or-later. Draft release — review before publishing.
           releaseDraft: false
@@ -324,3 +325,35 @@ jobs:
         run: |
           find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print0 |
             xargs -0 gh release upload "${{ github.ref_name }}" --clobber
+
+  plugin:
+    name: Package Orion-Synthexis plugin
+    needs: desktop
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Package plugin
+        run: node scripts/package-plugin.mjs
+      - name: Upload plugin zip as workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: orion-synthexis-plugin
+          path: dist/orion-synthexis-*.zip
+          if-no-files-found: error
+          retention-days: 30
+      - name: Attach plugin zip to release (tag pushes only)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" dist/orion-synthexis-*.zip --clobber
