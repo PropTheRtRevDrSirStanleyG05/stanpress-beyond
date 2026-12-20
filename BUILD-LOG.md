@@ -704,3 +704,29 @@
 | `latest.json` | 3,560 B | `sha256:7519ed670f374cc7e9bc1efaa4bf7f6a1873653189aa6583b0d4481fb8fc9121` |
 
 - 2026-12-20 — v0.1.2 prepared (device-flow external-browser + background-resilient polling fix, Stanley real-device bug); approved by Stanley, ready to tag.
+
+- 2026-12-20 — **v0.1.2 PUBLISHED, all assets verified.** Tag
+  v0.1.2 on 3c0c376, release published 2026-12-20T15:40:21Z and
+  marked Latest,
+  https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond/releases/tag/v0.1.2
+  Tag-triggered Release run #17 (50645225380, 15:40:22–16:14:13Z)
+  **SUCCESS, all jobs**: Stage Playground bundle, Desktop Linux
+  (deb+AppImage), Desktop Windows (NSIS), Android (signed APK),
+  Orion-Synthexis plugin package. Verified 2026-12-20 ~08:20 PST via
+  GitHub API — 9 assets, all state `uploaded`, no draft/split
+  release, plus auto-generated source archives. `latest.json`
+  reports version 0.1.2 with linux-x86_64/-appimage/-deb and
+  windows-x86_64/-nsis platforms and signatures, so v0.1.1 installs
+  should offer this update in-app:
+
+  | Asset | Size | SHA-256 (GitHub digest) |
+  |---|---|---|
+  | `StanPress.Beyond_0.1.2_x64-setup.exe` | 83,300,361 B (79.4 MiB) | `sha256:da1aa30ff31074db357c9b944530de5da177bd50578caaccd6c58810eaa15efd` |
+  | `StanPress.Beyond_0.1.2_x64-setup.exe.sig` | 448 B | `sha256:8f7aefa801e7a51b5f701586f3777fa45d14c172729e3fcf476f998ddd4a6615` |
+  | `app-universal-release.apk` | 256,768,719 B (244.9 MiB) | `sha256:3fb5c5a9374475f9e8b3294ff9b04b9ed2999d4d57cf95960f3584e535477296` |
+  | `StanPress.Beyond_0.1.2_amd64.deb` | 127,329,288 B (121.4 MiB) | `sha256:db3d90d589c7cf091011a5cca5890d85cb771a084be339287fb07fab255879ca` |
+  | `StanPress.Beyond_0.1.2_amd64.deb.sig` | 444 B | `sha256:1d4fcb328afce1c5a34d3914662db81db423e42e295a843a80260f295e0437a8` |
+  | `StanPress.Beyond_0.1.2_amd64.AppImage` | 201,984,504 B (192.6 MiB) | `sha256:bc82c146b7f0dbd50520c26186629e234ac8b2eff814c432d7c1bcc14244b9ab` |
+  | `StanPress.Beyond_0.1.2_amd64.AppImage.sig` | 448 B | `sha256:94e5f1c97db9d959a33fb1cadef7943011d0b7a55560067fbdbb40de0a1f745b` |
+  | `orion-synthexis-0.6.0.zip` | 526,667 B (0.5 MiB) | `sha256:4180b1a758a4fe47ee50e1c89728ae482c69b6dee9a9fb6a3d4a3c7b8162a5a7` |
+  | `latest.json` | 3,560 B | `sha256:93915bfd9c4f04aedf41a480e5187d8d0980985b80cbcc645214963121a1201e` |
