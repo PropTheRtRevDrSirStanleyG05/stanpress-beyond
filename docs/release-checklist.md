@@ -1,6 +1,6 @@
 # StanPress Beyond — first-release checklist (prep only, no tag yet)
 
-Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import/export done. Release artifacts run #7 SUCCESS (all four: .EXE/.APK/.Deb/AppImage). Android keystore secrets set 2026-12-19; run #8 (50550184637) desktop/bundle SUCCESS, Android Build APK FAILED: injected signing block used java.util.Properties()/java.io.FileInputStream, unresolved in Kotlin DSL (`java` = JavaPluginExtension). Fixed in scripts/patch-android-signing.py (import + Properties().apply/inputStream, self-repairing, simulation-validated); run #9 (50553816994, 7188614) and run #10 (50557911633, e44cad6, password secrets re-entered) STILL FAILED at Build APK after signing configure succeeded, no android-apk artifact — signed-in log needed for exact Gradle error; password re-entry did not resolve it. **Do not tag/release until Stanley says gaps are ironed out.**
+Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import/export done. Release artifacts run #7 SUCCESS (all four: .EXE/.APK/.Deb/AppImage). Android keystore secrets set 2026-12-19; run #8 (50550184637) desktop/bundle SUCCESS, Android Build APK FAILED: injected signing block used java.util.Properties()/java.io.FileInputStream, unresolved in Kotlin DSL (`java` = JavaPluginExtension). Fixed in scripts/patch-android-signing.py (import + Properties().apply/inputStream, self-repairing, simulation-validated); run #9/#10 still failed (PKCS12 key password must equal store password); fixed, and run #11 (50564597131, a4fcc80) SUCCESS all jobs with signed release APK (android-apk 149,479,888 B, no debug warning) + .EXE/.Deb/AppImage. **Do not tag/release until Stanley says gaps are ironed out.**
 
 ## Version proposal
 - App: **0.1.0** (already consistent: package.json, tauri.conf.json, Cargo.toml, core VERSION). Plugin Orion-Synthexis: 0.4.1.
@@ -22,12 +22,12 @@ Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import
 |---|---|---|
 | Windows | NSIS .exe | Unsigned — SmartScreen warning; decide cert or document |
 | Linux | .deb + AppImage | Unsigned |
-| Android | .apk | Debug until keystore secrets set; tag builds now fail closed unsigned |
+| Android | .apk | Signed release APK proven run #11; tag builds fail closed unsigned |
 | Shared | Playground bundle | — |
 
 ## Signing / distribution gaps (Stanley)
 - [x] Android release keystore: created 2026-12-19, `ANDROID_KEYSTORE_*` secrets set. Stanley: back up keystore+passwords offline. Never commit keystore.
-- [ ] Signed APK still failing: runs #9/#10 Build APK failed post-signing-configure (passwords re-entered before #10); read signed-in log, fix, re-run artifacts, confirm signed APK + no debug warning.
+- [x] Signed APK: run #11 SUCCESS, android-apk 149,479,888 B, no debug warning.
 - [ ] Windows code-signing decision (cert vs documented SmartScreen warning).
 - [ ] Checksums/SBOM/provenance with release assets; Tauri updater decision (none configured — say so in notes).
 - [ ] GPL source-offer/license bundle check for WP/Playground/PHP-WASM components.
@@ -49,7 +49,7 @@ Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import
 - Secret fallback storage is base64-obfuscated file when OS keyring unavailable (Android app-private OK; Windows ACL/DPAPI pending); warning surfacing pending.
 - CSP in Tauri build allows only GitHub/IA/localhost connect-src; BYOK/MCP/hub arbitrary endpoints may fail packaged while working in browser.
 - Mechanism parity for Orion-Synthexis, not line-for-line/score parity. SimpleWiki corpus not bundled; knowledge pack replaces it.
-- No auto-update. Windows unsigned. Android debug APK until keystore.
+- No auto-update. Windows unsigned. Android signed release APK (run #11).
 
 ## Listing copy draft
 **StanPress Beyond by STANBEYOND** — Edit your static website visually with WordPress/Gutenberg, entirely on your device. Open a local folder or .zip with no account, or connect GitHub and publish with a reviewed, atomic push. Host big media free on the Internet Archive and hotlink it. Optionally add Orion-Synthexis, an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute, so your free static site has its own client-side AI chat. No live WordPress site is touched; no server to pay for. GPLv2+.

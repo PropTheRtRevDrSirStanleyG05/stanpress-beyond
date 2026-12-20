@@ -634,3 +634,15 @@
   so no signed-APK proof yet and password re-entry did not resolve
   it. Exact Gradle error needs signed-in log view (API logs 403
   unauthenticated; annotation only "exit code 1"). No tag/release.
+
+- 2026-12-19 — Release run #11 (50564597131, commit a4fcc80,
+  artifacts only, PKCS12 key-password = store-password fix):
+  **SUCCESS, all jobs.** Stage bundle 01:23:19–01:29:47Z, Linux
+  .Deb+AppImage 01:29:54–01:35:55Z (desktop-ubuntu-latest
+  327,535,955 B), Windows NSIS .EXE 01:29:50–01:38:11Z
+  (desktop-windows-latest 90,856,294 B), Android APK
+  01:38:17–02:01:45Z — "Configure Android signing" + "Build APK"
+  both success, no debug-APK warning annotation, android-apk
+  artifact 149,479,888 B (signed release APK, vs ~355 MB debug).
+  Playground bundle 119,008,311 B. Platform artifacts expire
+  2027-01-19. Signed-APK proof complete. No tag/release.
