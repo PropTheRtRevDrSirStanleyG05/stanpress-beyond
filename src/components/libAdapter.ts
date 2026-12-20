@@ -23,6 +23,7 @@
  * stripped), so the UI renders even if a lib piece is missing.
  */
 import * as LibModule from '../lib';
+import { httpFetch } from '../lib/httpFetch';
 // Static import so Vite bundles the Playground client into dist/.
 // (The lib's indirect-specifier dynamic import cannot resolve in a
 // browser build — caught by scripts/qa-webview.mjs dry run.)
@@ -1390,7 +1391,7 @@ export const iaAdapter = {
       }
     }
     try {
-      const res = await fetch(url, { method: 'HEAD' });
+      const res = await httpFetch(url, { method: 'HEAD' });
       return res.ok
         ? { ok: true, message: 'Link works — the file is reachable on archive.org.' }
         : { ok: false, message: `That link answered HTTP ${res.status}. New uploads can take a minute to appear; try again shortly.` };

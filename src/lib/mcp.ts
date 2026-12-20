@@ -3,6 +3,7 @@
 // Android has no process spawning, so stdio servers are hidden there).
 // GPLv2+.
 import type { FetchFn, McpServerConfig } from "./types";
+import { httpFetch } from "./httpFetch";
 import type { ToolDefinition } from "./ai";
 
 export class McpError extends Error {
@@ -76,7 +77,7 @@ export class HttpMcpTransport implements McpTransport {
   private nextId = 1;
   private sessionId?: string;
   constructor(private config: McpServerConfig,
-              private fetchFn: FetchFn = (u, i) => fetch(u, i)) {
+              private fetchFn: FetchFn = httpFetch) {
     if (!config.url) throw new McpError(`MCP server "${config.name}" has no URL.`);
   }
 

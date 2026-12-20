@@ -23,6 +23,7 @@
 //   reports phase changes (start/retry/done/failed). Real byte progress
 //   belongs to the native (Rust) upload path.
 import type { FetchFn, IaKeys } from "./types";
+import { httpFetch } from "./httpFetch";
 import { escapeHtml } from "./transform";
 
 // ------------------------------------------------------------------- errors
@@ -202,7 +203,7 @@ export interface IaRequestOptions {
   random?: () => number;
 }
 
-const defaultFetch: FetchFn = (u, i) => fetch(u, i);
+const defaultFetch: FetchFn = httpFetch;
 const defaultSleep: IaSleepFn = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function resolveOpts(

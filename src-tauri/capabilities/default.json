@@ -1,6 +1,6 @@
 {
     "$schema": "../gen/schemas/desktop-schema.json",
-    "description": "Least-privilege: dialog/fs/store + scoped HTTP (GitHub/IA/localhost). Opener/shell/process/os removed 2026-12-19 bug hunt \u2014 unused by frontend; external links use validated Rust command.",
+    "description": "Least-privilege: dialog/fs/store + scoped native HTTP. All external API traffic goes through tauri-plugin-http (src/lib/httpFetch.ts) because WebView fetch is CORS-blocked (GitHub device flow has no CORS headers; real-device bug v0.1.0). Narrow hosts: GitHub, Internet Archive, WordPress.org hub, localhost. https://** is additionally required because BYOK AI and MCP endpoints are user-configured arbitrary HTTPS hosts; plain http stays localhost-only. Opener/shell/process/os removed 2026-12-19 bug hunt \u2014 unused by frontend; external links use validated Rust command.",
     "identifier": "default",
     "permissions": [
         "core:default",
@@ -31,6 +31,18 @@
                 },
                 {
                     "url": "http://localhost:*/*"
+                },
+                {
+                    "url": "https://api.wordpress.org/*"
+                },
+                {
+                    "url": "https://downloads.wordpress.org/*"
+                },
+                {
+                    "url": "https://wordpress.org/*"
+                },
+                {
+                    "url": "https://**"
                 }
             ],
             "identifier": "http:default"

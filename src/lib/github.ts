@@ -19,6 +19,7 @@ import type {
   BranchSummary, DiffEntry, FetchFn, GitHubUser, LocalFile, PushPlan,
   PushResult, RepoSummary, TreeEntry,
 } from "./types";
+import { httpFetch } from "./httpFetch";
 
 // ------------------------------------------------------------------ errors
 export interface RateLimitState {
@@ -535,7 +536,7 @@ export class GitHubClient {
 
   constructor(opts: GitHubClientOptions = {}) {
     this.token = opts.token;
-    this.fetchFn = opts.fetchFn ?? ((u, i) => fetch(u, i));
+    this.fetchFn = opts.fetchFn ?? httpFetch;
     this.apiBase = (opts.apiBase ?? "https://api.github.com").replace(/\/$/, "");
     this.oauthBase = (opts.oauthBase ?? "https://github.com").replace(/\/$/, "");
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));

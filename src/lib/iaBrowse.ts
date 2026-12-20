@@ -26,6 +26,7 @@
 //
 // GPL-2.0-or-later.
 import type { FetchFn, IaKeys } from "./types";
+import { httpFetch } from "./httpFetch";
 import {
   IaError,
   defaultMetadata,
@@ -404,7 +405,7 @@ interface BrowseDeps {
   timeoutMs?: number;
 }
 
-const defaultFetch: FetchFn = (u, i) => fetch(u, i);
+const defaultFetch: FetchFn = httpFetch;
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**

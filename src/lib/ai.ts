@@ -2,6 +2,7 @@
 // Works against LM Studio, Ollama (/v1), OpenRouter, Gemini's OpenAI-compat
 // endpoint, or any server speaking POST {baseUrl}/chat/completions. GPLv2+.
 import type { AiConfig, FetchFn, PageDoc } from "./types";
+import { httpFetch } from "./httpFetch";
 
 export class AiError extends Error {
   constructor(message: string, public status?: number) {
@@ -139,7 +140,7 @@ export interface AiRunResult {
 
 export class AiClient {
   constructor(private config: AiConfig,
-              private fetchFn: FetchFn = (u, i) => fetch(u, i)) {}
+              private fetchFn: FetchFn = httpFetch) {}
 
   private endpoint(): string {
     return `${this.config.baseUrl.replace(/\/$/, "")}/chat/completions`;
