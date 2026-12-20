@@ -518,7 +518,7 @@ export default function App() {
     setAiUndo({ path: selectedPath, before: dirty[selectedPath] ?? pulled?.files.find((f) => f.path === selectedPath)?.content ?? '' });
     editFile(selectedPath, html);
     setScreen('editor');
-    notify('success', `AI HTML applied to ${selectedPath} draft — check Editor → Preview before pushing.`);
+    notify('success', `AI HTML applied to ${selectedPath} draft — check it in the WordPress Editor before pushing.`);
   }
 
   async function refreshTools() {
@@ -617,8 +617,6 @@ export default function App() {
               site={activeSite}
               pulled={pulled}
               dirty={dirty}
-              selectedPath={selectedPath}
-              onSelectPath={setSelectedPath}
               onEdit={editFile}
               onPull={() => void pullActiveSite()}
               pulling={pulling}

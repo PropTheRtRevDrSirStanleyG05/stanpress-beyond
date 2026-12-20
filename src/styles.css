@@ -810,9 +810,12 @@ input[type="checkbox"] {
   box-sizing: border-box;
 }
 .playground-wrap:fullscreen .playground-frame {
-  flex: 1;
-  height: auto;
-  min-height: 0;
+  width: 100%;
+  height: min(78dvh, 1100px);
+  min-height: 520px;
+  border: 1px solid var(--border, #334155);
+  border-radius: 12px;
+  background: #fff;
 }
 /* Fallback when the WebView has no element fullscreen (some Android
    WebViews): maximize in-window, filling the viewport. */
@@ -854,8 +857,8 @@ input[type="checkbox"] {
 }
 .playground-frame {
   width: 100%;
-  height: min(72dvh, 900px);
-  min-height: 480px;
+  height: min(80dvh, 1200px);
+  min-height: 560px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: #fff;

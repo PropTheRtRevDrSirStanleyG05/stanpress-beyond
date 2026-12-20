@@ -1798,6 +1798,9 @@ export interface PlaygroundHandle {
   /** Exact remote.html URL booted (bundled loopback in shipping builds). */
   remoteUrl: string;
   exportHtml?: () => Promise<string | null>;
+  /** Sync edited WP pages back to draft file changes (path -> html). */
+  syncToDraft?: () => Promise<Record<string, string>>;
+  importedPages?: number;
   /** Orion-Synthexis settings from WP options (Plugins screen is
    * source of truth); null when plugin inactive/unavailable. */
   readAiSettings?: () => Promise<Record<string, unknown> | null>;
@@ -1839,7 +1842,7 @@ async function resolvePlaygroundRemoteUrl(): Promise<string> {
 
 export async function bootPlaygroundAdapter(
   iframe: HTMLIFrameElement,
-  opts: { siteName?: string; pagePath?: string },
+  opts: { siteName?: string; pagePath?: string; files?: Array<{path:string;content:string;base64?:string}>; dirty?: Record<string,string> },
 ): Promise<PlaygroundHandle> {
   if (typeof Lib.buildClientOptions !== 'function') throw notReady('WordPress Playground boot');
   const remoteUrl = await resolvePlaygroundRemoteUrl();
@@ -1853,7 +1856,7 @@ export async function bootPlaygroundAdapter(
   const raw: Any = await startPlaygroundWeb(
     Lib.buildClientOptions(iframe, {
       siteTitle: opts.siteName ?? 'StanPress Beyond',
-      landingPage: '/wp-admin/post-new.php?post_type=page',
+      landingPage: '/wp-admin/edit.php?post_type=page',
       remoteUrl,
       hasPersistedSite,
     }),
@@ -1883,6 +1886,22 @@ export async function bootPlaygroundAdapter(
           return text.trim() ? text : null;
         }
       : undefined;
+  let importedPages = 0;
+  if (typeof raw?.runPHP === 'function' && opts.files?.length) {
+    const sync = await import('../lib/wpSiteSync');
+    const pages = sync.buildPageImports(opts.files, opts.dirty ?? {});
+    const out = await raw.runPHP(sync.buildImportPhp(pages, opts.siteName ?? 'StanPress Beyond'));
+    try { importedPages = JSON.parse(typeof out === 'string' ? out : str(pick(out,'text','output','result'))).imported ?? 0; } catch { importedPages = 0; }
+  }
+  const syncToDraft = typeof raw?.runPHP === 'function' && opts.files?.length
+    ? async (): Promise<Record<string, string>> => {
+        const sync = await import('../lib/wpSiteSync');
+        const out = await raw.runPHP(sync.EXPORT_PHP);
+        const text = typeof out === 'string' ? out : str(pick(out, 'text', 'output', 'result'));
+        const rows = JSON.parse(text);
+        return sync.mapExportsToDraft(Array.isArray(rows) ? rows : [], opts.files!, opts.dirty ?? {});
+      }
+    : undefined;
   const readAiSettings =
     typeof raw?.runPHP === 'function'
       ? async (): Promise<Record<string, unknown> | null> => {
@@ -1900,6 +1919,8 @@ export async function bootPlaygroundAdapter(
   return {
     remoteUrl,
     exportHtml,
+    syncToDraft,
+    importedPages,
     readAiSettings,
     dispose: typeof raw?.dispose === 'function' ? () => raw.dispose() : undefined,
   };
