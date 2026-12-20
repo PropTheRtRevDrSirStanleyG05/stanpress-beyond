@@ -1,16 +1,30 @@
 <?php
 /**
- * Plugin Name:       Orion-Synthexis (StanPress AI) by STANBEYOND
+ * Plugin Name:       Orion-Synthexis by STANBEYOND
+ * Plugin URI:        https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond
  * Description:       Orion-Synthexis, optional client-side Chimera+Pseudo-AI for static sites: the whole website becomes its knowledge pack, plus an optional Knowledge Pack folder. Adds a full client-side coding harness page (ai-chat.html: three-layer Knowledge Packs, virtual workspace, sandboxed verifier, learned skills), a tiny per-page chat box (summarize/ask), and editor autocorrect/autofill/suggestions. No server, no API keys — everything runs in the visitor's browser.
  * Version:           0.5.1
  * Author:            Stanley Garland (STANBEYOND)
  * License:           GPL-2.0-or-later
+ * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       stanpress-ai
+ * Requires at least: 6.3
+ * Tested up to:      7.2
+ * Requires PHP:      7.4
  *
- * Optional and inactive by default. StanPress Beyond core stays native;
- * this plugin is the Stanley-ordered exception that ships bundled so a
- * static site can carry its own AI. When inactive (or not exported),
- * the published site has zero Orion-Synthexis footprint.
+ * Works standalone on standard WordPress (Settings > Orion-Synthexis,
+ * [stanpress_ai_chat] shortcode / block, per-page widget, Gutenberg
+ * editor help) and bundled with StanPress Beyond for static export.
+ * No StanPress core is required: the stanpress_site_profile filter is
+ * a no-op when the host export is absent. Optional and inactive by
+ * default in StanPress Beyond; when inactive (or not exported), the
+ * published site has zero Orion-Synthexis footprint.
+ *
+ * Orion-Synthexis is an Educational AI Technology developed by
+ * STANBEYOND / The Stanley Garland Institute. It runs locally in
+ * the visitor's browser; personal Knowledge Packs and chats stay on
+ * the visitor's device and are never harvested by the website being
+ * visited to improve this AI or to help build other AI.
  *
  * Ported mechanisms (BM25, HDC hypervectors, CfC, DEQ, grammar_fix,
  * Damerau-Levenshtein) come from Synthexis KeimKern Studio (MIT).
@@ -47,6 +61,12 @@ class StanPress_AI {
 	public static function settings() {
 		$saved = get_option( self::OPTION, array() );
 		return array_merge( self::defaults(), is_array( $saved ) ? $saved : array() );
+	}
+
+	public static function activate() {
+		if ( false === get_option( self::OPTION, false ) ) {
+			add_option( self::OPTION, self::defaults() );
+		}
 	}
 
 	public static function register_hooks() {
@@ -174,12 +194,12 @@ class StanPress_AI {
 					<tr>
 						<th scope="row"><?php esc_html_e( 'AI Chat page', 'stanpress-ai' ); ?></th>
 						<td><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[chat_page]" value="1" <?php checked( $s['chat_page'] ); ?>>
-						<?php esc_html_e( 'Add a standard AI Chat page (ai-chat.html) to the exported site', 'stanpress-ai' ); ?></label></td>
+						<?php esc_html_e( 'Add a standard AI Chat page (ai-chat.html) to the exported site (StanPress Beyond); on standard WordPress use the shortcode/block below', 'stanpress-ai' ); ?></label></td>
 					</tr>
 					<tr>
 						<th scope="row"><?php esc_html_e( 'Per-page chat box', 'stanpress-ai' ); ?></th>
 						<td><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[widget]" value="1" <?php checked( $s['widget'] ); ?>>
-						<?php esc_html_e( 'Tiny floating chat box on every exported page (summarize this page / ask)', 'stanpress-ai' ); ?></label></td>
+						<?php esc_html_e( 'Tiny floating chat box on every page (summarize this page / ask)', 'stanpress-ai' ); ?></label></td>
 					</tr>
 					<tr>
 						<th scope="row"><?php esc_html_e( 'Editor assistance', 'stanpress-ai' ); ?></th>
@@ -211,7 +231,7 @@ class StanPress_AI {
 				</table>
 				<?php submit_button(); ?>
 			</form>
-			<p><?php esc_html_e( 'Shortcode [stanpress_ai_chat] and the "Orion-Synthexis Chat" block place the chat anywhere. Deactivate this plugin and exports carry zero Orion-Synthexis footprint.', 'stanpress-ai' ); ?></p>
+			<p><?php esc_html_e( 'Shortcode [stanpress_ai_chat] and the "Orion-Synthexis Chat" block place the chat anywhere; [stanpress_ai_chat harness="yes"] places the full coding harness. Works on standard WordPress with no StanPress core. Deactivate this plugin and exports carry zero Orion-Synthexis footprint.', 'stanpress-ai' ); ?></p>
 		</div>
 		<?php
 	}
@@ -230,7 +250,9 @@ class StanPress_AI {
 		);
 	}
 
-	public static function chat_shortcode() {
+	public static function chat_shortcode( $atts = array() ) {
+		$atts    = shortcode_atts( array( 'harness' => '' ), is_array( $atts ) ? $atts : array(), 'stanpress_ai_chat' );
+		$harness = in_array( strtolower( (string) $atts['harness'] ), array( '1', 'yes', 'true' ), true );
 		wp_enqueue_script(
 			'stanpress-ai',
 			STANPRESS_AI_URL . 'assets/stanpress-ai.js',
@@ -247,7 +269,7 @@ class StanPress_AI {
 		// Fixed disclosures: persona settings rename the AI but cannot
 		// remove who developed it, nor the local-only privacy line.
 		$persona = self::persona();
-		return '<div data-stanpress-ai-chat></div>'
+		return ( $harness ? '<div data-stanpress-ai-harness></div>' : '<div data-stanpress-ai-chat></div>' )
 			. '<p class="stanpress-ai-disclosure">'
 			. esc_html( $persona['personaName'] )
 			. ' is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.</p>'
@@ -401,7 +423,7 @@ class StanPress_AI {
 			}
 			$path = get_post_meta( $post->ID, '_stanpress_path', true );
 			$documents[] = array(
-				'url'    => is_string( $path ) && '' !== $path ? $path : ( $post->post_name . '.html' ),
+				'url'    => is_string( $path ) && '' !== $path ? $path : ( get_permalink( $post ) ? get_permalink( $post ) : ( $post->post_name . '.html' ) ),
 				'title'  => get_the_title( $post ),
 				'source' => 'site',
 				'text'   => $text,
@@ -532,4 +554,5 @@ class StanPress_AI {
 	}
 }
 
+register_activation_hook( __FILE__, array( 'StanPress_AI', 'activate' ) );
 StanPress_AI::register_hooks();

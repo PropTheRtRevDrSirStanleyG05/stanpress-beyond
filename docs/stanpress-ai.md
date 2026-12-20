@@ -8,7 +8,12 @@ sidebar, settings, identity answers) says Orion-Synthexis unless a
 custom persona name is configured. Stored configs carrying the old
 default name upgrade automatically.
 
-Optional bundled plugin that gives a **free static website its own AI**,
+Optional plugin — bundled with StanPress Beyond and also released as a
+standalone zip (`orion-synthexis-<version>.zip`, from v0.1.1) for
+**standard WordPress** (Plugins > Add New > Upload Plugin; no
+StanPress core required, `[stanpress_ai_chat]` / block /
+`[stanpress_ai_chat harness="yes"]`, Settings > Orion-Synthexis) —
+that gives a **free static website its own AI**,
 running entirely client-side in the visitor's browser. No server, no API
 keys, no per-message cost, works on any static host (GitHub Pages,
 Internet Archive, a folder) and — with an inlined knowledge pack — from

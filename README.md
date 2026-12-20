@@ -133,6 +133,7 @@ Cargo, and GitHub Actions weekly.
 | Windows | NSIS `.exe` installer | No plain-binary portable build: it would ship without the bundled WordPress/Playground resources |
 | Linux | `.deb` + AppImage | WebKitGTK system libraries (see build deps) |
 | Android | `.apk` | Release signing needs a keystore secret in CI; unsigned/debug-signed builds are for testing only |
+| Standard WordPress | `orion-synthexis-<version>.zip` plugin | Orion-Synthexis standalone plugin (from v0.1.1); install via Plugins > Add New > Upload Plugin, no StanPress core needed |
 
 ## Quick start (users)
 
@@ -206,8 +207,9 @@ until the `ANDROID_KEYSTORE_*` secrets are provided.
   typecheck + tests + build, Rust `cargo check`/`cargo test`, and the
   WordPress patchset assemble + patch-apply check, with artifacts.
 - `.github/workflows/release.yml` — pushing a `v*` tag builds
-  Windows/Linux via `tauri-action` plus the Android APK and attaches
-  everything to a **draft** release; running it manually
+  Windows/Linux via `tauri-action` plus the Android APK and the
+  standalone Orion-Synthexis WordPress plugin zip, attached to the
+  release; running it manually
   (`workflow_dispatch`) builds all platforms and uploads artifacts
   without creating a release.
 
