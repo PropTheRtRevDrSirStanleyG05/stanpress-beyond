@@ -4,6 +4,7 @@ import {
   AUTO_CHECK_KEY, autoCheckEnabled, checkAndroidRelease, isUpdateAvailable,
   plainUpdateError, type UpdateState,
 } from '../lib/updates';
+import { openExternalUrl } from '../lib/externalLink';
 
 const CURRENT_VERSION = '0.1.1'; // bumped with each release; app_info is source in Tauri
 
@@ -65,8 +66,7 @@ export function UpdatesPanel({ notify }: { notify: (k: 'success' | 'error' | 'in
     await relaunch();
   }
   async function openUrl(url: string) {
-    if (isTauri()) { const { invoke } = await import('@tauri-apps/api/core'); await invoke('open_external', { url }); }
-    else window.open(url, '_blank', 'noreferrer');
+    await openExternalUrl(url);
   }
 
   return (

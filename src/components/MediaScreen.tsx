@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { openExternalUrl } from '../lib/externalLink';
 import { iaAdapter, type IaSession } from './libAdapter';
 import {
   errorMessage,
@@ -479,7 +480,7 @@ export function MediaScreen({
               <button type="submit" className="btn btn-primary btn-big" disabled={loginBusy}>
                 {loginBusy ? 'Signing in…' : 'Sign in to Internet Archive'}
               </button>
-              <a href="https://archive.org/account/signup" target="_blank" rel="noreferrer">
+              <a href="https://archive.org/account/signup" onClick={(e) => { e.preventDefault(); void openExternalUrl(e.currentTarget.href); }}>
                 No account yet? Create one free <IconExternal size={13} />
               </a>
             </div>
@@ -494,7 +495,7 @@ export function MediaScreen({
                 spare key that can only upload to your account, and they are kept in memory for this session only.
               </p>
               <p>
-                <a href="https://archive.org/account/s3.php" target="_blank" rel="noreferrer">
+                <a href="https://archive.org/account/s3.php" onClick={(e) => { e.preventDefault(); void openExternalUrl(e.currentTarget.href); }}>
                   Get my keys at archive.org/account/s3.php <IconExternal size={13} />
                 </a>
               </p>
@@ -643,7 +644,7 @@ export function MediaScreen({
                   ) : null}
                   {item.status === 'done' && item.url ? (
                     <span className="queue-meta">
-                      <a href={item.url} target="_blank" rel="noreferrer">
+                      <a href={item.url} onClick={(e) => { e.preventDefault(); void openExternalUrl(e.currentTarget.href); }}>
                         {item.url}
                       </a>
                     </span>
@@ -881,8 +882,7 @@ export function MediaScreen({
                       <a
                         className="btn btn-small btn-ghost"
                         href={`https://archive.org/details/${item.identifier}`}
-                        target="_blank"
-                        rel="noreferrer"
+                        onClick={(e) => { e.preventDefault(); void openExternalUrl(e.currentTarget.href); }}
                         aria-label={`Open ${item.filename} on archive.org`}
                       >
                         Open on archive.org <IconExternal size={13} />

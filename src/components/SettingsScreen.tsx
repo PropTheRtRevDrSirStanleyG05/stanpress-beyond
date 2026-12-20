@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { openExternalUrl } from '../lib/externalLink';
 import { downloadText, isAndroid, isTauri, type UiSettings, type UiSite } from './model';
 import { IconExternal } from './icons';
 import { Banner } from './ui';
@@ -136,11 +137,11 @@ export function SettingsScreen({
           <UpdatesPanel notify={notify} />
           <p>StanPress Beyond tracks the latest stable WordPress, Tauri, and React releases. All releases:</p>
           <p>
-            <a href={`${REPO_URL}/releases`} target="_blank" rel="noreferrer">
+            <a href={`${REPO_URL}/releases`} onClick={(e) => { e.preventDefault(); void openExternalUrl(e.currentTarget.href); }}>
               StanPress Beyond releases <IconExternal size={13} />
             </a>
             <br />
-            <a href={REPO_URL} target="_blank" rel="noreferrer">
+            <a href={REPO_URL} onClick={(e) => { e.preventDefault(); void openExternalUrl(e.currentTarget.href); }}>
               Source repository <IconExternal size={13} />
             </a>
           </p>
@@ -153,7 +154,7 @@ export function SettingsScreen({
             and modify it under those terms; distributed derivatives must stay GPL.
           </p>
           <p>
-            <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.html" target="_blank" rel="noreferrer">
+            <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.html" onClick={(e) => { e.preventDefault(); void openExternalUrl(e.currentTarget.href); }}>
               GPLv2 license text <IconExternal size={13} />
             </a>
           </p>

@@ -3,6 +3,14 @@ import { githubAdapter, type DeviceFlowUiState, type GitHubRateLimitState } from
 import { errorMessage, formatWhen, type DeviceFlowStart, type UiUser } from './model';
 import { IconCheck, IconCopy, IconExternal, IconGitHub } from './icons';
 import { Banner, Field, Spinner } from './ui';
+import { openExternalUrl } from '../lib/externalLink';
+import {
+  clearPendingDeviceFlow,
+  loadPendingDeviceFlow,
+  pendingSecondsLeft,
+  savePendingDeviceFlow,
+  type PendingDeviceFlow,
+} from '../lib/deviceFlowSession';
 
 type FlowState = 'idle' | 'starting' | 'waiting' | 'expired' | 'denied' | 'error';
 
@@ -55,7 +63,8 @@ export function GitHubScreen({
   const [patError, setPatError] = useState('');
   const [patWarnings, setPatWarnings] = useState<string[]>([]);
   const pollTimer = useRef<number | null>(null);
-  const flowStartedAt = useRef<number | null>(null);
+  const pendingRef = useRef<PendingDeviceFlow | null>(null);
+  const pollGeneration = useRef(0);
   const cancelled = useRef(false);
   const codeHeadingRef = useRef<HTMLHeadingElement>(null);
 
@@ -65,6 +74,33 @@ export function GitHubScreen({
       cancelled.current = true;
       if (pollTimer.current) window.clearTimeout(pollTimer.current);
     };
+  }, []);
+
+  // Resume a pending device flow after relaunch / tab switch: the code
+  // approval happens in the system browser, so this screen routinely
+  // unmounts and the app backgrounds while waiting. Never cancel on
+  // blur/hide — poll immediately when visible again.
+  useEffect(() => {
+    if (!user) {
+      const pending = loadPendingDeviceFlow();
+      if (pending) beginWaiting(pending, true);
+    }
+    const resume = () => {
+      const pending = pendingRef.current ?? loadPendingDeviceFlow();
+      if (pending && !cancelled.current) beginWaiting(pending, true);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') resume();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', resume);
+    window.addEventListener('online', resume);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', resume);
+      window.removeEventListener('online', resume);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Rate-limit / session banner: only when the adapter can actually tell us.
@@ -83,22 +119,23 @@ export function GitHubScreen({
 
   useEffect(() => {
     if (!flow || flowState !== 'waiting') return;
-    const deadline = Date.now() + flow.expiresInSeconds * 1000;
-    const tick = () => setSecondsLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+    const tick = () => {
+      const pending = pendingRef.current;
+      if (pending) setSecondsLeft(pendingSecondsLeft(pending));
+    };
     tick();
     const ticker = window.setInterval(tick, 1000);
     return () => window.clearInterval(ticker);
   }, [flow, flowState]);
 
   // Countdown reaching zero is the expired state — stop polling GitHub.
-  // Guarded by the flow's own lifetime so the initial 0 never triggers it.
   useEffect(() => {
-    if (flow && flowState === 'waiting' && secondsLeft === 0 && flow.expiresInSeconds > 0) {
-      const startedAt = flowStartedAt.current;
-      if (startedAt && Date.now() - startedAt >= flow.expiresInSeconds * 1000 - 500) {
-        if (pollTimer.current) window.clearTimeout(pollTimer.current);
-        setFlowState('expired');
-      }
+    const pending = pendingRef.current;
+    if (flow && flowState === 'waiting' && pending && pendingSecondsLeft(pending) === 0) {
+      if (pollTimer.current) window.clearTimeout(pollTimer.current);
+      pendingRef.current = null;
+      clearPendingDeviceFlow();
+      setFlowState('expired');
     }
   }, [flow, flowState, secondsLeft]);
 
@@ -118,42 +155,80 @@ export function GitHubScreen({
     notify('success', `Connected to GitHub as ${profile.login} — ready to pull and push.`);
   }
 
-  async function poll(started: DeviceFlowStart, intervalSeconds: number) {
-    if (cancelled.current) return;
+  function schedulePoll(pending: PendingDeviceFlow, delaySeconds: number) {
+    if (pollTimer.current) window.clearTimeout(pollTimer.current);
+    const generation = ++pollGeneration.current;
+    pollTimer.current = window.setTimeout(() => void poll(pending, generation), delaySeconds * 1000);
+  }
+
+  function endFlow(state: FlowState) {
+    if (pollTimer.current) window.clearTimeout(pollTimer.current);
+    pollGeneration.current += 1;
+    pendingRef.current = null;
+    clearPendingDeviceFlow();
+    if (state !== 'waiting') setFlowState(state);
+  }
+
+  async function poll(pending: PendingDeviceFlow, generation: number) {
+    if (cancelled.current || generation !== pollGeneration.current) return;
+    if (pendingSecondsLeft(pending) === 0) {
+      endFlow('expired');
+      return;
+    }
     try {
-      const result = await githubAdapter.pollDeviceFlow(clientId.trim(), started.deviceCode, onDeviceState);
-      if (cancelled.current) return;
+      const result = await githubAdapter.pollDeviceFlow(pending.clientId, pending.deviceCode, onDeviceState);
+      if (cancelled.current || generation !== pollGeneration.current) return;
       if (result.status === 'authorized') {
+        endFlow('idle');
         setFlow(null);
-        setFlowState('idle');
         await finishWithToken(result.token);
         return;
       }
       if (result.status === 'error') {
-        if (/denied/i.test(result.message)) setFlowState('denied');
-        else if (/expired/i.test(result.message)) setFlowState('expired');
-        else {
-          setFlowState('error');
-          setFlowError(plainError(result.message));
-        }
+        if (/denied/i.test(result.message)) { endFlow('denied'); return; }
+        if (/expired/i.test(result.message)) { endFlow('expired'); return; }
+        // Transient (network hiccup while backgrounded etc.): keep waiting
+        // until the code itself expires — never cancel on blur/hide.
+        schedulePoll(pending, pending.intervalSeconds);
         return;
       }
-      const nextInterval = result.slowDown ? intervalSeconds + 5 : intervalSeconds;
-      pollTimer.current = window.setTimeout(() => void poll(started, nextInterval), nextInterval * 1000);
-    } catch (err) {
-      if (cancelled.current) return;
-      const message = errorMessage(err);
-      if (/denied/i.test(message)) setFlowState('denied');
-      else if (/expired/i.test(message)) setFlowState('expired');
-      else {
-        setFlowState('error');
-        setFlowError(plainError(err));
+      if (result.slowDown) {
+        pending = { ...pending, intervalSeconds: pending.intervalSeconds + 5 };
+        pendingRef.current = pending;
+        savePendingDeviceFlow(pending);
       }
+      schedulePoll(pending, pending.intervalSeconds);
+    } catch (err) {
+      if (cancelled.current || generation !== pollGeneration.current) return;
+      const message = errorMessage(err);
+      if (/denied/i.test(message)) { endFlow('denied'); return; }
+      if (/expired/i.test(message)) { endFlow('expired'); return; }
+      // Offline/backgrounded fetch failure: keep the session alive and
+      // retry; the foreground handler also polls immediately on return.
+      schedulePoll(pending, pending.intervalSeconds);
     }
+  }
+
+  function beginWaiting(pending: PendingDeviceFlow, pollNow: boolean) {
+    pendingRef.current = pending;
+    savePendingDeviceFlow(pending);
+    setSecondsLeft(pendingSecondsLeft(pending));
+    setFlow({
+      deviceCode: pending.deviceCode,
+      userCode: pending.userCode,
+      verificationUri: pending.verificationUri,
+      intervalSeconds: pending.intervalSeconds,
+      expiresInSeconds: pendingSecondsLeft(pending),
+    });
+    setFlowState('waiting');
+    schedulePoll(pending, pollNow ? 0 : pending.intervalSeconds);
   }
 
   async function startDeviceFlow() {
     if (pollTimer.current) window.clearTimeout(pollTimer.current);
+    pollGeneration.current += 1;
+    pendingRef.current = null;
+    clearPendingDeviceFlow();
     setFlow(null);
     setFlowState('starting');
     setFlowError('');
@@ -161,13 +236,16 @@ export function GitHubScreen({
     try {
       const started = await githubAdapter.startDeviceFlow(clientId.trim(), onDeviceState);
       if (cancelled.current) return;
-      flowStartedAt.current = Date.now();
-      setSecondsLeft(started.expiresInSeconds);
-      setFlow(started);
-      setFlowState('waiting');
-      pollTimer.current = window.setTimeout(
-        () => void poll(started, started.intervalSeconds),
-        started.intervalSeconds * 1000,
+      beginWaiting(
+        {
+          deviceCode: started.deviceCode,
+          userCode: started.userCode,
+          verificationUri: started.verificationUri,
+          clientId: clientId.trim(),
+          expiresAt: Date.now() + started.expiresInSeconds * 1000,
+          intervalSeconds: started.intervalSeconds,
+        },
+        false,
       );
     } catch (err) {
       if (cancelled.current) return;
@@ -177,10 +255,22 @@ export function GitHubScreen({
   }
 
   function cancelFlow() {
-    if (pollTimer.current) window.clearTimeout(pollTimer.current);
+    endFlow('idle');
     setFlow(null);
-    setFlowState('idle');
     setFlowError('');
+  }
+
+  async function openGitHubPage() {
+    if (!flow) return;
+    const opened = await openExternalUrl(flow.verificationUri);
+    if (!opened) {
+      try {
+        await navigator.clipboard?.writeText(flow.verificationUri);
+        notify('info', `Could not open the browser here — link copied: ${flow.verificationUri}`);
+      } catch {
+        notify('info', `Open this page in your browser: ${flow.verificationUri}`);
+      }
+    }
   }
 
   async function copyCode() {
@@ -263,7 +353,13 @@ export function GitHubScreen({
               {user.name ? `${user.name} (@${user.login})` : `@${user.login}`}
             </span>
             {user.htmlUrl ? (
-              <a href={user.htmlUrl} target="_blank" rel="noreferrer">
+              <a
+                href={user.htmlUrl}
+                onClick={(e) => {
+                  e.preventDefault();
+                  void openExternalUrl(user.htmlUrl!);
+                }}
+              >
                 View your GitHub profile <IconExternal size={13} />
               </a>
             ) : null}
@@ -380,18 +476,19 @@ export function GitHubScreen({
               <button type="button" className="btn btn-primary btn-big" onClick={() => void copyCode()}>
                 <IconCopy size={17} /> {copied ? 'Copied!' : 'Copy code'}
               </button>
-              <a
+              <button
+                type="button"
                 className="btn btn-big"
-                href={flow.verificationUri}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Open github.com/login/device in a new tab"
+                onClick={() => void openGitHubPage()}
+                aria-label="Open github.com/login/device in your browser"
               >
-                Open github.com/login/device <IconExternal size={15} />
-              </a>
+                Open GitHub in your browser <IconExternal size={15} />
+              </button>
             </div>
             <p>
-              Paste the code on that page and approve. This screen updates by itself when GitHub says yes.
+              Paste the code on that page and approve, then come back here — switching apps will not cancel
+              sign-in. This screen updates by itself when GitHub says yes, even if you close and reopen
+              StanPress before the code expires.
             </p>
             <Spinner
               label={`Waiting for you to approve on GitHub… code expires in ${countdown(secondsLeft)}`}
