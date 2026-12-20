@@ -667,3 +667,5 @@
 | `app-universal-release.apk` | 256,514,206 B (244.6 MiB) | `sha256:dd80352a711cac830714a6e77217a8ddd76fa1505aebba3f85a7b5917b418bfc` |
 | `StanPress.Beyond_0.1.0_amd64.deb` | 127,013,604 B (121.1 MiB) | `sha256:2d4f0d00a139719e0519bcbcc1caf02dea304f24f6a2a0a636c873de0aaf066e` |
 | `StanPress.Beyond_0.1.0_amd64.AppImage` | 201,681,400 B (192.3 MiB) | `sha256:d264480e666edf9d74df82eaa0e0c625b6f261145a3ca8952b8969346567a5fd` |
+
+- 2026-12-20 — **v0.1.1 prepared** (Stanley approved): version bump 0.1.0→0.1.1 consistent (package/lock, tauri.conf, Cargo/lock, core VERSION, UpdatesPanel; Android 0.1.1/1001), release notes docs/release-notes-v0.1.1.md. Includes native-HTTP fix, harness 0.6.0 + identity files + privacy disclosure, OTA updater, plugin zip. Ready to tag.

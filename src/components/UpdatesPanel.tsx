@@ -5,7 +5,7 @@ import {
   plainUpdateError, type UpdateState,
 } from '../lib/updates';
 
-const CURRENT_VERSION = '0.1.0'; // bumped with each release; app_info is source in Tauri
+const CURRENT_VERSION = '0.1.1'; // bumped with each release; app_info is source in Tauri
 
 export function UpdatesPanel({ notify }: { notify: (k: 'success' | 'error' | 'info', m: string) => void }) {
   const [state, setState] = useState<UpdateState>({ kind: 'idle' });
