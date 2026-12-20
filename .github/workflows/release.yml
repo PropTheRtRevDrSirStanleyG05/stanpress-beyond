@@ -166,7 +166,7 @@ jobs:
             - Android: .apk (see signing note in the README)
 
             Licensed under GPLv2-or-later. Draft release — review before publishing.
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           uploadPlainBinary: ${{ matrix.uploadPlainBinary }}
           args: ${{ matrix.args }}
