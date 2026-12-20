@@ -757,3 +757,32 @@
   | `latest.json` | 3,560 B | `sha256:3e66bc6d1d90a14f56eb9c0c3eda19a3dd6a0c65b93303beb0753a4d531efcfa` |
 
 - 2026-12-20 — v0.1.4 prepared (selective persistent pull fixing Android zipball hang; Orion-Synthexis 0.6.1 settings under WP Admin Plugins, host mirror); approved by Stanley, ready to tag.
+
+- 2026-12-20 — **v0.1.4 PUBLISHED, all assets verified.** Release
+  published 2026-12-20T17:55:58Z and marked Latest,
+  https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond/releases/tag/v0.1.4
+  Release run #19 (50659736393) attempt 1: desktop + plugin jobs
+  SUCCESS, Android job FAILED at "Build APK" — Maven Central HTTP 429
+  rate-limit resolving org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21
+  (transient, not a code error), so the APK was initially missing.
+  Re-run of failed jobs (attempt 2, 2026-12-20 ~13:48 PST) SUCCESS;
+  signed APK attached 2026-12-20T22:07:28Z. Verified 2026-12-20
+  ~14:10 PST via GitHub API — 9 assets, all state `uploaded`, no
+  draft/split release, plus auto-generated source archives.
+  `latest.json` reports version 0.1.4 with
+  linux-x86_64/-appimage/-deb and windows-x86_64/-nsis platforms and
+  signatures, so v0.1.3 installs should offer this update in-app.
+  Note: the APK asset is named `app-universal-release.apk` again
+  (v0.1.3 had it as `StanPress.Beyond_0.1.3.apk`):
+
+  | Asset | Size | SHA-256 (GitHub digest) |
+  |---|---|---|
+  | `StanPress.Beyond_0.1.4_x64-setup.exe` | 83,290,968 B (79.4 MiB) | `sha256:f862f9b258d0d143f6263fc58639da8ad5804d735bc3bebc8ad5d7e5c31844b0` |
+  | `StanPress.Beyond_0.1.4_x64-setup.exe.sig` | 448 B | `sha256:92c2caf9174aa8656eb67456e3616bbdd3cc29d9b63b5a79d42120fc0da1f645` |
+  | `app-universal-release.apk` | 256,768,647 B (244.9 MiB) | `sha256:9bfcd15a7bd4c64af1bdab53617b5dd8d7ef1833c636e9285e2e841e1008ba53` |
+  | `StanPress.Beyond_0.1.4_amd64.deb` | 127,357,704 B (121.5 MiB) | `sha256:852a09468662d2d394e737967f77a45afe27d566a234d1277c15ce029251337c` |
+  | `StanPress.Beyond_0.1.4_amd64.deb.sig` | 444 B | `sha256:feb67c17d6c53847b4639348ce8c42121e35349387ffed442574a1f35710feb5` |
+  | `StanPress.Beyond_0.1.4_amd64.AppImage` | 201,984,504 B (192.6 MiB) | `sha256:3275b5434c8ec8b63433d31acc588c30fda8445b9c795f4a2168d46fb8fa05d9` |
+  | `StanPress.Beyond_0.1.4_amd64.AppImage.sig` | 448 B | `sha256:c7fcd3eaa1114485b75d3eb9bced5914aa2212e107973ea04748d2bc923ab147` |
+  | `orion-synthexis-0.6.1.zip` | 527,060 B (0.5 MiB) | `sha256:90a86a1eae0ed0b999e725c5b24794faab4fcafc7fce7075831a4f5b74529f5f` |
+  | `latest.json` | 3,560 B | `sha256:7de42247737c003419eb3fab3066bde1772ce49c3248c744ad31c27a0352b5b1` |
