@@ -22,7 +22,9 @@ Orion-Synthexis footprint.
 
 ## What it adds
 
-1. **AI Chat page** (`ai-chat.html`) — a standard chat UI for viewers.
+1. **Coding harness page** (`ai-chat.html`, plugin 0.5.0+) — a full
+   client-side coding harness: Chat / Workspace / Knowledge Packs /
+   Verify panels (see below).
    It carries a fixed disclosure — "*Orion-Synthexis is an Educational
    AI Technology developed by STANBEYOND / The Stanley Garland
    Institute.*" — also shown by the shortcode/block chat and in
@@ -61,7 +63,8 @@ The AI's knowledge is your website itself:
 ## Export layout (when enabled)
 
 ```
-ai-chat.html                        standard AI Chat page
+ai-chat.html                        coding harness page
+stanpress-ai/stanpress-ai-harness.js  harness (lazy, ai-chat only)
 stanpress-ai/stanpress-ai.js        engine + chat + widget (lazy, defer)
 stanpress-ai/knowledge.json         versioned knowledge pack
 <every page>                        + per-page chat box script (toggleable)
@@ -129,3 +132,47 @@ only when a visitor's question needs them. Brain state persistence
 (IndexedDB/localStorage) is on-device only and clearable via the
 module's BrainStore API. Full mechanism ledger:
 [stanpress-ai-port.md](stanpress-ai-port.md).
+
+## Coding harness (0.5.0)
+
+`ai-chat.html` is a full client-side coding harness on free static
+hosting (GitHub/Cloudflare Pages). Pure HTML/CSS/JS — no WASM, GGUF,
+or Seed AI. The harness module (~81 KB) lazy-loads only on that page;
+per-page widget visitors never pay for it.
+
+- **Three-layer Knowledge Packs, strict precedence:** (1) visitor
+  packs imported in the browser (`.md/.txt/.json/.jsonl/.html/.zip`,
+  folders, code files) stored only in IndexedDB/OPFS — list,
+  enable/disable, delete, clear anytime, quota errors in plain
+  language; (2) the developer `knowledge-pack/` shipped with the
+  site; (3) the website corpus. Retrieval ranks visitor > developer
+  > site and citations name their layer ("Your pack", "Developer
+  pack", "This website"). Fenced code blocks are indexed verbatim.
+  Visitor packs never touch the site repo or host bandwidth.
+- **Virtual Project Workspace:** OPFS virtual directory + IndexedDB
+  persistence, File System Access open/save local folder (Chromium),
+  zip import/export, file tree, editor with syntax highlighting,
+  create/rename/delete/download.
+- **Verifier loop:** sandboxed iframe runner (`allow-scripts`,
+  opaque origin) for HTML/CSS/JS capturing console, errors, and
+  `__spaiAssert(name, condition)` results; JS/JSON parsed for real;
+  Python/Rust/C get tokenizer/AST-shape checks, labeled "not
+  compilation"; TypeScript diagnostics lazy-load the compiler
+  (~8 MB, pinned jsDelivr) on first explicit use and run locally —
+  offline, a local syntax check stands and says so. Code-change
+  requests produce a diff that is verified first, then accepted or
+  rejected; nothing auto-applies, stale diffs refuse.
+- **Web Worker:** search/index/verify run off the main thread
+  (Blob worker loading engine + harness from subpath-safe absolute
+  URLs); any failure falls back to the main thread and the UI says
+  which path ran.
+- **Exportable learned skills:** macros learned from accepted
+  changes + Online RLS readout weights + visitor packs export as one
+  portable `.json` (`orion-synthexis-skills` v1) and import on any
+  StanPress site.
+
+Honest limits: no Rust/Python/C compilation in the browser (shape
+checks only, labeled); TypeScript compiler is a lazy CDN fetch, not
+bundled, so first TS check needs network; File System Access folder
+binding is Chromium-only (zip works everywhere); OPFS availability
+varies (IndexedDB is the primary store).

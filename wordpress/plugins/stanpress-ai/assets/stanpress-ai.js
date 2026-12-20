@@ -2291,13 +2291,32 @@
 	function ensureReasonModule(question) { return ensureModules(question); }
 
 	function autoInit() {
+		var harnessRoot = document.querySelector('[data-stanpress-ai-harness]');
 		var chatRoot = document.querySelector('[data-stanpress-ai-chat]');
 		var wantWidget = (document.body && document.body.hasAttribute('data-stanpress-ai-widget')) ||
 			document.documentElement.hasAttribute('data-stanpress-ai-widget');
-		if (!chatRoot && !wantWidget) return Promise.resolve(null);
+		if (!chatRoot && !harnessRoot && !wantWidget) return Promise.resolve(null);
 		var start = function (index) {
 			var kb = new KnowledgeBase(index, global.STANPRESS_AI_CONFIG || null);
-			if (chatRoot) mountChat(chatRoot, kb);
+			if (harnessRoot) {
+				/* Coding harness is a lazy module: only ai-chat.html pays
+				 * for it. Falls back to plain chat if it cannot load. */
+				loadModule('stanpress-ai-harness.js', 'StanPressAIHarness')
+					.then(function (ok) {
+						if (ok && global.StanPressAIHarness) {
+							var base = scriptBase();
+							var abs = function (f) {
+								return new URL(base + f, document.baseURI).href;
+							};
+							global.StanPressAIHarness.mountHarness(harnessRoot, kb, {
+								engineUrl: abs('stanpress-ai.js'),
+								harnessUrl: abs('stanpress-ai-harness.js'),
+							});
+						} else {
+							mountChat(harnessRoot, kb);
+						}
+					});
+			} else if (chatRoot) mountChat(chatRoot, kb);
 			if (wantWidget) mountWidget(kb);
 			return kb;
 		};
@@ -2316,7 +2335,7 @@
 	}
 
 	var api = {
-		version: '0.4.1',
+		version: '0.5.0',
 		INDEX_VERSION: INDEX_VERSION,
 		norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 		splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,

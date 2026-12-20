@@ -15,6 +15,7 @@ import fluencySource from "../../wordpress/plugins/stanpress-ai/assets/stanpress
 import symbolicSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-symbolic.js?raw";
 import mlSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-ml.js?raw";
 import extraSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-extra.js?raw";
+import harnessSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-harness.js?raw";
 import type { LocalSiteFile } from "./localSite";
 
 export interface StanPressAiPersona {
@@ -248,8 +249,8 @@ export function aiChatPageHtml(
     `<h1>Ask ${personaName} about ${name}</h1>`,
     `<p class="spai-disclosure">${escapeHtml(aiDisclosure(persona.personaName))}</p>`,
     ...(voice ? [voice] : []),
-    "<p>Answers come from this website's own knowledge pack and run entirely in your browser.</p>",
-    "<div data-stanpress-ai-chat></div>",
+    "<p>A full coding harness in your browser: import your own Knowledge Packs, edit a project workspace, verify in a sandbox, and carry learned skills between sites. Your packs and files never leave this browser.</p>",
+    "<div data-stanpress-ai-harness></div>",
     personaConfigScript(persona),
     '<script src="stanpress-ai/stanpress-ai.js" defer></script>',
     "</body>",
@@ -309,6 +310,7 @@ export function augmentExportWithAi(
   // subpath or custom domain) and Cloudflare Pages free tiers both OK;
   // every file is far under Cloudflare's 25 MiB per-file limit.
   for (const [name, content] of [
+    ["stanpress-ai-harness.js", harnessSource],
     ["stanpress-ai-kb.js", kbSource],
     ["stanpress-ai-fluency.js", fluencySource],
     ["stanpress-ai-symbolic.js", symbolicSource],
@@ -354,6 +356,7 @@ export const stanpressAiModuleBytes = (): Record<string, number> => {
     "stanpress-ai-symbolic.js": enc.encode(symbolicSource).length,
     "stanpress-ai-ml.js": enc.encode(mlSource).length,
     "stanpress-ai-extra.js": enc.encode(extraSource).length,
+    "stanpress-ai-harness.js": enc.encode(harnessSource).length,
   };
 };
 /** Cloudflare Pages free-tier per-file ceiling (25 MiB); GitHub Pages

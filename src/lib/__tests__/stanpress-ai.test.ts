@@ -172,7 +172,7 @@ describe("static export integration", () => {
     const nested = out.find((f) => f.path === "docs/guide.html")!.content!;
     expect(nested).toContain('src="../stanpress-ai/stanpress-ai.js"');
     const chat = out.find((f) => f.path === "ai-chat.html")!.content!;
-    expect(chat).toContain("data-stanpress-ai-chat");
+    expect(chat).toContain("data-stanpress-ai-harness");
     // Engine in export is byte-identical to the plugin asset.
     const engine = out.find((f) => f.path === "stanpress-ai/stanpress-ai.js")!.content!;
     expect(engine).toContain("Orion-Synthexis (StanPress AI) by STANBEYOND");
