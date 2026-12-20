@@ -20,9 +20,11 @@
 (function (global) {
 	'use strict';
 
-	var VERSION = '0.5.1';
-	var LAYERS = ['visitor', 'developer', 'site'];
+	var VERSION = '0.6.0';
+	var LAYERS = ['identity', 'identity-dev', 'visitor', 'developer', 'site'];
 	var LAYER_LABEL = {
+		identity: 'Your identity file',
+		'identity-dev': 'Site identity file',
 		visitor: 'Your pack',
 		developer: 'Developer pack',
 		site: 'This website',
@@ -33,7 +35,7 @@
 	 * relevance resolves by layer and a weak higher-layer hit still
 	 * beats a strong lower-layer hit only when it is relevant at all
 	 * (score > 0). Citations always name their layer. */
-	var LAYER_TIER = { visitor: 3000, developer: 2000, site: 1000 };
+	var LAYER_TIER = { identity: 4000, 'identity-dev': 2500, visitor: 3000, developer: 2000, site: 1000 };
 
 	function core() { return global.StanPressAI || null; }
 	/* Fixed privacy disclosure (non-removable): visitor packs, chats,
@@ -192,6 +194,7 @@
 	/** Layer of a knowledge.json chunk: dev pack folder = developer. */
 	function layerOfChunk(chunk) {
 		if (chunk.layer && LAYERS.indexOf(chunk.layer) >= 0) return chunk.layer;
+		if (chunk.source === 'identity') return 'identity-dev';
 		if (chunk.source === 'knowledge-pack') return 'developer';
 		if (chunk.source === 'visitor-pack') return 'visitor';
 		return 'site';
@@ -266,7 +269,10 @@
 		var layer = chunk.layer || layerOfChunk(chunk);
 		return {
 			url: chunk.url, title: chunk.title, source: chunk.source,
-			layer: layer, layerLabel: LAYER_LABEL[layer],
+			layer: layer,
+			layerLabel: chunk.identityFile
+				? (layer === 'identity' ? 'Your ' : 'Site ') + chunk.title
+				: LAYER_LABEL[layer],
 			packName: chunk.packName || null,
 		};
 	};
@@ -314,6 +320,70 @@
 			hits: hits,
 		};
 	};
+
+
+	/* -------------------------------------- identity files (visitor) */
+	/* SOUL.md / MEMORY.md / PERSONALITY.md: site defaults come from
+	 * the developer (plugin settings / host fields / knowledge-pack
+	 * files, exported in knowledge.json); the visitor may override
+	 * each file locally. Visitor identity outranks everything in
+	 * retrieval, lives only in IndexedDB on this device, and is
+	 * never harvested by the site being visited. */
+	function identityFiles() {
+		var c = core();
+		return c && c.IDENTITY_FILES ? c.IDENTITY_FILES : [
+			{ key: 'soul', file: 'SOUL.md', label: 'Soul' },
+			{ key: 'memory', file: 'MEMORY.md', label: 'Memory' },
+			{ key: 'personality', file: 'PERSONALITY.md', label: 'Personality' },
+		];
+	}
+	function normalizeIdentity(input, partial) {
+		var c = core();
+		if (c && c.normalizeIdentity) return c.normalizeIdentity(input, { partial: !!partial });
+		var out = {};
+		identityFiles().forEach(function (f) {
+			out[f.key] = String((input && (input[f.key] || input[f.file])) || '').trim();
+		});
+		return out;
+	}
+	/** Effective identity: visitor override > site default > template. */
+	function effectiveIdentity(siteIdentity, visitorIdentity) {
+		var site = normalizeIdentity(siteIdentity);
+		var visitor = normalizeIdentity(visitorIdentity, true);
+		var out = {}, sources = {};
+		identityFiles().forEach(function (f) {
+			if (visitor[f.key]) { out[f.key] = visitor[f.key]; sources[f.key] = 'yours'; }
+			else { out[f.key] = site[f.key]; sources[f.key] = 'site'; }
+		});
+		return { identity: out, sources: sources };
+	}
+	/** Synthetic top-tier pack from the visitor's identity overrides. */
+	function buildIdentityPack(visitorIdentity) {
+		var visitor = normalizeIdentity(visitorIdentity, true);
+		var files = identityFiles()
+			.filter(function (f) { return visitor[f.key]; })
+			.map(function (f) { return { path: f.file, text: visitor[f.key] }; });
+		if (!files.length) return null;
+		var pack = buildPack('Your identity files', files, { layer: 'identity', id: 'identity' });
+		pack.chunks.forEach(function (chunk) {
+			var f = identityFiles().filter(function (x) {
+				return x.file === chunk.title;
+			})[0];
+			chunk.source = 'identity';
+			chunk.identityFile = f ? f.key : '';
+			chunk.url = 'identity://' + chunk.title;
+		});
+		return pack;
+	}
+	/** Site chunks with developer identity files the visitor overrode
+	 * removed, so a visitor SOUL.md fully replaces the site's. */
+	function siteChunksForIdentity(siteChunks, visitorIdentity) {
+		var visitor = normalizeIdentity(visitorIdentity, true);
+		return (siteChunks || []).filter(function (chunk) {
+			return !(chunk.source === 'identity' && chunk.identityFile &&
+				visitor[chunk.identityFile]);
+		});
+	}
 
 	/* ---------------------------------------------------------- zip */
 	/* Minimal ZIP reader/writer (STORE write; STORE+DEFLATE read via
@@ -904,7 +974,7 @@
 		});
 		return bestScore >= 2 ? best : null;
 	};
-	Skills.prototype.exportPack = function (visitorPacks) {
+	Skills.prototype.exportPack = function (visitorPacks, identity) {
 		return {
 			format: 'orion-synthexis-skills', version: 1,
 			exportedAt: new Date().toISOString(),
@@ -916,6 +986,7 @@
 				state: Array.from(this.rls.state),
 				lambda: this.rls.lambda,
 			} : null,
+			identity: identity ? normalizeIdentity(identity, true) : null,
 			visitorPacks: (visitorPacks || []).map(function (pack) {
 				return {
 					id: pack.id, name: pack.name, layer: 'visitor',
@@ -955,6 +1026,7 @@
 		}
 		this.accepted += data.acceptedProposals || 0;
 		return {
+			identity: data.identity ? normalizeIdentity(data.identity, true) : null,
 			macrosAdded: added,
 			visitorPacks: (data.visitorPacks || []).map(function (pack) {
 				return Object.assign({}, pack, {
@@ -1252,6 +1324,7 @@
 		'.spai-h-code textarea{position:absolute;inset:0;width:100%;height:100%;background:transparent;color:transparent;caret-color:#fff;border:0;resize:vertical}',
 		'.spai-h-kw{color:#93c5fd}.spai-h-str{color:#86efac}.spai-h-num{color:#fca5a5}.spai-h-com{color:#94a3b8;font-style:italic}',
 		'.spai-h-note{font-size:.9em;color:#475569}',
+		'.spai-h-identity{width:100%;min-height:180px;padding:12px;border:1px solid #b9c4d4;border-radius:10px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;box-sizing:border-box}',
 		'.spai-h-err{color:#b91c1c}.spai-h-ok{color:#15803d}',
 		'.spai-h-diff{background:#0f172a;color:#e2e8f0;border-radius:10px;padding:12px;overflow:auto;font:12px/1.5 ui-monospace,monospace;white-space:pre}',
 		'.spai-h-pack{border:1px solid #d8dee8;border-radius:10px;padding:10px 12px;margin:8px 0}',
@@ -1327,6 +1400,11 @@
 			{ path: 'README.md', text: '# My project\n\nEdit files, ask ' + persona.personaName + ' for changes, verify, accept or reject.\n' },
 		]);
 		var skills = new Skills();
+		var siteIdentity = normalizeIdentity(
+			options.identity || (kb && kb.identity) ||
+			(kb && kb.index && kb.index.identity));
+		var visitorIdentity = {};
+		var identityEditors = {};
 		var store = options.store || defaultStore();
 		var client = new WorkerClient({
 			engineUrl: options.engineUrl || '',
@@ -1346,7 +1424,8 @@
 		tabBar.setAttribute('aria-label', 'Coding harness panels');
 		root.appendChild(tabBar);
 		var panels = {};
-		[['chat', 'Chat'], ['workspace', 'Workspace'], ['packs', 'Knowledge Packs'], ['verify', 'Verify']]
+		[['chat', 'Chat'], ['workspace', 'Workspace'], ['packs', 'Knowledge Packs'],
+			['identity', 'Identity'], ['verify', 'Verify']]
 			.forEach(function (pair, idx) {
 				var tab = el('button', 'spai-h-tab', pair[1]);
 				tab.type = 'button';
@@ -1375,12 +1454,21 @@
 				store.set('packs', packs),
 				store.set('workspace', workspace.toFiles()),
 				store.set('skills', skills.exportPack([])),
+				store.set('identity', visitorIdentity),
 			];
 			opfsSaveWorkspace(workspace.toFiles());
 			return Promise.all(jobs).catch(function (err) { say(quotaMessage(err)); });
 		}
+		function indexInputs() {
+			var idPack = buildIdentityPack(visitorIdentity);
+			return {
+				chunks: siteChunksForIdentity(siteChunks, visitorIdentity),
+				packs: idPack ? [idPack].concat(packs) : packs,
+			};
+		}
 		function reindex() {
-			return client.reindex(siteChunks, packs).then(function () {
+			var inputs = indexInputs();
+			return client.reindex(inputs.chunks, inputs.packs).then(function () {
 				say('Ready. ' + (client.usingWorker
 					? 'AI runs in a Web Worker (page stays responsive).'
 					: 'AI runs on the main thread (worker unavailable here).') +
@@ -1492,6 +1580,35 @@
 			proposalBox.appendChild(row);
 		}
 
+
+		/* "remember that …" proposes a MEMORY.md update; the visitor
+		 * accepts or rejects — memory is never auto-harvested. */
+		function showMemoryProposal(fact) {
+			proposalBox.textContent = '';
+			proposalBox.appendChild(el('h3', null, 'Add to your MEMORY.md?'));
+			proposalBox.appendChild(el('p', 'spai-h-note',
+				'“' + fact + '” — stored only in this browser, never ' +
+				'harvested by this website.'));
+			var row = el('div', 'spai-h-row');
+			row.appendChild(button('Remember it', null, function () {
+				var eff = effectiveIdentity(siteIdentity, visitorIdentity);
+				visitorIdentity.memory = c && c.appendMemory
+					? c.appendMemory(eff.identity.memory, fact)
+					: eff.identity.memory + '\n- ' + fact + '\n';
+				proposalBox.textContent = '';
+				renderIdentity();
+				persist();
+				reindex();
+				botSay('Saved to your MEMORY.md on this device. ' +
+					'Edit or delete it anytime in the Identity tab.');
+			}));
+			row.appendChild(button('No thanks', 'secondary', function () {
+				proposalBox.textContent = '';
+				botSay('Not saved. Nothing was stored.');
+			}));
+			proposalBox.appendChild(row);
+		}
+
 		/** Code-change request: macro match, else retrieved code block,
 		 * else an honest explanation. Always a diff, never auto-applied. */
 		function proposeChange(question) {
@@ -1540,6 +1657,12 @@
 			input.value = '';
 			log.appendChild(el('div', 'spai-h-msg spai-h-user', q));
 			log.scrollTop = log.scrollHeight;
+			var fact = c && c.memoryProposal ? c.memoryProposal(q) : null;
+			if (fact) { showMemoryProposal(fact); return; }
+			var eff = effectiveIdentity(siteIdentity, visitorIdentity);
+			var idAns = c && c.identityAnswer
+				? c.identityAnswer(q, persona, eff.identity) : null;
+			if (idAns) { botSay(idAns.text, idAns.citations); return; }
 			if (/\b(change|edit|fix|add|write|implement|create|update|refactor)\b/i.test(q) &&
 				/\b(file|code|function|\.js|\.ts|\.html|\.css|\.py|\.rs|main|index)\b/i.test(q)) {
 				proposeChange(q);
@@ -1795,9 +1918,18 @@
 		skillInput.accept = '.json';
 		skillInput.hidden = true;
 		skillInput.setAttribute('aria-label', 'Import skills pack');
+		var includeIdentity = el('input');
+		includeIdentity.type = 'checkbox';
+		includeIdentity.checked = true;
+		var includeIdentityLabel = el('label');
+		includeIdentityLabel.appendChild(includeIdentity);
+		includeIdentityLabel.appendChild(document.createTextNode(
+			' Include my identity files (SOUL/MEMORY/PERSONALITY)'));
+		skillRow.appendChild(includeIdentityLabel);
 		skillRow.appendChild(button('Export skills + my packs (.json)', 'secondary', function () {
 			download('orion-synthexis-skills.json', new Blob(
-				[JSON.stringify(skills.exportPack(packs), null, 2)],
+				[JSON.stringify(skills.exportPack(packs,
+					includeIdentity.checked ? visitorIdentity : null), null, 2)],
 				{ type: 'application/json' }));
 		}));
 		skillRow.appendChild(button('Import skills (.json)…', 'secondary', function () {
@@ -1859,6 +1991,10 @@
 			file.text().then(function (text) {
 				var result = skills.importPack(JSON.parse(text));
 				packs = packs.concat(result.visitorPacks);
+				if (result.identity) {
+					visitorIdentity = Object.assign({}, visitorIdentity, result.identity);
+					renderIdentity();
+				}
 				renderPacks();
 				renderSkills();
 				persist();
@@ -1914,6 +2050,87 @@
 				packList.appendChild(box);
 			});
 		}
+
+
+		/* ---------------- identity panel ---------------- */
+		var identityPanel = panels.identity.panel;
+		identityPanel.appendChild(el('h2', null, 'Identity files'));
+		identityPanel.appendChild(el('p', 'spai-h-note',
+			'SOUL.md is who ' + persona.personaName + ' is, PERSONALITY.md ' +
+			'is its tone and style, and MEMORY.md is durable facts and ' +
+			'preferences. This website ships defaults; your edits override ' +
+			'them, live only in this browser, and outrank every pack in ' +
+			'answers. ' + privacyDisclosure(persona.personaName)));
+		function renderIdentity() {
+			var eff = effectiveIdentity(siteIdentity, visitorIdentity);
+			identityFiles().forEach(function (f) {
+				var ed = identityEditors[f.key];
+				if (!ed) return;
+				ed.textarea.value = eff.identity[f.key];
+				ed.badge.textContent = eff.sources[f.key] === 'yours'
+					? 'Your version (this browser only)'
+					: 'Website default — edit and save to make it yours';
+			});
+		}
+		identityFiles().forEach(function (f) {
+			var box = el('div', 'spai-h-pack');
+			var head = el('div', 'spai-h-row');
+			head.appendChild(el('strong', null, f.file));
+			var badge = el('span', 'spai-h-note', '');
+			head.appendChild(badge);
+			box.appendChild(head);
+			var textarea = el('textarea', 'spai-h-identity');
+			textarea.setAttribute('aria-label', 'Edit ' + f.file);
+			textarea.spellcheck = false;
+			box.appendChild(textarea);
+			var row = el('div', 'spai-h-row');
+			row.appendChild(button('Save ' + f.file, null, function () {
+				visitorIdentity[f.key] = textarea.value.trim();
+				if (!visitorIdentity[f.key]) delete visitorIdentity[f.key];
+				renderIdentity();
+				persist();
+				reindex();
+				say(f.file + ' saved in this browser. It now outranks ' +
+					'the website default in answers.');
+			}));
+			row.appendChild(button('Reset to website default', 'secondary', function () {
+				delete visitorIdentity[f.key];
+				renderIdentity();
+				persist();
+				reindex();
+				say(f.file + ' reset to the website default.');
+			}));
+			var fileInput = el('input');
+			fileInput.type = 'file';
+			fileInput.accept = '.md,.markdown,.txt';
+			fileInput.hidden = true;
+			fileInput.setAttribute('aria-label', 'Import ' + f.file);
+			fileInput.addEventListener('change', function () {
+				var file = fileInput.files && fileInput.files[0];
+				if (!file) return;
+				file.text().then(function (text) {
+					visitorIdentity[f.key] = text.trim();
+					renderIdentity();
+					persist();
+					reindex();
+					say('Imported ' + file.name + ' as your ' + f.file + '.');
+				}).catch(function (err) { say(String(err.message || err)); });
+				fileInput.value = '';
+			});
+			row.appendChild(button('Import .md…', 'secondary', function () {
+				fileInput.click();
+			}));
+			row.appendChild(fileInput);
+			row.appendChild(button('Export .md', 'secondary', function () {
+				var eff = effectiveIdentity(siteIdentity, visitorIdentity);
+				download(f.file, new Blob([eff.identity[f.key] + '\n'],
+					{ type: 'text/markdown' }));
+			}));
+			box.appendChild(row);
+			identityPanel.appendChild(box);
+			identityEditors[f.key] = { textarea: textarea, badge: badge };
+		});
+		renderIdentity();
 
 		/* ---------------- verify panel ---------------- */
 		var verifyPanel = panels.verify.panel;
@@ -1998,6 +2215,7 @@
 			store.get('workspace').catch(function () { return null; }),
 			store.get('skills').catch(function () { return null; }),
 			opfsLoadWorkspace(),
+			store.get('identity').catch(function () { return null; }),
 		]).then(function (saved) {
 			if (Array.isArray(saved[0]) && saved[0].length) packs = saved[0];
 			if (Array.isArray(saved[1]) && saved[1].length) {
@@ -2010,11 +2228,16 @@
 			}
 			currentFile = workspace.read(currentFile) !== null
 				? currentFile : (workspace.list()[0] || '');
+			if (saved[4] && typeof saved[4] === 'object') {
+				visitorIdentity = normalizeIdentity(saved[4], true);
+			}
 			renderTree();
 			openFile(currentFile);
 			renderPacks();
 			renderSkills();
-			return client.start(siteChunks, packs);
+			renderIdentity();
+			var inputs = indexInputs();
+			return client.start(inputs.chunks, inputs.packs);
 		}).then(function () { return reindex(); })
 			.catch(function (err) { say(quotaMessage(err)); });
 
@@ -2025,6 +2248,15 @@
 			importPackFiles: importPackFiles,
 			proposeChange: proposeChange,
 			getProposal: function () { return proposal; },
+			getIdentity: function () {
+				return effectiveIdentity(siteIdentity, visitorIdentity);
+			},
+			getVisitorIdentity: function () { return visitorIdentity; },
+			setVisitorIdentity: function (identity) {
+				visitorIdentity = normalizeIdentity(identity, true);
+				renderIdentity();
+				return persist().then(reindex);
+			},
 		};
 	}
 
@@ -2046,6 +2278,10 @@
 		opfsLoadWorkspace: opfsLoadWorkspace,
 		workerSource: workerSource, WorkerClient: WorkerClient,
 		highlight: highlight, mountHarness: mountHarness,
+		identityFiles: identityFiles, normalizeIdentity: normalizeIdentity,
+		effectiveIdentity: effectiveIdentity,
+		buildIdentityPack: buildIdentityPack,
+		siteChunksForIdentity: siteChunksForIdentity,
 		privacyDisclosure: privacyDisclosure,
 	};
 	global.StanPressAIHarness = api;

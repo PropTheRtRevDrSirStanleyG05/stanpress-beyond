@@ -28,7 +28,11 @@ const index = AI.buildIndex([
     text: "The frobnicate widget is blue and ships on Tuesdays." },
   { url: "knowledge-pack/guide.md", title: "guide.md", source: "knowledge-pack",
     text: "The frobnicate widget is green in the developer guide." },
-], { siteName: "Fixture" });
+], { siteName: "Fixture", identity: {
+  soul: "# SOUL.md\n\nI am the fixture studio assistant.",
+  memory: "# MEMORY.md\n\n- Site memory says the widget is green.",
+  personality: "# PERSONALITY.md\n\n- Warm and direct.",
+} });
 
 writeFileSync(join(SITE, "index.html"),
   "<!DOCTYPE html><html><body><h1>Fixture</h1></body></html>");
@@ -170,7 +174,41 @@ try {
   const skills = JSON.parse(readFileSync(skillsPath, "utf8"));
   evidence.checks.skillsExport = skills.format === "orion-synthexis-skills" &&
     skills.macros.length >= 1 && skills.visitorPacks.length === 1 &&
-    Array.isArray(skills.rls.readout);
+    Array.isArray(skills.rls.readout) && skills.identity !== null;
+
+  // Identity tab: edit MEMORY.md, remember-that approval, answers reflect it.
+  await page.click(".spai-h-tab:text-is('Identity')");
+  evidence.checks.identityTabDefaults = await page.evaluate(() =>
+    document.body.textContent.includes("SOUL.md") &&
+    document.body.textContent.includes("MEMORY.md") &&
+    document.body.textContent.includes("PERSONALITY.md") &&
+    document.body.textContent.includes("Website default"));
+  const memoryBox = page.locator("textarea[aria-label='Edit MEMORY.md']");
+  await memoryBox.fill("# MEMORY.md\n\n- The frobnicate widget is orange in my memory.\n- My cat is named Biscuit.");
+  await page.click("button:text-is('Save MEMORY.md')");
+  await page.waitForFunction(() =>
+    document.body.textContent.includes("Your version (this browser only)"));
+  evidence.checks.identitySaved = true;
+  await page.click(".spai-h-tab:text-is('Chat')");
+  await page.fill(".spai-h-input", "remember that I prefer tea over coffee");
+  await page.click("button:text-is('Send')");
+  await page.waitForFunction(() =>
+    document.body.textContent.includes("Add to your MEMORY.md?"));
+  await page.click("button:text-is('Remember it')");
+  await page.waitForFunction(() =>
+    document.querySelector(".spai-h-log")?.textContent?.includes("Saved to your MEMORY.md"));
+  evidence.checks.memoryProposalAccepted = true;
+  await page.fill(".spai-h-input", "What do you remember about me?");
+  await page.click("button:text-is('Send')");
+  await page.waitForFunction(() =>
+    document.querySelector(".spai-h-log")?.textContent?.includes("Biscuit"));
+  evidence.checks.identityAnswerReflects = await page.evaluate(() =>
+    document.querySelector(".spai-h-log")?.textContent?.includes("tea over coffee"));
+  await page.fill(".spai-h-input", "Who are you?");
+  await page.click("button:text-is('Send')");
+  await page.waitForFunction(() =>
+    document.querySelector(".spai-h-log")?.textContent?.includes("fixture studio assistant"));
+  evidence.checks.soulAnswer = true;
 
   // Reload: pack + workspace restored from IndexedDB.
   await page.reload();
@@ -178,6 +216,12 @@ try {
   await page.click(".spai-h-tab:text-is('Knowledge Packs')");
   evidence.checks.packPersisted = await page.evaluate(() =>
     document.body.textContent.includes("visitor-pack"));
+  await page.click(".spai-h-tab:text-is('Identity')");
+  evidence.checks.identityPersisted = await page.evaluate(() =>
+    document.querySelector("textarea[aria-label='Edit MEMORY.md']")?.value
+      ?.includes("Biscuit") &&
+    document.querySelector("textarea[aria-label='Edit MEMORY.md']")?.value
+      ?.includes("tea over coffee"));
 
   await page.screenshot({ path: join(OUT, "harness.png") });
   evidence.pass = Object.values(evidence.checks).every(Boolean) &&

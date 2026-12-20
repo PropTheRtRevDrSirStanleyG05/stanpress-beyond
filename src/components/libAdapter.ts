@@ -136,7 +136,7 @@ function normaliseSite(raw: Any): UiSite | null {
     lastPushedAt: str(pick(raw, 'lastPushedAt', 'last_pushed_at', 'pushedAt')) || undefined,
     lastHeadSha: str(pick(raw, 'lastHeadSha', 'last_head_sha', 'headSha')) || undefined,
     stanpressAi: raw.stanpressAi && typeof raw.stanpressAi === 'object'
-      ? { enabled: Boolean(raw.stanpressAi.enabled), chatPage: raw.stanpressAi.chatPage, widget: raw.stanpressAi.widget, personaName: raw.stanpressAi.personaName, personaVoice: raw.stanpressAi.personaVoice }
+      ? { enabled: Boolean(raw.stanpressAi.enabled), chatPage: raw.stanpressAi.chatPage, widget: raw.stanpressAi.widget, personaName: raw.stanpressAi.personaName, personaVoice: raw.stanpressAi.personaVoice, soulMd: raw.stanpressAi.soulMd, memoryMd: raw.stanpressAi.memoryMd, personalityMd: raw.stanpressAi.personalityMd }
       : undefined,
   };
 }

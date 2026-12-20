@@ -56,7 +56,7 @@ describe("knowledge pack build (whole site + knowledge-pack/)", () => {
     expect(index.version).toBe(1);
     expect(index.generator).toBe("stanpress-ai");
     const sources = new Set(index.chunks.map((c) => c.source));
-    expect(sources).toEqual(new Set(["site", "knowledge-pack"]));
+    expect(sources).toEqual(new Set(["identity", "site", "knowledge-pack"]));
     expect(index.chunks.some((c) => c.url === "knowledge-pack/faq.md")).toBe(true);
     expect(index.chunks.some((c) => c.text.includes("hello@example.org"))).toBe(true);
     expect(index.chunks.some((c) => c.title === "TreganFilms Home")).toBe(true);

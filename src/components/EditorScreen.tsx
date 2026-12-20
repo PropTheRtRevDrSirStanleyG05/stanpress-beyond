@@ -52,6 +52,7 @@ export function EditorScreen({
   notify,
   onToggleStanpressAi,
   onStanpressAiPersona,
+  onStanpressAiIdentity,
 }: {
   site: UiSite | null;
   pulled: PulledSite | null;
@@ -75,6 +76,12 @@ export function EditorScreen({
   /** Persona name/voice for Orion-Synthexis on this site (blank name
    * = its original name, Orion-Synthexis). Wired into export. */
   onStanpressAiPersona: (personaName: string, personaVoice: string) => void;
+  /** Developer identity defaults (SOUL/MEMORY/PERSONALITY). Blank =
+   * knowledge-pack/SOUL.md etc. in the site, then built-in templates.
+   * Visitors override locally in the harness; never harvested. */
+  onStanpressAiIdentity: (identity: {
+    soulMd?: string; memoryMd?: string; personalityMd?: string;
+  }) => void;
 }) {
   const [tab, setTab] = useState<EditorTab>('gutenberg');
   const [boot, setBoot] = useState<BootState>('idle');
@@ -303,6 +310,45 @@ export function EditorScreen({
                     site.stanpressAi?.personaName ?? '', e.target.value)}
                 />
               </label>
+
+              {([
+                ['soulMd', 'SOUL.md — who the AI is (purpose, values, voice)'],
+                ['memoryMd', 'MEMORY.md — durable facts & preferences it starts with'],
+                ['personalityMd', 'PERSONALITY.md — tone & style traits'],
+              ] as const).map(([key, label]) => (
+                <label className="persona-field" key={key}>
+                  <span>{label}</span>
+                  <textarea
+                    rows={6}
+                    maxLength={20000}
+                    placeholder="Blank = knowledge-pack file in your site, then the built-in template. Visitors can override locally in the harness — their versions stay on their device and are never harvested."
+                    aria-label={`Orion-Synthexis ${label}`}
+                    value={site.stanpressAi?.[key] ?? ''}
+                    onChange={(e) => onStanpressAiIdentity({
+                      soulMd: site.stanpressAi?.soulMd,
+                      memoryMd: site.stanpressAi?.memoryMd,
+                      personalityMd: site.stanpressAi?.personalityMd,
+                      [key]: e.target.value,
+                    })}
+                  />
+                  <input
+                    type="file"
+                    accept=".md,.markdown,.txt"
+                    aria-label={`Import ${label} from a file`}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      void file.text().then((text) => onStanpressAiIdentity({
+                        soulMd: site.stanpressAi?.soulMd,
+                        memoryMd: site.stanpressAi?.memoryMd,
+                        personalityMd: site.stanpressAi?.personalityMd,
+                        [key]: text.slice(0, 20000),
+                      }));
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              ))}
             </span>
           ) : null}
           </details>

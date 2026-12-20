@@ -32,6 +32,9 @@ export function pluginFiles() {
     ["readme.txt", `${SLUG}/readme.txt`],
     ["README.md", `${SLUG}/README.md`],
     ["knowledge-pack-example/faq.md", `${SLUG}/knowledge-pack-example/faq.md`],
+    ["knowledge-pack-example/SOUL.md", `${SLUG}/knowledge-pack-example/SOUL.md`],
+    ["knowledge-pack-example/MEMORY.md", `${SLUG}/knowledge-pack-example/MEMORY.md`],
+    ["knowledge-pack-example/PERSONALITY.md", `${SLUG}/knowledge-pack-example/PERSONALITY.md`],
   ].map(([src, dest]) => [join(PLUGIN_DIR, src), dest]);
   for (const name of readdirSync(join(PLUGIN_DIR, "assets")).sort()) {
     if (name.endsWith(".js")) files.push([join(PLUGIN_DIR, "assets", name), `${SLUG}/assets/${name}`]);

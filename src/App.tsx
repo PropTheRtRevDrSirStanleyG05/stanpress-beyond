@@ -575,6 +575,12 @@ export default function App() {
                   ? { ...s, stanpressAi: { ...s.stanpressAi, enabled: true, personaName, personaVoice } }
                   : s));
               }}
+              onStanpressAiIdentity={(identity) => {
+                if (!activeSite) return;
+                setSites((prev) => prev.map((s) => s.id === activeSite.id
+                  ? { ...s, stanpressAi: { ...s.stanpressAi, enabled: true, ...identity } }
+                  : s));
+              }}
             />
           ) : null}
 

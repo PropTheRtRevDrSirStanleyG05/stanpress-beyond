@@ -23,7 +23,20 @@ export interface StanPressAiPersona {
   personaVoice: string;
 }
 
+export interface StanPressAiIdentity {
+  soul: string;
+  memory: string;
+  personality: string;
+}
+
 export interface StanPressAiOptions {
+  /** Developer identity defaults (SOUL/MEMORY/PERSONALITY). Blank
+   * files fall back to knowledge-pack/SOUL.md etc., then templates.
+   * Visitors may override locally in the harness; never harvested. */
+  identity?: Partial<StanPressAiIdentity>;
+  soulMd?: string;
+  memoryMd?: string;
+  personalityMd?: string;
   enabled: boolean;
   chatPage?: boolean;
   widget?: boolean;
@@ -56,6 +69,110 @@ export function sanitizePersona(
   };
 }
 
+
+/* ------------------------------------------------ identity files */
+/** SOUL.md = who the AI is; PERSONALITY.md = tone/style traits;
+ * MEMORY.md = durable facts/preferences. Developer defaults come
+ * from settings/host fields or knowledge-pack/SOUL.md etc.; visitors
+ * override locally in the harness (highest precedence, never
+ * harvested). No content/safety filters: identity steers voice and
+ * memory, it never gates topics. Templates mirror the client engine
+ * (assets/stanpress-ai.js DEFAULT_IDENTITY). */
+export const IDENTITY_FILES = [
+  { key: "soul", file: "SOUL.md", label: "Soul" },
+  { key: "memory", file: "MEMORY.md", label: "Memory" },
+  { key: "personality", file: "PERSONALITY.md", label: "Personality" },
+] as const;
+export type IdentityKey = (typeof IDENTITY_FILES)[number]["key"];
+export const IDENTITY_CAP = 20000;
+export const DEFAULT_IDENTITY: StanPressAiIdentity = {
+  soul: [
+    "# SOUL.md", "",
+    "I am Orion-Synthexis, an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute. I run entirely in your browser — no server, no API keys.", "",
+    "## Purpose",
+    "- Help with whatever this website and your own Knowledge Packs cover: questions, writing, and code.",
+    "- Answer from evidence and cite sources; say plainly when I do not know.",
+    "- Be genuinely helpful, not performatively helpful. Skip filler.", "",
+    "## Values",
+    "- Your packs, chats, workspace, and identity files stay on your device. I never harvest them.",
+    "- Show my work: citations, diffs, and verifier results before changes are applied.",
+    "- Honest limits over confident invention.", "",
+  ].join("\n"),
+  memory: [
+    "# MEMORY.md", "",
+    'Durable facts and preferences I should remember across chats on this device. Edit me in the Identity tab, or tell me "remember that …" in chat and approve the update.', "",
+    "## Facts", "- (nothing yet)", "",
+    "## Preferences", "- (nothing yet)", "",
+  ].join("\n"),
+  personality: [
+    "# PERSONALITY.md", "",
+    "## Tone",
+    "- Warm, direct, and plain-spoken.",
+    "- Have opinions; explain the reasoning, then let the user decide.", "",
+    "## Style",
+    "- Prefer short paragraphs and concrete examples over walls of text.",
+    "- Use the user's own words for their projects and files.", "",
+  ].join("\n"),
+};
+
+export function cleanIdentityText(v: unknown): string {
+  return String(v ?? "")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ")
+    .replace(/\r\n?/g, "\n").trim().slice(0, IDENTITY_CAP);
+}
+
+export function normalizeIdentity(
+  input?: Partial<StanPressAiIdentity> | Record<string, unknown> | null,
+  partial = false,
+): StanPressAiIdentity {
+  const raw = (input ?? {}) as Record<string, unknown>;
+  const out = {} as StanPressAiIdentity;
+  for (const f of IDENTITY_FILES) {
+    const v = cleanIdentityText(raw[f.key] ?? raw[`${f.key}Md`] ?? raw[f.file] ?? raw[f.file.toLowerCase()]);
+    out[f.key] = v || (partial ? "" : DEFAULT_IDENTITY[f.key]);
+  }
+  return out;
+}
+
+/** knowledge-pack/SOUL.md|MEMORY.md|PERSONALITY.md convention
+ * (case-insensitive, pack root only). */
+export function identityFromPackFiles(
+  files: LocalSiteFile[],
+): Partial<StanPressAiIdentity> {
+  const out: Partial<StanPressAiIdentity> = {};
+  for (const file of files) {
+    if (file.content === undefined) continue;
+    const m = /^knowledge-pack\/(soul|memory|personality)\.md$/i.exec(file.path);
+    if (m) out[m[1]!.toLowerCase() as IdentityKey] = file.content;
+  }
+  return out;
+}
+
+export function isIdentityPackPath(path: string): boolean {
+  return /^knowledge-pack\/(soul|memory|personality)\.md$/i.test(path);
+}
+
+/** Effective developer identity: explicit settings/host fields win,
+ * then knowledge-pack files, then the editable templates. */
+export function resolveIdentity(
+  files: LocalSiteFile[],
+  options: Pick<StanPressAiOptions, "identity" | "soulMd" | "memoryMd" | "personalityMd"> = {},
+): StanPressAiIdentity {
+  const fromPack = identityFromPackFiles(files);
+  const explicit = normalizeIdentity(
+    options.identity ?? {
+      soul: options.soulMd, memory: options.memoryMd,
+      personality: options.personalityMd,
+    },
+    true,
+  );
+  const merged: Partial<StanPressAiIdentity> = {};
+  for (const f of IDENTITY_FILES) {
+    merged[f.key] = explicit[f.key] || fromPack[f.key] || "";
+  }
+  return normalizeIdentity(merged);
+}
+
 function personaOf(options: StanPressAiOptions): StanPressAiPersona {
   return sanitizePersona(
     options.persona ?? { personaName: options.personaName, personaVoice: options.personaVoice },
@@ -75,7 +192,8 @@ export function personaConfigScript(persona: StanPressAiPersona): string {
 export interface KnowledgeChunk {
   url: string;
   title: string;
-  source: "site" | "knowledge-pack";
+  source: "site" | "knowledge-pack" | "identity";
+  identityFile?: IdentityKey;
   text: string;
 }
 
@@ -84,6 +202,7 @@ export interface KnowledgeIndex {
   generator: "stanpress-ai";
   siteName: string;
   persona: StanPressAiPersona;
+  identity: StanPressAiIdentity;
   builtAt: string | null;
   chunks: KnowledgeChunk[];
 }
@@ -170,9 +289,23 @@ export function buildKnowledgeIndex(
     personaName?: string;
     personaVoice?: string;
     persona?: StanPressAiOptions["persona"];
+    identity?: Partial<StanPressAiIdentity>;
+    soulMd?: string;
+    memoryMd?: string;
+    personalityMd?: string;
   } = {},
 ): KnowledgeIndex {
+  const identity = resolveIdentity(files, options);
   const chunks: KnowledgeChunk[] = [];
+  // Identity first: highest-precedence developer layer in retrieval.
+  for (const f of IDENTITY_FILES) {
+    for (const chunk of chunkText(identity[f.key])) {
+      chunks.push({
+        url: `identity://${f.file}`, title: f.file,
+        source: "identity", identityFile: f.key, text: chunk,
+      });
+    }
+  }
   for (const file of files) {
     if (file.content === undefined) continue;
     if (file.path.startsWith(AI_ASSET_DIR) || file.path === AI_CHAT_PAGE) continue;
@@ -180,6 +313,7 @@ export function buildKnowledgeIndex(
     let title: string;
     let text: string;
     if (inPack) {
+      if (isIdentityPackPath(file.path)) continue; // identity layer above
       if (!/\.(md|txt|json|html?)$/i.test(file.path)) continue;
       title = file.path.split("/").pop() ?? file.path;
       text = packFileText(file.path, file.content);
@@ -208,6 +342,7 @@ export function buildKnowledgeIndex(
     persona: sanitizePersona(
       options.persona ?? { personaName: options.personaName, personaVoice: options.personaVoice },
     ),
+    identity,
     builtAt: options.builtAt ?? null,
     chunks,
   };
@@ -264,7 +399,7 @@ export function aiChatPageHtml(
     `<p class="spai-disclosure">${escapeHtml(aiDisclosure(persona.personaName))}</p>`,
     `<p class="spai-privacy-disclosure">${escapeHtml(aiPrivacyDisclosure(persona.personaName))}</p>`,
     ...(voice ? [voice] : []),
-    "<p>A full coding harness in your browser: import your own Knowledge Packs, edit a project workspace, verify in a sandbox, and carry learned skills between sites. Your packs and files never leave this browser.</p>",
+    "<p>A full coding harness in your browser: import your own Knowledge Packs, edit a project workspace, verify in a sandbox, carry learned skills between sites, and make the AI yours with SOUL.md, MEMORY.md, and PERSONALITY.md in the Identity tab. Your packs, files, and identity edits never leave this browser.</p>",
     "<div data-stanpress-ai-harness></div>",
     personaConfigScript(persona),
     '<script src="stanpress-ai/stanpress-ai.js" defer></script>',
@@ -310,6 +445,10 @@ export function augmentExportWithAi(
   const index = buildKnowledgeIndex(files, {
     siteName: options.siteName ?? "",
     persona,
+    identity: options.identity,
+    soulMd: options.soulMd,
+    memoryMd: options.memoryMd,
+    personalityMd: options.personalityMd,
   });
   const byPath = new Map(files.map((f) => [f.path, { ...f }]));
   byPath.set(`${AI_ASSET_DIR}stanpress-ai.js`, {
@@ -337,6 +476,21 @@ export function augmentExportWithAi(
   // GitHub Pages: bypass Jekyll so underscore folders in the site are
   // served as-is. Harmless on Cloudflare Pages / other static hosts.
   if (!byPath.has(".nojekyll")) byPath.set(".nojekyll", { path: ".nojekyll", content: "" });
+  // Identity defaults exported as editable files + JSON. Visitors
+  // override locally in the harness; their versions never leave
+  // their browser and are never harvested by this site.
+  byPath.set(`${AI_ASSET_DIR}identity.json`, {
+    path: `${AI_ASSET_DIR}identity.json`,
+    content: `${JSON.stringify({
+      version: 1, generator: "stanpress-ai", identity: index.identity,
+    }, null, 2)}\n`,
+  });
+  for (const f of IDENTITY_FILES) {
+    byPath.set(`${AI_ASSET_DIR}${f.file}`, {
+      path: `${AI_ASSET_DIR}${f.file}`,
+      content: `${index.identity[f.key]}\n`,
+    });
+  }
   byPath.set(`${AI_ASSET_DIR}knowledge.json`, {
     path: `${AI_ASSET_DIR}knowledge.json`,
     content: `${JSON.stringify(index)}\n`,

@@ -16,7 +16,7 @@ export interface SiteProfile {
   /** For local sites: where it came from (folder path / zip name), display only. */
   localSource?: string;
   /** Optional Orion-Synthexis (StanPress AI) plugin export toggle for this site. */
-  stanpressAi?: { enabled: boolean; chatPage?: boolean; widget?: boolean; personaName?: string; personaVoice?: string };
+  stanpressAi?: { enabled: boolean; chatPage?: boolean; widget?: boolean; personaName?: string; personaVoice?: string; soulMd?: string; memoryMd?: string; personalityMd?: string };
   /** Sub-directory of the repo that holds the static site, e.g. "docs". */
   path?: string;
   createdAt?: string;

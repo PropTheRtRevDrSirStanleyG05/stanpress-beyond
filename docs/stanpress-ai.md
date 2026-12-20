@@ -29,7 +29,7 @@ Orion-Synthexis footprint.
 
 1. **Coding harness page** (`ai-chat.html`, plugin 0.5.0+) — a full
    client-side coding harness: Chat / Workspace / Knowledge Packs /
-   Verify panels (see below).
+   Identity / Verify panels (see below).
    It carries a fixed disclosure — "*Orion-Synthexis is an Educational
    AI Technology developed by STANBEYOND / The Stanley Garland
    Institute.*" — also shown by the shortcode/block chat and in
@@ -70,6 +70,29 @@ The AI's knowledge is your website itself:
     same formats.
   - PDF: export/convert the text to `.txt` or `.md` first (the plugin
     does not parse PDF binaries client-side).
+- **Identity files (0.6.0)** — `SOUL.md` (who the AI is: purpose,
+  values, voice), `PERSONALITY.md` (tone/style traits), and
+  `MEMORY.md` (durable facts/preferences), like the agent files this
+  mirrors. Developer defaults, in order: plugin settings textareas /
+  StanPress Editor identity fields (with .md import + templates),
+  then `knowledge-pack/SOUL.md` / `MEMORY.md` / `PERSONALITY.md`
+  (WordPress: same names in `wp-content/stanpress-knowledge-pack/`),
+  then built-in editable templates. Export writes
+  `stanpress-ai/identity.json` plus `stanpress-ai/SOUL.md` /
+  `MEMORY.md` / `PERSONALITY.md`, and identity chunks ride at the
+  top of `knowledge.json`. In the harness **Identity tab** each
+  visitor views/edits/imports/exports their own versions and resets
+  to the site default; visitor identity outranks developer identity
+  and every pack in retrieval (citations say "Your MEMORY.md" /
+  "Site SOUL.md"), lives only in IndexedDB on their device, and is
+  never harvested. Chat "remember that …" proposes a MEMORY.md
+  update for accept/reject — never auto-harvested. Skills
+  export/import can include identity files (checkbox). Identity
+  steers voice/memory; there are **no content/safety filters** —
+  the only refusal machinery in the codebase is the self-improve
+  loop rejecting refusal demonstrations from its own learning data
+  (uncensored-only rule). Security guards (XSS escaping, citation
+  URL allowlist, zip-slip) are separate and stay.
 - The index is rebuilt on every export/push, so it never goes stale.
   Citations link back to the source page or pack file.
 
@@ -121,7 +144,7 @@ visiting never harvests them to improve this AI or to help build
 other AI.** This disclosure is fixed and non-removable (persona
 settings may rename the AI; the line stays, with the configured
 name), and it is true by construction: the engine is client-side
-only, visitor packs/chats/workspace/skills live in the visitor's
+only, visitor packs/chats/workspace/skills/identity files live in the visitor's
 browser storage (IndexedDB/OPFS), and a static site has no endpoint
 that could receive them. Learned skills leave the device only when
 the visitor explicitly exports them.

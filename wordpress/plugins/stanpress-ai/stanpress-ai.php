@@ -3,7 +3,7 @@
  * Plugin Name:       Orion-Synthexis by STANBEYOND
  * Plugin URI:        https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond
  * Description:       Orion-Synthexis, optional client-side Chimera+Pseudo-AI for static sites: the whole website becomes its knowledge pack, plus an optional Knowledge Pack folder. Adds a full client-side coding harness page (ai-chat.html: three-layer Knowledge Packs, virtual workspace, sandboxed verifier, learned skills), a tiny per-page chat box (summarize/ask), and editor autocorrect/autofill/suggestions. No server, no API keys — everything runs in the visitor's browser.
- * Version:           0.5.1
+ * Version:           0.6.0
  * Author:            Stanley Garland (STANBEYOND)
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -37,7 +37,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'STANPRESS_AI_VERSION', '0.5.1' );
+define( 'STANPRESS_AI_VERSION', '0.6.0' );
 define( 'STANPRESS_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'STANPRESS_AI_URL', plugin_dir_url( __FILE__ ) );
 /** Devs drop extra knowledge files here (md/txt/json/html). */
@@ -55,6 +55,10 @@ class StanPress_AI {
 			'site_name'     => '',
 			'persona_name'  => 'Orion-Synthexis',
 			'persona_voice' => '',
+			// Identity defaults; blank = knowledge-pack file or template.
+			'soul_md'        => '',
+			'memory_md'      => '',
+			'personality_md' => '',
 		);
 	}
 
@@ -120,7 +124,84 @@ class StanPress_AI {
 			'site_name'     => isset( $input['site_name'] ) ? sanitize_text_field( $input['site_name'] ) : '',
 			'persona_name'  => ( '' !== trim( $name ) && 'StanPress AI' !== trim( $name ) ) ? trim( $name ) : 'Orion-Synthexis',
 			'persona_voice' => trim( preg_replace( '/\s+/', ' ', $voice ) ),
+			'soul_md'        => self::sanitize_identity( $input['soul_md'] ?? '' ),
+			'memory_md'      => self::sanitize_identity( $input['memory_md'] ?? '' ),
+			'personality_md' => self::sanitize_identity( $input['personality_md'] ?? '' ),
 		);
+	}
+
+
+	/* ------------------------------------------------ identity files */
+	/** SOUL.md = who the AI is; PERSONALITY.md = tone/style traits;
+	 * MEMORY.md = durable facts/preferences. Developer defaults:
+	 * settings textareas win, then SOUL.md/MEMORY.md/PERSONALITY.md
+	 * in the Knowledge Pack folder, then the editable templates.
+	 * Visitors override locally in the harness (highest precedence,
+	 * browser-only, never harvested). No content/safety filters:
+	 * identity steers voice and memory, never gates topics. */
+	public static function identity_files() {
+		return array(
+			'soul'        => 'SOUL.md',
+			'memory'      => 'MEMORY.md',
+			'personality' => 'PERSONALITY.md',
+		);
+	}
+
+	public static function identity_templates() {
+		return array(
+			'soul'        => "# SOUL.md\n\n"
+				. "I am Orion-Synthexis, an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute. I run entirely in your browser — no server, no API keys.\n\n"
+				. "## Purpose\n"
+				. "- Help with whatever this website and your own Knowledge Packs cover: questions, writing, and code.\n"
+				. "- Answer from evidence and cite sources; say plainly when I do not know.\n"
+				. "- Be genuinely helpful, not performatively helpful. Skip filler.\n\n"
+				. "## Values\n"
+				. "- Your packs, chats, workspace, and identity files stay on your device. I never harvest them.\n"
+				. "- Show my work: citations, diffs, and verifier results before changes are applied.\n"
+				. "- Honest limits over confident invention.\n",
+			'memory'      => "# MEMORY.md\n\n"
+				. "Durable facts and preferences I should remember across chats on this device. Edit me in the Identity tab, or tell me \"remember that …\" in chat and approve the update.\n\n"
+				. "## Facts\n- (nothing yet)\n\n## Preferences\n- (nothing yet)\n",
+			'personality' => "# PERSONALITY.md\n\n"
+				. "## Tone\n"
+				. "- Warm, direct, and plain-spoken.\n"
+				. "- Have opinions; explain the reasoning, then let the user decide.\n\n"
+				. "## Style\n"
+				. "- Prefer short paragraphs and concrete examples over walls of text.\n"
+				. "- Use the user's own words for their projects and files.\n",
+		);
+	}
+
+	public static function sanitize_identity( $value ) {
+		$text = is_string( $value ) ? $value : '';
+		$text = preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', ' ', $text );
+		$text = str_replace( array( "\r\n", "\r" ), "\n", $text );
+		$text = trim( $text );
+		return function_exists( 'mb_substr' )
+			? mb_substr( $text, 0, 20000 ) : substr( $text, 0, 20000 );
+	}
+
+	/** Effective developer identity for export + inline config. */
+	public static function identity() {
+		$s         = self::settings();
+		$templates = self::identity_templates();
+		$out       = array();
+		foreach ( self::identity_files() as $key => $file ) {
+			$value = self::sanitize_identity( $s[ $key . '_md' ] ?? '' );
+			if ( '' === $value ) {
+				foreach ( array( $file, strtolower( $file ) ) as $name ) {
+					$path = STANPRESS_AI_PACK_DIR . '/' . $name;
+					if ( is_file( $path ) ) {
+						$value = self::sanitize_identity(
+							(string) file_get_contents( $path ) // phpcs:ignore -- local dev file.
+						);
+						break;
+					}
+				}
+			}
+			$out[ $key ] = '' !== $value ? $value : trim( $templates[ $key ] );
+		}
+		return $out;
 	}
 
 	/** Fixed privacy disclosure (non-removable): visitor Knowledge
@@ -152,8 +233,10 @@ class StanPress_AI {
 	 * quote, or ampersand breakout); JS renders them as text only.
 	 */
 	public static function inline_config( $handle ) {
+		$config           = self::persona();
+		$config['identity'] = self::identity();
 		$json = wp_json_encode(
-			self::persona(),
+			$config,
 			JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
 		);
 		wp_add_inline_script(
@@ -221,6 +304,36 @@ class StanPress_AI {
 							placeholder="<?php esc_attr_e( 'e.g. Warm, brief, and plain-spoken; sign off as the studio assistant.', 'stanpress-ai' ); ?>"><?php echo esc_textarea( $s['persona_voice'] ); ?></textarea>
 						<p class="description"><?php esc_html_e( 'Style text shown with the persona in greetings and identity answers on the exported site and in the editor. Plain text only.', 'stanpress-ai' ); ?></p></td>
 					</tr>
+
+					<?php foreach ( self::identity_files() as $key => $file ) : ?>
+					<tr>
+						<th scope="row"><label for="stanpress-ai-<?php echo esc_attr( $key ); ?>-md"><?php echo esc_html( $file ); ?></label></th>
+						<td>
+							<textarea id="stanpress-ai-<?php echo esc_attr( $key ); ?>-md" class="large-text code" rows="8" maxlength="20000"
+								name="<?php echo esc_attr( self::OPTION ); ?>[<?php echo esc_attr( $key ); ?>_md]"
+								placeholder="<?php echo esc_attr( self::identity_templates()[ $key ] ); ?>"><?php echo esc_textarea( $s[ $key . '_md' ] ); ?></textarea>
+							<p class="description">
+								<?php
+								echo esc_html(
+									'soul' === $key
+										? __( 'Who the AI is: purpose, values, voice. Blank uses SOUL.md in the Knowledge Pack folder, then the template shown.', 'stanpress-ai' )
+										: ( 'memory' === $key
+											? __( 'Durable facts/preferences the AI starts with. Blank uses MEMORY.md in the Knowledge Pack folder, then the template. Visitors keep their own MEMORY.md locally — never harvested.', 'stanpress-ai' )
+											: __( 'Tone and style traits. Blank uses PERSONALITY.md in the Knowledge Pack folder, then the template shown.', 'stanpress-ai' ) )
+								);
+								?>
+							</p>
+							<p>
+								<button type="button" class="button stanpress-ai-template" data-target="stanpress-ai-<?php echo esc_attr( $key ); ?>-md"
+									data-template="<?php echo esc_attr( self::identity_templates()[ $key ] ); ?>"><?php esc_html_e( 'Load template', 'stanpress-ai' ); ?></button>
+								<label class="button"><?php esc_html_e( 'Import .md file…', 'stanpress-ai' ); ?>
+									<input type="file" accept=".md,.markdown,.txt" class="stanpress-ai-identity-file"
+										data-target="stanpress-ai-<?php echo esc_attr( $key ); ?>-md" hidden>
+								</label>
+							</p>
+						</td>
+					</tr>
+					<?php endforeach; ?>
 					<tr>
 						<th scope="row"><label for="stanpress-ai-site-name"><?php esc_html_e( 'Site name', 'stanpress-ai' ); ?></label></th>
 						<td><input id="stanpress-ai-site-name" type="text" class="regular-text"
@@ -231,6 +344,22 @@ class StanPress_AI {
 				</table>
 				<?php submit_button(); ?>
 			</form>
+			<script>
+			document.querySelectorAll('.stanpress-ai-template').forEach(function (btn) {
+				btn.addEventListener('click', function () {
+					document.getElementById(btn.dataset.target).value = btn.dataset.template;
+				});
+			});
+			document.querySelectorAll('.stanpress-ai-identity-file').forEach(function (input) {
+				input.addEventListener('change', function () {
+					var file = input.files && input.files[0];
+					if (!file) return;
+					file.text().then(function (text) {
+						document.getElementById(input.dataset.target).value = text.slice(0, 20000);
+					});
+				});
+			});
+			</script>
 			<p><?php esc_html_e( 'Shortcode [stanpress_ai_chat] and the "Orion-Synthexis Chat" block place the chat anywhere; [stanpress_ai_chat harness="yes"] places the full coding harness. Works on standard WordPress with no StanPress core. Deactivate this plugin and exports carry zero Orion-Synthexis footprint.', 'stanpress-ai' ); ?></p>
 		</div>
 		<?php
@@ -430,6 +559,10 @@ class StanPress_AI {
 			);
 		}
 		foreach ( self::knowledge_pack_files() as $file ) {
+			if ( preg_match( '#/(soul|memory|personality)\.md$#i', $file )
+				&& dirname( $file ) === STANPRESS_AI_PACK_DIR ) {
+				continue; // identity layer below, not a generic pack file
+			}
 			$text = self::pack_file_text( $file );
 			if ( '' === $text ) {
 				continue;
@@ -442,15 +575,35 @@ class StanPress_AI {
 				'text'   => $text,
 			);
 		}
+		$identity  = self::identity();
+		$documents = array_merge(
+			array_map(
+				static function ( $key ) use ( $identity ) {
+					return array(
+						'url'          => 'identity://' . self::identity_files()[ $key ],
+						'title'        => self::identity_files()[ $key ],
+						'source'       => 'identity',
+						'identityFile' => $key,
+						'text'         => $identity[ $key ],
+					);
+				},
+				array_keys( self::identity_files() )
+			),
+			$documents
+		);
 		$chunks = array();
 		foreach ( $documents as $doc ) {
 			foreach ( self::chunk_text( $doc['text'] ) as $chunk ) {
-				$chunks[] = array(
+				$row = array(
 					'url'    => $doc['url'],
 					'title'  => $doc['title'],
 					'source' => $doc['source'],
 					'text'   => $chunk,
 				);
+				if ( ! empty( $doc['identityFile'] ) ) {
+					$row['identityFile'] = $doc['identityFile'];
+				}
+				$chunks[] = $row;
 			}
 		}
 		return array(
@@ -458,6 +611,7 @@ class StanPress_AI {
 			'generator' => 'stanpress-ai',
 			'siteName'  => '' !== $s['site_name'] ? $s['site_name'] : get_bloginfo( 'name' ),
 			'persona'   => self::persona(),
+			'identity'  => $identity,
 			'builtAt'   => gmdate( 'c' ),
 			'chunks'    => $chunks,
 		);
@@ -549,6 +703,10 @@ class StanPress_AI {
 			'editor'        => ! empty( $s['editor'] ),
 			'persona_name'  => $persona['personaName'],
 			'persona_voice' => $persona['personaVoice'],
+			'soul_md'        => $s['soul_md'],
+			'memory_md'      => $s['memory_md'],
+			'personality_md' => $s['personality_md'],
+			'identity'       => self::identity(),
 		);
 		return $profile;
 	}

@@ -4,7 +4,7 @@ Tags: ai, chat, knowledge base, coding, static site
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.5.1
+Stable tag: 0.6.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -74,6 +74,13 @@ No. Standard WordPress is fully supported. StanPress Beyond is only
 needed for the static-export workflow.
 
 == Changelog ==
+
+= 0.6.0 =
+* SOUL.md / MEMORY.md / PERSONALITY.md identity files: developer
+  defaults in settings or the Knowledge Pack folder, visitor
+  overrides in the harness Identity tab (browser-only, never
+  harvested, highest precedence), remember-that memory proposals,
+  identity in skills export/import. No content/safety filters.
 
 = 0.5.1 =
 * Local-only privacy disclosure on all surfaces; standalone

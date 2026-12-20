@@ -72,6 +72,164 @@
 			'this AI or to help build other AI.';
 	}
 
+
+	/* ------------------------------------------------ identity files */
+	/* SOUL.md / MEMORY.md / PERSONALITY.md, like the agent files this
+	 * design mirrors: SOUL = who the AI is (values, voice, purpose),
+	 * PERSONALITY = tone/style traits, MEMORY = durable facts and
+	 * preferences. The website developer sets site defaults (plugin
+	 * settings, host Editor fields, or knowledge-pack/SOUL.md etc.);
+	 * in the harness each visitor may override them locally — visitor
+	 * versions outrank developer versions and are never harvested
+	 * (see privacyDisclosure). There are no content/safety filters
+	 * anywhere in this engine: identity files steer voice and memory,
+	 * they never gate topics. */
+	var IDENTITY_FILES = [
+		{ key: 'soul', file: 'SOUL.md', label: 'Soul' },
+		{ key: 'memory', file: 'MEMORY.md', label: 'Memory' },
+		{ key: 'personality', file: 'PERSONALITY.md', label: 'Personality' },
+	];
+	var IDENTITY_CAP = 20000;
+	var DEFAULT_IDENTITY = {
+		soul: '# SOUL.md\n\n' +
+			'I am Orion-Synthexis, an Educational AI Technology developed by ' +
+			'STANBEYOND / The Stanley Garland Institute. I run entirely in ' +
+			'your browser — no server, no API keys.\n\n' +
+			'## Purpose\n' +
+			'- Help with whatever this website and your own Knowledge Packs cover: questions, writing, and code.\n' +
+			'- Answer from evidence and cite sources; say plainly when I do not know.\n' +
+			'- Be genuinely helpful, not performatively helpful. Skip filler.\n\n' +
+			'## Values\n' +
+			'- Your packs, chats, workspace, and identity files stay on your device. I never harvest them.\n' +
+			'- Show my work: citations, diffs, and verifier results before changes are applied.\n' +
+			'- Honest limits over confident invention.\n',
+		memory: '# MEMORY.md\n\n' +
+			'Durable facts and preferences I should remember across chats ' +
+			'on this device. Edit me in the Identity tab, or tell me ' +
+			'"remember that …" in chat and approve the update.\n\n' +
+			'## Facts\n' +
+			'- (nothing yet)\n\n' +
+			'## Preferences\n' +
+			'- (nothing yet)\n',
+		personality: '# PERSONALITY.md\n\n' +
+			'## Tone\n' +
+			'- Warm, direct, and plain-spoken.\n' +
+			'- Have opinions; explain the reasoning, then let the user decide.\n\n' +
+			'## Style\n' +
+			'- Prefer short paragraphs and concrete examples over walls of text.\n' +
+			'- Use the user\'s own words for their projects and files.\n',
+	};
+	function cleanIdentityText(v) {
+		return String(v == null ? '' : v)
+			.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
+			.replace(/\r\n?/g, '\n').trim().slice(0, IDENTITY_CAP);
+	}
+	/** Normalize any identity input shape ({soul,memory,personality},
+	 * {soulMd,...}, {'SOUL.md':...}) to {soul,memory,personality};
+	 * missing/blank files fall back to the editable templates unless
+	 * options.partial keeps blanks (visitor overrides). */
+	function normalizeIdentity(input, options) {
+		options = options || {};
+		var raw = input && typeof input === 'object' ? input : {};
+		var out = {};
+		IDENTITY_FILES.forEach(function (f) {
+			var v = raw[f.key];
+			if (v == null) v = raw[f.key + 'Md'];
+			if (v == null) v = raw[f.file];
+			if (v == null) v = raw[f.file.toLowerCase()];
+			v = cleanIdentityText(v);
+			out[f.key] = v || (options.partial ? '' : DEFAULT_IDENTITY[f.key]);
+		});
+		return out;
+	}
+	function identityFrom(options, kb) {
+		if (options && options.identity) return normalizeIdentity(options.identity);
+		if (global.STANPRESS_AI_CONFIG && global.STANPRESS_AI_CONFIG.identity)
+			return normalizeIdentity(global.STANPRESS_AI_CONFIG.identity);
+		if (kb && kb.index && kb.index.identity)
+			return normalizeIdentity(kb.index.identity);
+		if (global.STANPRESS_AI_KNOWLEDGE && global.STANPRESS_AI_KNOWLEDGE.identity)
+			return normalizeIdentity(global.STANPRESS_AI_KNOWLEDGE.identity);
+		return normalizeIdentity(null);
+	}
+	/** Meaningful lines of an identity file (no headings/placeholders). */
+	function identityLines(text) {
+		return String(text || '').split('\n').map(function (l) {
+			return l.replace(/^[-*+]\s+/, '').trim();
+		}).filter(function (l) {
+			return l && !/^#/.test(l) && !/^\(nothing yet\)$/i.test(l);
+		});
+	}
+	/** Identity questions answered from SOUL/PERSONALITY/MEMORY plus
+	 * the fixed disclosures. Returns null for non-identity questions. */
+	function identityAnswer(question, persona, identity) {
+		var q = norm(question);
+		var id = normalizeIdentity(identity);
+		var name = (persona && persona.personaName) || 'Orion-Synthexis';
+		var disclosure = name + ' is an Educational AI Technology developed by ' +
+			'STANBEYOND / The Stanley Garland Institute. ' + privacyDisclosure(name);
+		var cite = function (key) {
+			var f = IDENTITY_FILES.filter(function (x) { return x.key === key; })[0];
+			return [{ url: 'identity://' + f.file, title: f.file, source: 'identity',
+				layer: 'identity', layerLabel: f.file, identityFile: key }];
+		};
+		if (/\b(your soul|soul\.md|who are you|what are you|about yourself|your values|your purpose)\b/.test(q)) {
+			var soul = identityLines(id.soul).slice(0, 6).join(' ');
+			return { answered: true, mechanism: 'identity-soul', confidence: 0.95,
+				text: soul + ' ' + disclosure, citations: cite('soul') };
+		}
+		if (/\b(your personality|personality\.md|your tone|your style|how do you talk)\b/.test(q)) {
+			var pers = identityLines(id.personality).slice(0, 6).join(' ');
+			return { answered: true, mechanism: 'identity-personality', confidence: 0.95,
+				text: pers, citations: cite('personality') };
+		}
+		if (/\b(what do you remember|your memory|memory\.md|remember about me|what have you learned about me)\b/.test(q)) {
+			var mem = identityLines(id.memory).filter(function (l) {
+				return !/^Durable facts/.test(l);
+			});
+			return { answered: true, mechanism: 'identity-memory', confidence: 0.95,
+				text: mem.length ? 'From MEMORY.md: ' + mem.slice(0, 8).join(' ')
+					: 'MEMORY.md is empty so far. Tell me "remember that …" and ' +
+						'approve the update, or edit MEMORY.md in the Identity tab. ' +
+						'It stays on your device and is never harvested.',
+				citations: cite('memory') };
+		}
+		return null;
+	}
+	/** Mechanical PERSONALITY application: brief/short keeps answers
+	 * tight; "sign off as X" appends the sign-off. Everything else in
+	 * PERSONALITY.md steers via retrieval + identity answers. */
+	function applyPersonality(text, identity) {
+		var out = String(text || '');
+		var pers = identityLines(normalizeIdentity(identity).personality).join(' ');
+		if (/\b(brief|short|concise|terse)\b/i.test(pers)) {
+			var sentences = splitSentences(out);
+			if (sentences.length > 2) out = sentences.slice(0, 2).join(' ');
+		}
+		var sign = /sign off as ([^.;\n]+)/i.exec(pers);
+		if (sign && out.indexOf(sign[1].trim()) === -1) {
+			out += '\n— ' + sign[1].trim();
+		}
+		return out;
+	}
+	/** "remember that X" -> proposed MEMORY.md line (accept/reject in
+	 * the UI; never auto-harvested). Null when not a memory request. */
+	function memoryProposal(question) {
+		var m = /^\s*(?:please\s+)?remember(?:\s+that|\s*:)?\s+(.+?)\s*$/i
+			.exec(String(question || ''));
+		if (!m || m[1].length < 3) return null;
+		return m[1].replace(/\s+/g, ' ').trim().slice(0, 500);
+	}
+	function appendMemory(memoryText, fact, dateIso) {
+		var base = cleanIdentityText(memoryText) || DEFAULT_IDENTITY.memory;
+		var day = String(dateIso || new Date().toISOString()).slice(0, 10);
+		var line = '- ' + fact + ' (' + day + ')';
+		if (base.indexOf(fact) !== -1) return base;
+		base = base.replace(/^- \(nothing yet\)$/m, line);
+		if (base.indexOf(line) === -1) base += '\n' + line + '\n';
+		return base.slice(0, IDENTITY_CAP);
+	}
+
 	/* ---------------------------------------------------------- text */
 
 	function norm(q) {
@@ -394,6 +552,7 @@
 			generator: 'stanpress-ai',
 			siteName: options.siteName || '',
 			persona: normalizePersona(options.persona || options),
+			identity: normalizeIdentity(options.identity),
 			builtAt: options.builtAt || null,
 			chunks: chunks,
 		};
@@ -403,7 +562,27 @@
 		this.index = index || { version: INDEX_VERSION, chunks: [] };
 		this.persona = personaFrom(
 			persona ? { persona: persona } : null, { index: this.index });
-		this.chunks = this.index.chunks || [];
+		this.identity = identityFrom(
+			persona && persona.identity ? { identity: persona.identity } : null,
+			{ index: this.index });
+		this.chunks = (this.index.chunks || []).slice();
+		/* Identity chunks ride at the top of the corpus so MEMORY
+		 * facts and SOUL/PERSONALITY lines are retrievable; skip any
+		 * file the index already carries (export/PHP add them). */
+		var haveIdentity = {};
+		this.chunks.forEach(function (c) {
+			if (c.source === 'identity' && c.identityFile) haveIdentity[c.identityFile] = true;
+		});
+		var self0 = this;
+		IDENTITY_FILES.forEach(function (f) {
+			if (haveIdentity[f.key]) return;
+			chunkText(self0.identity[f.key]).forEach(function (text) {
+				self0.chunks.unshift({
+					url: 'identity://' + f.file, title: f.file,
+					source: 'identity', identityFile: f.key, text: text,
+				});
+			});
+		});
 		this.bm25 = new Bm25();
 		var self = this;
 		this.chunks.forEach(function (c) { self.bm25.add(c.title + ' ' + c.text); });
@@ -517,6 +696,9 @@
 
 	KnowledgeBase.prototype.answer = function (question, options) {
 		options = options || {};
+		var idAns = identityAnswer(question, this.persona,
+			options.identity || this.identity);
+		if (idAns) { this.brain.process(question, true); return idAns; }
 		// Reasoning module (lazy): math/symbolic payloads first.
 		if (global.StanPressAIReason && global.StanPressAIReason.answer) {
 			var reasoned = global.StanPressAIReason.answer(question, this);
@@ -617,7 +799,8 @@
 			: 0;
 		return {
 			answered: true,
-			text: picked.slice(0, 3).join(' '),
+			text: applyPersonality(picked.slice(0, 3).join(' '),
+				options.identity || this.identity),
 			citations: citations.slice(0, 4),
 			confidence: Math.min(1, 0.35 + coverage * 0.65),
 		};
@@ -2164,6 +2347,9 @@
 			'website. I answer from the site\'s own knowledge pack, entirely ' +
 			'in your browser — nothing is sent anywhere.' +
 			(persona.personaVoice ? ' Voice: ' + persona.personaVoice : '');
+		var soulLine = kb && kb.identity
+			? identityLines(kb.identity.soul)[0] : '';
+		if (soulLine && !options.greeting) greeting += ' ' + soulLine;
 		log.appendChild(el('div', 'spai-msg spai-bot', greeting));
 		var form = el('form', 'spai-form');
 		var input = el('input', 'spai-input');
@@ -2350,7 +2536,7 @@
 	}
 
 	var api = {
-		version: '0.5.1',
+		version: '0.6.0',
 		INDEX_VERSION: INDEX_VERSION,
 		norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 		splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,
@@ -2369,6 +2555,11 @@
 		trainTree: trainTree, classifyByCompression: classifyByCompression,
 		extractiveQa: extractiveQa, ensureReasonModule: ensureReasonModule, ensureModules: ensureModules,
 		normalizePersona: normalizePersona, personaFrom: personaFrom,
+		IDENTITY_FILES: IDENTITY_FILES, DEFAULT_IDENTITY: DEFAULT_IDENTITY,
+		normalizeIdentity: normalizeIdentity, identityFrom: identityFrom,
+		identityLines: identityLines, identityAnswer: identityAnswer,
+		applyPersonality: applyPersonality, memoryProposal: memoryProposal,
+		appendMemory: appendMemory,
 		/* browser seams (full-scale adapters, caller-configured URLs) */
 		SEAM_LIMITS: SEAM_LIMITS, inputToBlob: inputToBlob,
 		decodeImageBlob: decodeImageBlob, decodeImageFile: decodeImageBlob,

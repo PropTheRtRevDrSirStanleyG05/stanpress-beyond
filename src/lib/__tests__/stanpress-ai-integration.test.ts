@@ -43,7 +43,8 @@ describe("static-host export compliance", () => {
 
   it("no server code, no absolute paths, case-sensitive lowercase asset paths", () => {
     for (const p of paths.filter((x) => x.startsWith("stanpress-ai/"))) {
-      expect(p).toMatch(/^stanpress-ai\/[a-z0-9.-]+$/);
+      // Identity files keep their canonical uppercase names (SOUL.md…).
+      expect(p).toMatch(/^stanpress-ai\/([a-z0-9.-]+|SOUL\.md|MEMORY\.md|PERSONALITY\.md)$/);
       expect(p).not.toMatch(/\.(php|py|rb|pl|cgi)$/);
     }
   });
