@@ -136,8 +136,12 @@ Cargo, and GitHub Actions weekly.
 
 ## Quick start (users)
 
-1. Download the build for your platform from the GitHub release
-   (releases are drafted first and published after review).
+1. Download the build for your platform from the
+   [v0.1.0 GitHub release](https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond/releases/tag/v0.1.0):
+   Windows `StanPress.Beyond_0.1.0_x64-setup.exe` (79.1 MiB),
+   Android `app-universal-release.apk` (244.6 MiB, signed),
+   Linux `StanPress.Beyond_0.1.0_amd64.deb` (121.1 MiB) or
+   `StanPress.Beyond_0.1.0_amd64.AppImage` (192.3 MiB).
 2. Sign in to GitHub with Device Flow (or paste a fine-grained PAT) —
    step-by-step in [docs/setup.md](docs/setup.md).
 3. Pick a static-site repository, edit in Gutenberg, push.
@@ -240,8 +244,11 @@ imply endorsement.
 
 ## Status
 
-Pre-release — **no tagged release yet**. Gaps are being ironed out
-before any release is made.
+**v0.1.0 released 2026-12-20** —
+https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond/releases/tag/v0.1.0
+(tag-triggered Release run #12 SUCCESS, all jobs; Windows .exe,
+signed Android .apk, Linux .deb + AppImage attached and verified,
+sizes/SHA-256 in [docs/release-checklist.md](docs/release-checklist.md)).
 
 Verified so far (2026-12-18):
 
@@ -274,7 +281,7 @@ Verified so far (2026-12-18):
       byte-identical, traversal rejected, vitest 138/138)
 - [ ] Live GitHub pull/edit/push and Internet Archive
       login/upload/hotlink round-trips with a real account
-- [ ] Android release-signing keystore secret (debug APK meanwhile)
+- [x] Android release-signing keystore secret (signed release APK in v0.1.0)
 - [x] Live bundled-Playground offline boot proof in Chromium
       (`scripts/qa-webview.mjs` PASS 2026-12-18: host UI + bundled
       remote.html on 127.0.0.1:5400, external requests blocked,
@@ -282,7 +289,7 @@ Verified so far (2026-12-18):
       official-Website-Editor dashboard widget, native screen;
       evidence in `qa/webview/evidence.json`)
 - [ ] Android WebView device check (install debug APK, open Editor)
-- [ ] First tagged release (only after the above)
+- [x] First tagged release (v0.1.0, 2026-12-20)
 
 ## Contributing
 

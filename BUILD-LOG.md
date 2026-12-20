@@ -646,3 +646,24 @@
   artifact 149,479,888 B (signed release APK, vs ~355 MB debug).
   Playground bundle 119,008,311 B. Platform artifacts expire
   2027-01-19. Signed-APK proof complete. No tag/release.
+
+- 2026-12-20 — **v0.1.0 PUBLISHED** (Stanley's go-ahead): tag v0.1.0 on
+  8fd5852, release published 2026-12-20T08:01:12Z,
+  https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond/releases/tag/v0.1.0
+  Tag-triggered Release run #12 (50599419892) **SUCCESS, all jobs**
+  (34m 0s): Stage Playground bundle, Desktop Linux (deb+AppImage),
+  Desktop Windows (NSIS installer), Android (APK). The APK attached to
+  the published release at 08:35:02Z; the desktop packages initially
+  landed on the workflow's draft release and were consolidated onto
+  the published release by the one-off "Consolidate v0.1.0 release
+  assets" run #1 (50603352638, SUCCESS, 49s, temporary workflow added
+  740244d and removed 62d6ac9), attaching at 08:43:53–08:44:06Z.
+  Verified 2026-12-20 ~00:45 PST via GitHub API — all four packages
+  attached, state `uploaded`, plus auto-generated source archives:
+
+  | Asset | Size | SHA-256 (GitHub digest) |
+  |---|---|---|
+| `StanPress.Beyond_0.1.0_x64-setup.exe` | 82,994,610 B (79.1 MiB) | `sha256:0470dc668796bafc6262b9388fd24f69841adf21dd63db049a7cbe5fd87e8398` |
+| `app-universal-release.apk` | 256,514,206 B (244.6 MiB) | `sha256:dd80352a711cac830714a6e77217a8ddd76fa1505aebba3f85a7b5917b418bfc` |
+| `StanPress.Beyond_0.1.0_amd64.deb` | 127,013,604 B (121.1 MiB) | `sha256:2d4f0d00a139719e0519bcbcc1caf02dea304f24f6a2a0a636c873de0aaf066e` |
+| `StanPress.Beyond_0.1.0_amd64.AppImage` | 201,681,400 B (192.3 MiB) | `sha256:d264480e666edf9d74df82eaa0e0c625b6f261145a3ca8952b8969346567a5fd` |

@@ -1,6 +1,6 @@
-# StanPress Beyond — first-release checklist (prep only, no tag yet)
+# StanPress Beyond — first-release checklist (v0.1.0 published 2026-12-20)
 
-Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import/export done. Release artifacts run #7 SUCCESS (all four: .EXE/.APK/.Deb/AppImage). Android keystore secrets set 2026-12-19; run #8 (50550184637) desktop/bundle SUCCESS, Android Build APK FAILED: injected signing block used java.util.Properties()/java.io.FileInputStream, unresolved in Kotlin DSL (`java` = JavaPluginExtension). Fixed in scripts/patch-android-signing.py (import + Properties().apply/inputStream, self-repairing, simulation-validated); run #9/#10 still failed (PKCS12 key password must equal store password); fixed, and run #11 (50564597131, a4fcc80) SUCCESS all jobs with signed release APK (android-apk 149,479,888 B, no debug warning) + .EXE/.Deb/AppImage. **Do not tag/release until Stanley says gaps are ironed out.**
+Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import/export done. Release artifacts run #7 SUCCESS (all four: .EXE/.APK/.Deb/AppImage). Android keystore secrets set 2026-12-19; run #8 (50550184637) desktop/bundle SUCCESS, Android Build APK FAILED: injected signing block used java.util.Properties()/java.io.FileInputStream, unresolved in Kotlin DSL (`java` = JavaPluginExtension). Fixed in scripts/patch-android-signing.py (import + Properties().apply/inputStream, self-repairing, simulation-validated); run #9/#10 still failed (PKCS12 key password must equal store password); fixed, and run #11 (50564597131, a4fcc80) SUCCESS all jobs with signed release APK (android-apk 149,479,888 B, no debug warning) + .EXE/.Deb/AppImage. **Stanley gave the go-ahead and v0.1.0 was tagged/released 2026-12-20 (see verified assets below).**
 
 ## Version proposal
 - App: **0.1.0** (already consistent: package.json, tauri.conf.json, Cargo.toml, core VERSION). Plugin Orion-Synthexis: 0.4.1.
@@ -53,3 +53,20 @@ Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import
 
 ## Listing copy draft
 **StanPress Beyond by STANBEYOND** — Edit your static website visually with WordPress/Gutenberg, entirely on your device. Open a local folder or .zip with no account, or connect GitHub and publish with a reviewed, atomic push. Host big media free on the Internet Archive and hotlink it. Optionally add Orion-Synthexis, an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute, so your free static site has its own client-side AI chat. No live WordPress site is touched; no server to pay for. GPLv2+.
+
+## v0.1.0 release — verified 2026-12-20
+- [x] Tag v0.1.0 on 8fd5852; release published 2026-12-20T08:01:12Z:
+  https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond/releases/tag/v0.1.0
+- [x] Tag-triggered Release run #12 (50599419892) SUCCESS, all jobs
+  (Stage Playground bundle, Linux deb+AppImage, Windows NSIS, Android APK; 34m 0s).
+- [x] All four required packages attached to the published release
+  (APK 08:35:02Z; desktop packages consolidated from the workflow draft
+  by one-off run 50603352638 SUCCESS, attached 08:43:53–08:44:06Z),
+  verified via GitHub API, state `uploaded`:
+
+| Asset | Size | SHA-256 (GitHub digest) |
+|---|---|---|
+| `StanPress.Beyond_0.1.0_x64-setup.exe` | 82,994,610 B (79.1 MiB) | `sha256:0470dc668796bafc6262b9388fd24f69841adf21dd63db049a7cbe5fd87e8398` |
+| `app-universal-release.apk` | 256,514,206 B (244.6 MiB) | `sha256:dd80352a711cac830714a6e77217a8ddd76fa1505aebba3f85a7b5917b418bfc` |
+| `StanPress.Beyond_0.1.0_amd64.deb` | 127,013,604 B (121.1 MiB) | `sha256:2d4f0d00a139719e0519bcbcc1caf02dea304f24f6a2a0a636c873de0aaf066e` |
+| `StanPress.Beyond_0.1.0_amd64.AppImage` | 201,681,400 B (192.3 MiB) | `sha256:d264480e666edf9d74df82eaa0e0c625b6f261145a3ca8952b8969346567a5fd` |
