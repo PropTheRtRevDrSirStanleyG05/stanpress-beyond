@@ -518,6 +518,15 @@ export interface ValidatePatResult {
 const seg = (s: string) => encodeURIComponent(s);
 const pathSegs = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 
+/** Full repo scope: required so private site repos are visible/publishable.
+ *  GitHub's consent screen therefore asks for private-repository access. */
+export const GITHUB_OAUTH_SCOPE = "repo";
+export function hasPrivateRepoScope(scopes: string[] | null | undefined): boolean {
+  return Boolean(scopes?.includes("repo"));
+}
+export const INSUFFICIENT_SCOPE_MESSAGE =
+  "Your GitHub sign-in does not include private-repository access, so private repos are hidden. Disconnect and sign in again, approving private-repository access, to see them.";
+
 export class GitHubClient {
   private token?: string;
   private fetchFn: FetchFn;
@@ -743,7 +752,7 @@ export class GitHubClient {
   // ---- OAuth Device Flow. Callers pass resolveGithubClientId(settings)
   // (user override or the built-in public default above); an explicitly
   // empty client_id is still refused rather than silently substituted.
-  async requestDeviceCode(clientId: string, scope = "repo", opts: GitHubRequestOptions = {}): Promise<DeviceCodeResponse> {
+  async requestDeviceCode(clientId: string, scope = GITHUB_OAUTH_SCOPE, opts: GitHubRequestOptions = {}): Promise<DeviceCodeResponse> {
     if (!clientId) throw new GitHubError("A GitHub OAuth client_id must be configured first.", undefined, "no_client_id");
     const { json: j, status, ok } = await this.oauthPost("/login/device/code", { client_id: clientId, scope }, opts);
     if (!ok || !j.device_code)
@@ -831,6 +840,26 @@ export class GitHubClient {
   async getMe(opts: GitHubRequestOptions = {}): Promise<GitHubUser> {
     return (await this.getMeWithMeta(opts)).user;
   }
+  /** Granted OAuth scopes (x-oauth-scopes), or null if GitHub omits them. */
+  async getTokenScopes(opts: GitHubRequestOptions = {}): Promise<string[] | null> {
+    const { headers } = await this.getMeWithMeta(opts);
+    const h = headers.get("x-oauth-scopes");
+    return h === null ? null : h.split(",").map((x) => x.trim()).filter(Boolean);
+  }
+  /** Fetch one repo (manual owner/repo validation; 404 also means a
+   *  private repo the token cannot see). */
+  async getRepo(owner: string, repo: string, opts: GitHubRequestOptions = {}): Promise<RepoSummary> {
+    const r = await this.request<Record<string, unknown>>(`/repos/${seg(owner)}/${seg(repo)}`, {}, opts);
+    return {
+      id: Number(r.id), name: String(r.name), fullName: String(r.full_name),
+      owner: String((r.owner as { login?: string } | undefined)?.login ?? owner),
+      private: Boolean(r.private), defaultBranch: String(r.default_branch ?? "main"),
+      description: (r.description as string | null) ?? null,
+      htmlUrl: r.html_url as string | undefined,
+      updatedAt: r.updated_at as string | undefined,
+      language: (r.language as string | null) ?? null,
+    };
+  }
   /** Validate a PAT and report what kind it is. Keeps the token on success
    *  (like validatePat), restores the previous token on failure. */
   async validatePatDetailed(pat: string, opts: GitHubRequestOptions = {}): Promise<ValidatePatResult> {
@@ -869,9 +898,11 @@ export class GitHubClient {
   async listRepos(opts: { perPage?: number; maxPages?: number } & GitHubRequestOptions = {}): Promise<RepoSummary[]> {
     const perPage = Math.min(100, opts.perPage ?? 100);
     const out: RepoSummary[] = [];
-    for (let page = 1; page <= (opts.maxPages ?? 20); page++) {
+    for (let page = 1; page <= (opts.maxPages ?? 100); page++) {
       const rows = await this.request<Array<Record<string, unknown>>>(
-        `/user/repos?per_page=${perPage}&page=${page}&sort=updated&affiliation=owner,collaborator,organization_member`,
+        // visibility=all is explicit: private repos must be listed too.
+        // (type=all would 422 alongside visibility/affiliation.)
+        `/user/repos?per_page=${perPage}&page=${page}&sort=updated&visibility=all&affiliation=owner,collaborator,organization_member`,
         {}, opts);
       for (const r of rows) out.push({
         id: Number(r.id), name: String(r.name), fullName: String(r.full_name),
@@ -884,7 +915,7 @@ export class GitHubClient {
       });
       if (rows.length < perPage) break;
     }
-    return out;
+    return [...new Map(out.map((r) => [r.fullName.toLowerCase(), r])).values()];
   }
 
   async listBranches(owner: string, repo: string,

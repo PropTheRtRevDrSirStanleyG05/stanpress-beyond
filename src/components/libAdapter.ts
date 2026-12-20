@@ -1039,7 +1039,7 @@ export const githubAdapter = {
       case 'authorized':
         onState?.(token ? 'authorized' : 'error');
         return token
-          ? { status: 'authorized', token }
+          ? { status: 'authorized', token, scope: str(pick(raw, 'scope')) || undefined }
           : { status: 'error', message: 'GitHub authorized but returned no token.' };
       case 'slow_down':
         return { status: 'pending', slowDown: true };
@@ -1051,7 +1051,7 @@ export const githubAdapter = {
         return { status: 'error', message: 'Sign-in was denied on GitHub.' };
       default:
         if (token) onState?.('authorized');
-        return token ? { status: 'authorized', token } : { status: 'pending' };
+        return token ? { status: 'authorized', token, scope: str(pick(raw, 'scope')) || undefined } : { status: 'pending' };
     }
   },
 
@@ -1119,6 +1119,23 @@ export const githubAdapter = {
     const raw = await client?.listRepos?.();
     if (!Array.isArray(raw)) throw notReady('Repository listing');
     return raw.map(normaliseRepo).filter((r): r is UiRepo => Boolean(r));
+  },
+
+  /** Granted scopes, or null when GitHub does not report them. */
+  async tokenScopes(token: string): Promise<string[] | null> {
+    const client = ghClient(token);
+    const raw = await client?.getTokenScopes?.();
+    return Array.isArray(raw) ? raw.map((x: Any) => str(x)).filter(Boolean) : null;
+  },
+
+  /** Validate a manually typed owner/repo (private included). Throws
+   *  with GitHub's 403/404 when the token cannot see it. */
+  async verifyRepo(token: string, owner: string, repo: string): Promise<UiRepo> {
+    const client = ghClient(token);
+    const raw = await client?.getRepo?.(owner, repo);
+    const found = normaliseRepo(raw);
+    if (!found) throw new Error(`GitHub could not confirm ${owner}/${repo}.`);
+    return found;
   },
 
   async listBranches(token: string, owner: string, repo: string): Promise<string[]> {

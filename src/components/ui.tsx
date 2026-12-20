@@ -107,7 +107,7 @@ export function SearchSelect({
   id: string;
   label: string;
   value: string;
-  options: string[];
+  options: Array<string | { value: string; label: string }>;
   placeholder?: string;
   hint?: string;
   onChange: (value: string) => void;
@@ -119,11 +119,17 @@ export function SearchSelect({
   const listId = useId();
   const wrapRef = useRef<HTMLDivElement>(null);
 
+  const norm = useMemo(
+    () => options.map((o) => (typeof o === 'string' ? { value: o, label: o } : o)),
+    [options],
+  );
   const filtered = useMemo(() => {
     const q = value.trim().toLowerCase();
-    const list = q ? options.filter((o) => o.toLowerCase().includes(q)) : options;
+    const list = q
+      ? norm.filter((o) => o.value.toLowerCase().includes(q) || o.label.toLowerCase().includes(q))
+      : norm;
     return list.slice(0, 50);
-  }, [options, value]);
+  }, [norm, value]);
 
   useEffect(() => {
     function onDocClick(event: MouseEvent) {
@@ -133,9 +139,9 @@ export function SearchSelect({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  function pick(option: string) {
-    onChange(option);
-    onPick?.(option);
+  function pick(option: { value: string; label: string }) {
+    onChange(option.value);
+    onPick?.(option.value);
     setOpen(false);
   }
 
@@ -180,7 +186,7 @@ export function SearchSelect({
         {open && filtered.length > 0 ? (
           <ul className="search-select-list" id={listId} role="listbox" aria-label={label}>
             {filtered.map((option, index) => (
-              <li key={option} id={`${listId}-${index}`} role="option" aria-selected={index === highlight}>
+              <li key={option.value} id={`${listId}-${index}`} role="option" aria-selected={index === highlight}>
                 <button
                   type="button"
                   tabIndex={-1}
@@ -188,7 +194,7 @@ export function SearchSelect({
                   onMouseEnter={() => setHighlight(index)}
                   onClick={() => pick(option)}
                 >
-                  {option}
+                  {option.label}
                 </button>
               </li>
             ))}

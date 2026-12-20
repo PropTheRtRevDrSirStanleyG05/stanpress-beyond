@@ -46,6 +46,7 @@ export default function App() {
   const [githubUser, setGithubUser] = useState<UiUser | null>(null);
   const [repos, setRepos] = useState<UiRepo[]>([]);
   const [reposLoading, setReposLoading] = useState(false);
+  const [repoScopeWarning, setRepoScopeWarning] = useState('');
 
   const [iaSession, setIaSession] = useState<IaSession | null>(null);
 
@@ -289,7 +290,18 @@ export default function App() {
     if (!githubToken) return;
     setReposLoading(true);
     try {
-      setRepos(await githubAdapter.listRepos(githubToken));
+      const [list, scopes] = await Promise.all([
+        githubAdapter.listRepos(githubToken),
+        githubAdapter.tokenScopes(githubToken).catch(() => null),
+      ]);
+      setRepos(list);
+      // Existing tokens minted without the repo scope cannot see private
+      // repos; only a fresh sign-in granting it fixes that.
+      setRepoScopeWarning(
+        scopes && !scopes.includes('repo')
+          ? 'Your GitHub sign-in does not include private-repository access, so private repos are hidden from this list. Disconnect on the GitHub tab and sign in again, approving private-repository access.'
+          : '',
+      );
     } catch (err) {
       notify('error', `Could not list repositories: ${errorMessage(err)}`);
     } finally {
@@ -315,6 +327,7 @@ export default function App() {
     setGithubToken('');
     setGithubUser(null);
     setRepos([]);
+    setRepoScopeWarning('');
     notify('info', 'GitHub disconnected. Sites and local drafts are kept.');
   }
 
@@ -591,6 +604,8 @@ export default function App() {
               repos={repos}
               reposLoading={reposLoading}
               githubConnected={Boolean(githubUser)}
+              repoScopeWarning={repoScopeWarning}
+              onVerifyRepo={(o: string, r: string) => githubAdapter.verifyRepo(githubToken, o, r)}
               onSave={saveSite}
               onDelete={deleteSite}
               onSelect={setActiveSiteId}

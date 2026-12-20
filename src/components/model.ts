@@ -114,7 +114,7 @@ export interface DeviceFlowStart {
 
 export type DevicePollResult =
   | { status: 'pending'; slowDown?: boolean }
-  | { status: 'authorized'; token: string }
+  | { status: 'authorized'; token: string; scope?: string }
   | { status: 'error'; message: string };
 
 export interface PushResult {

@@ -149,9 +149,15 @@ export function GitHubScreen({
     else if (state === 'denied') setFlowState('denied');
   }
 
-  async function finishWithToken(token: string) {
+  async function finishWithToken(token: string, grantedScope?: string) {
     const profile = await githubAdapter.getMe(token);
     onConnected(token, profile);
+    const scopes = grantedScope
+      ? grantedScope.split(/[,\s]+/).filter(Boolean)
+      : await githubAdapter.tokenScopes(token).catch(() => null);
+    if (scopes && !scopes.includes('repo')) {
+      notify('error', 'Connected, but without private-repository access — private repos will be hidden. Disconnect and sign in again, approving private-repository access on GitHub.');
+    }
     notify('success', `Connected to GitHub as ${profile.login} — ready to pull and push.`);
   }
 
@@ -181,7 +187,7 @@ export function GitHubScreen({
       if (result.status === 'authorized') {
         endFlow('idle');
         setFlow(null);
-        await finishWithToken(result.token);
+        await finishWithToken(result.token, result.scope);
         return;
       }
       if (result.status === 'error') {
@@ -402,8 +408,10 @@ export function GitHubScreen({
           page, and StanPress finishes the connection by itself.
         </p>
         <p className="plain-note">
-          What you are allowing: StanPress can read and write your site repos so it can pull and push. It cannot
-          see your password, and you can revoke access on GitHub at any time.
+          What you are allowing: StanPress can read and write your repositories — including private ones, so
+          private site repos show up and can publish — so it can pull and push. GitHub will ask you to approve
+          that private-repository access. StanPress cannot see your password, and you can revoke access on
+          GitHub at any time.
         </p>
 
         <ol className="steps" aria-label="GitHub sign-in steps">

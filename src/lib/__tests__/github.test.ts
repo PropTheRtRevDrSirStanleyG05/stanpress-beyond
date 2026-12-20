@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ConflictError, DEFAULT_GITHUB_CLIENT_ID, GitHubClient, buildDiff,
-  buildPushPlan, filterRepos, gitBlobSha, resolveGithubClientId, sha1Hex,
+  buildPushPlan, filterRepos, GITHUB_OAUTH_SCOPE, gitBlobSha, hasPrivateRepoScope, resolveGithubClientId, sha1Hex,
 } from "../github";
 import type { RepoSummary } from "../types";
 
@@ -60,6 +60,9 @@ describe("device flow", () => {
     expect(dc.userCode).toBe("ABCD-1234");
     expect(calls[0]!.url).toBe("https://github.com/login/device/code");
     expect(calls[0]!.body).toContain("client_id=my-client-id");
+    // Full repo scope so private site repos are visible/publishable.
+    expect(GITHUB_OAUTH_SCOPE).toBe("repo");
+    expect(calls[0]!.body).toContain("scope=repo");
   });
   it("ships the registered StanPress Beyond client ID as the overridable default", () => {
     expect(DEFAULT_GITHUB_CLIENT_ID).toBe("Ov23liNmhEnKEPlZhkzi");
@@ -121,6 +124,34 @@ describe("PAT / repos", () => {
     const repos = await gh.listRepos({ perPage: 2 });
     expect(repos.map((r) => r.name)).toEqual(["r1", "r2", "r3"]);
     expect(calls).toHaveLength(2);
+  });
+  it("lists private repos explicitly (visibility=all, all affiliations, deduped)", async () => {
+    const repo = (n: string, priv: boolean) => ({
+      id: n.length, name: n, full_name: `o/${n}`, owner: { login: "o" },
+      private: priv, default_branch: "main",
+    });
+    const { fn, calls } = mockFetch((url) =>
+      json(url.includes("page=1") ? [repo("stanbeyond", true), repo("pub", false)] : [repo("stanbeyond", true)]));
+    const gh = new GitHubClient({ token: "t", fetchFn: fn });
+    const repos = await gh.listRepos({ perPage: 2 });
+    expect(repos.map((r) => [r.name, r.private])).toEqual([["stanbeyond", true], ["pub", false]]);
+    expect(calls[0]!.url).toContain("visibility=all");
+    expect(calls[0]!.url).toContain("affiliation=owner,collaborator,organization_member");
+    expect(calls[0]!.url).not.toContain("type=");
+  });
+  it("getRepo validates a private repo; token scopes detect missing repo scope", async () => {
+    const { fn } = mockFetch((url) => url.endsWith("/user")
+      ? new Response(JSON.stringify({ id: 1, login: "o" }),
+          { headers: { "x-oauth-scopes": "public_repo, read:user" } })
+      : json({ id: 2, name: "stanbeyond", full_name: "o/stanbeyond",
+          owner: { login: "o" }, private: true, default_branch: "main" }));
+    const gh = new GitHubClient({ token: "t", fetchFn: fn });
+    expect((await gh.getRepo("o", "stanbeyond")).private).toBe(true);
+    const scopes = await gh.getTokenScopes();
+    expect(scopes).toEqual(["public_repo", "read:user"]);
+    expect(hasPrivateRepoScope(scopes)).toBe(false);
+    expect(hasPrivateRepoScope(["repo"])).toBe(true);
+    expect(hasPrivateRepoScope(null)).toBe(false);
   });
   it("filterRepos matches all terms case-insensitively", () => {
     const repos = [

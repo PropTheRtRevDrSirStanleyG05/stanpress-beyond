@@ -13,6 +13,8 @@ export function SitesScreen({
   repos,
   reposLoading,
   githubConnected,
+  repoScopeWarning,
+  onVerifyRepo,
   onSave,
   onDelete,
   onSelect,
@@ -27,6 +29,8 @@ export function SitesScreen({
   repos: UiRepo[];
   reposLoading: boolean;
   githubConnected: boolean;
+  repoScopeWarning?: string;
+  onVerifyRepo?: (owner: string, repo: string) => Promise<UiRepo>;
   onSave: (site: UiSite) => void;
   onDelete: (id: string) => void;
   onSelect: (id: string) => void;
@@ -130,7 +134,7 @@ export function SitesScreen({
     void fetchBranches(found?.owner || owner, found?.name || repo);
   }
 
-  function submit(event: React.FormEvent) {
+  async function submit(event: React.FormEvent) {
     event.preventDefault();
     // Beginners paste full GitHub URLs — accept them.
     const urlMatch = `${form.owner.trim()} ${form.repo.trim()}`.match(/github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/?#\s]|$)/i);
@@ -142,6 +146,18 @@ export function SitesScreen({
       );
       setFormSuccess('');
       return;
+    }
+    if (githubConnected && onVerifyRepo) {
+      try {
+        const found = await onVerifyRepo(owner, repo);
+        if (!form.branch.trim() || form.branch.trim() === 'main') form.branch = found.defaultBranch;
+      } catch {
+        setFormError(
+          `GitHub could not confirm ${owner}/${repo} with this sign-in. If it is a private repo, your sign-in may lack private-repository access — disconnect on the GitHub tab and sign in again approving it. Also check the owner/repository spelling.`,
+        );
+        setFormSuccess('');
+        return;
+      }
     }
     const site: UiSite = {
       ...form,
@@ -264,8 +280,21 @@ export function SitesScreen({
           ) : reposLoading ? (
             <Spinner label="Loading your GitHub repositories…" />
           ) : (
-            <p className="field-hint">Search your GitHub repos, or type the owner and repository by hand.</p>
+            <p className="field-hint">
+              Search your GitHub repos ({repos.length} found, {repos.filter((r) => r.isPrivate).length} private),
+              or type the owner and repository by hand. Private repos are marked 🔒 Private.
+            </p>
           )}
+          {repoScopeWarning ? (
+            <Banner kind="warn" title="Private repos are hidden by this sign-in">
+              <p>{repoScopeWarning}</p>
+              <div className="row-actions">
+                <button type="button" className="btn" onClick={() => onNavigate('github')}>
+                  Reconnect GitHub
+                </button>
+              </div>
+            </Banner>
+          ) : null}
 
           {formError ? (
             <Banner kind="error" title="Site not added yet">
@@ -278,12 +307,12 @@ export function SitesScreen({
             </Banner>
           ) : null}
 
-          <form onSubmit={submit} className="form-stack">
+          <form onSubmit={(e) => void submit(e)} className="form-stack">
             <SearchSelect
               id="site-repo-search"
               label="Repository (search your GitHub repos)"
               value={form.owner && form.repo ? `${form.owner}/${form.repo}` : ''}
-              options={repos.map((r) => r.fullName)}
+              options={repos.map((r) => ({ value: r.fullName, label: r.isPrivate ? `${r.fullName}  🔒 Private` : r.fullName }))}
               placeholder={githubConnected ? 'Start typing to search…' : 'owner/repository'}
               hint="Picking a repo fills in the owner, repository, and its usual branch for you. Typing by hand works too."
               onChange={(value) => {
