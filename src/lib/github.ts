@@ -505,6 +505,39 @@ export type DevicePollResult =
 export type DevicePollState = "pending" | "slow_down" | "expired" | "denied" | "authorized";
 
 // ------------------------------------------------------------------- client
+
+export interface PullProgress {
+  stage: "tree" | "files" | "done";
+  filesDone: number; filesTotal: number;
+  bytesDone: number; bytesTotal: number;
+}
+const PULL_TEXT = /\.(html?|css|m?js|jsonc?|txt|md|xml|svg|ya?ml|toml|csv|webmanifest)$/i;
+/** Files worth downloading on pull. Small sites: all text. Large static
+ *  exports: pages + config + theme/custom CSS + knowledge/identity files
+ *  only — media, wp-includes JS/CSS bundles and plugin assets stay
+ *  tree-only (diff-safe, never deleted). NEVER a whole-repo zipball:
+ *  a 771 MB export buffered through native HTTP + in-WebView unzip hung
+ *  Android pulls for an hour with no progress (v0.1.3 device bug). */
+export function selectPullFiles(tree: TreeEntry[], maxFileBytes = 2_000_000): TreeEntry[] {
+  const blobs = tree.filter((t) => t.type === "blob" && (t.size === undefined || t.size <= maxFileBytes));
+  const text = blobs.filter((t) => PULL_TEXT.test(t.path));
+  const totalBytes = text.reduce((a, t) => a + (t.size ?? 0), 0);
+  if (text.length <= 400 && totalBytes <= 20_000_000) return text;
+  const essential = (path: string): boolean => {
+    const p = path.toLowerCase();
+    if (/\.html?$/.test(p)) return true;
+    if (/(^|\/)(wrangler\.(jsonc?|toml)|_config\.ya?ml|robots\.txt|sitemap[^/]*\.xml|[^/]*-sitemap\.xml)$/.test(p)) return true;
+    if (/(^|\/)(knowledge-pack|stanpress-ai)\//.test(p) && /\.(md|txt|jsonc?|html?)$/.test(p)) return true;
+    if (/(^|\/)(soul|memory|personality)\.md$/.test(p)) return true;
+    // Theme CSS (incl. the remastered bundle) + non-WP custom CSS; skip
+    // wp-includes/plugin asset trees — thousands of files, never edited here.
+    if (p.endsWith(".css") && !p.includes("wp-includes/") && !p.includes("wp-content/plugins/")) return true;
+    if (!p.includes("/") && /\.(txt|md|xml|jsonc?|ya?ml|toml)$/.test(p)) return true;
+    return false;
+  };
+  return blobs.filter((t) => essential(t.path));
+}
+
 export interface GitHubRequestOptions {
   signal?: AbortSignal;
   /** Per-attempt timeout; 0 disables. Default from client options (30s). */
@@ -1080,19 +1113,96 @@ export class GitHubClient {
   }
 
 
-  /** Whole-repo zipball in ONE request (codeload redirect followed by
-   *  fetch). Large static exports (10k+ files) must not pull file-by-file:
-   *  that exceeds GitHub's 5,000 req/hr authenticated rate limit. */
+  /** Batched blob text via GraphQL aliases: ~20 files / ~3 MB per
+   *  request, bounded concurrency, progress + abort. This replaces the
+   *  whole-repo zipball pull (771 MB buffered on Android = hour-long
+   *  hang). GraphQL point cost is per query, so a 412-page site is
+   *  ~25 requests, far under rate limits. Blobs GraphQL will not inline
+   *  (binary / very large) fall back to the blobs API one by one. */
+  async getBlobTexts(owner: string, repo: string,
+    entries: Array<{ path: string; sha: string; size?: number }>,
+    opts: GitHubRequestOptions & {
+      concurrency?: number;
+      onProgress?: (p: PullProgress) => void;
+      cache?: Map<string, string>;
+    } = {}): Promise<Array<{ path: string; content: string; sha: string }>> {
+    const bytesTotal = entries.reduce((a, e) => a + (e.size ?? 0), 0);
+    const out = new Map<string, { path: string; content: string; sha: string }>();
+    let filesDone = 0, bytesDone = 0;
+    const report = () => opts.onProgress?.({ stage: "files", filesDone,
+      filesTotal: entries.length, bytesDone, bytesTotal });
+    const pending: typeof entries = [];
+    for (const e of entries) {
+      const hit = opts.cache?.get(e.sha);
+      if (hit !== undefined) { out.set(e.path, { path: e.path, content: hit, sha: e.sha }); filesDone++; bytesDone += e.size ?? 0; }
+      else pending.push(e);
+    }
+    report();
+    const chunks: Array<typeof entries> = [];
+    let cur: typeof entries = [], curBytes = 0;
+    for (const e of pending) {
+      const sz = e.size ?? 100_000;
+      if (cur.length >= 20 || (cur.length > 0 && curBytes + sz > 3_000_000)) { chunks.push(cur); cur = []; curBytes = 0; }
+      cur.push(e); curBytes += sz;
+    }
+    if (cur.length) chunks.push(cur);
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        if (opts.signal?.aborted) throw this.abortedError();
+        const chunk = chunks[next++]; if (!chunk) return;
+        const aliases = chunk.map((e, i) =>
+          `f${i}: object(oid: "${e.sha.replace(/[^0-9a-f]/gi, "")}") { ... on Blob { text isBinary } }`).join("\n");
+        const query = `query($owner:String!,$name:String!){ repository(owner:$owner,name:$name){ ${aliases} } }`;
+        const j = await this.request<{ data?: { repository?: Record<string, { text?: string | null; isBinary?: boolean } | null> };
+          errors?: Array<{ message?: string }> }>("/graphql",
+          { method: "POST", body: JSON.stringify({ query, variables: { owner, name: repo } }) },
+          { signal: opts.signal, timeoutMs: opts.timeoutMs ?? 60_000, maxRetries: opts.maxRetries ?? 2 });
+        const repoData = j.data?.repository;
+        for (let i = 0; i < chunk.length; i++) {
+          const e = chunk[i]!; const node = repoData?.[`f${i}`];
+          let content = node && !node.isBinary && typeof node.text === "string" ? node.text : undefined;
+          if (content === undefined) { // large/binary: blobs API fallback
+            const blob = await this.getBlobBase64(owner, repo, e.sha,
+              { signal: opts.signal, timeoutMs: opts.timeoutMs ?? 60_000 });
+            content = base64ToUtf8(blob.base64);
+          }
+          opts.cache?.set(e.sha, content);
+          out.set(e.path, { path: e.path, content, sha: e.sha });
+          filesDone++; bytesDone += e.size ?? 0;
+        }
+        report();
+      }
+    };
+    const lanes = Math.max(1, Math.min(opts.concurrency ?? 3, chunks.length || 1));
+    await Promise.all(Array.from({ length: lanes }, () => worker()));
+    opts.onProgress?.({ stage: "done", filesDone, filesTotal: entries.length, bytesDone, bytesTotal });
+    return entries.map((e) => out.get(e.path)!).filter(Boolean);
+  }
+
+  /** Whole-repo zipball — retained for small explicit exports only.
+   *  Pull must NOT use this (see getBlobTexts). Hard timeout + abort. */
   async getZipball(owner: string, repo: string, ref: string, opts: GitHubRequestOptions = {}): Promise<Uint8Array> {
-    const res = await this.fetchFn(
-      `${this.apiBase}/repos/${seg(owner)}/${seg(repo)}/zipball/${seg(ref)}`,
-      { headers: { Accept: "application/vnd.github+json",
-          ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
-        signal: opts.signal });
-    if (!res.ok) throw this.mapHttpError({ status: res.status, message: res.statusText,
-      method: "GET", path: "zipball", rateLimit: this.captureRateLimit(res.headers),
-      rateLimited: res.status === 429 });
-    return new Uint8Array(await res.arrayBuffer());
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 120_000);
+    const onAbort = () => controller.abort();
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const res = await this.fetchFn(
+        `${this.apiBase}/repos/${seg(owner)}/${seg(repo)}/zipball/${seg(ref)}`,
+        { headers: { Accept: "application/vnd.github+json",
+            ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
+          signal: controller.signal });
+      if (!res.ok) throw this.mapHttpError({ status: res.status, message: res.statusText,
+        method: "GET", path: "zipball", rateLimit: this.captureRateLimit(res.headers),
+        rateLimited: res.status === 429 });
+      return new Uint8Array(await res.arrayBuffer());
+    } catch (e) {
+      if (opts.signal?.aborted) throw this.abortedError();
+      if (controller.signal.aborted)
+        throw new GitHubError("Zipball download timed out.", undefined, "timeout", { cause: e });
+      throw e;
+    } finally { clearTimeout(timer); opts.signal?.removeEventListener("abort", onAbort); }
   }
 
   // ---- Atomic push: blobs -> tree(base_tree) -> commit -> ref update.

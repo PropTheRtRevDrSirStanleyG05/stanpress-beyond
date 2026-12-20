@@ -11,6 +11,7 @@ import { SitesScreen } from './components/SitesScreen';
 import {
   githubAdapter,
   localAdapter,
+  pullTaskManager,
   mcpAdapter,
   sortFiles,
   storageAdapter,
@@ -54,6 +55,7 @@ export default function App() {
   const [dirtyBySite, setDirtyBySite] = useState<Record<string, Record<string, string>>>({});
   const [selectedPath, setSelectedPath] = useState('');
   const [pulling, setPulling] = useState(false);
+  const [pullProgress, setPullProgress] = useState<{ stage: string; filesDone: number; filesTotal: number; bytesDone: number; bytesTotal: number } | null>(null);
   const [pushing, setPushing] = useState(false);
   const [pushOpen, setPushOpen] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
@@ -145,6 +147,31 @@ export default function App() {
     // pulledBySite intentionally read once per site switch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSite?.id, loaded]);
+
+  // Resume an interrupted pull on relaunch / return to foreground.
+  // Android may pause WebView network in background (no foreground
+  // service); the persisted task + blob cache make resume cheap.
+  useEffect(() => {
+    if (!loaded || !githubToken || pulling) return;
+    let alive = true;
+    const tryResume = async () => {
+      const record = await pullTaskManager.loadPersisted();
+      if (!alive || !record || record.status === 'done' || record.status === 'cancelled') return;
+      const site = sites.find((x) => x.id === record.siteId);
+      if (!site || site.kind === 'local') return;
+      notify('info', `Resuming interrupted pull of ${record.owner}/${record.repo} — already-downloaded files are cached.`);
+      setActiveSiteId(site.id);
+      void pullSiteFor(site);
+    };
+    void tryResume();
+    const onVisible = () => { if (document.visibilityState === 'visible') void tryResume(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => { alive = false;
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, Boolean(githubToken)]);
 
   /* ---------------- sites ---------------- */
 
@@ -333,7 +360,8 @@ export default function App() {
 
   /* ---------------- pull / edit / push ---------------- */
 
-  async function pullActiveSite() {
+  async function pullActiveSite() { if (activeSite) return pullSiteFor(activeSite); setScreen('sites'); }
+  async function pullSiteFor(activeSite: UiSite) {
     if (!activeSite) {
       setScreen('sites');
       return;
@@ -348,8 +376,12 @@ export default function App() {
       return;
     }
     setPulling(true);
+    setPullProgress({ stage: 'tree', filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0 });
     try {
-      const result = await githubAdapter.pullSite(githubToken, activeSite);
+      const result = await pullTaskManager.start(
+        { siteId: activeSite.id, owner: activeSite.owner, repo: activeSite.repo, branch: activeSite.branch },
+        (signal: AbortSignal, onProgress: typeof setPullProgress) =>
+          githubAdapter.pullSite(githubToken, activeSite, { signal, onProgress })) as PulledSite;
       setPulledBySite((prev) => ({ ...prev, [activeSite.id]: result }));
       const first = sortFiles(result.files).find((f) => isHtmlPage(f.path)) ?? result.files[0];
       setSelectedPath((prev) =>
@@ -364,9 +396,13 @@ export default function App() {
           (draftCount > 0 ? ` Your ${draftCount} local draft change${draftCount === 1 ? '' : 's'} were kept.` : ''),
       );
     } catch (err) {
-      notify('error', `Pull failed: ${errorMessage(err)}`);
+      notify(pullTaskManager.record?.status === 'cancelled' ? 'info' : 'error',
+        pullTaskManager.record?.status === 'cancelled'
+          ? 'Pull cancelled. Nothing was changed — pull again any time; already-downloaded files are cached.'
+          : `Pull failed: ${errorMessage(err)}`);
     } finally {
       setPulling(false);
+      setPullProgress(null);
     }
   }
 
@@ -552,6 +588,27 @@ export default function App() {
                 <div>Your local draft was updated — nothing is published until you export or push.</div></div>
               <button type="button" className="btn btn-small" onClick={() => { editFile(aiUndo.path, aiUndo.before); setAiUndo(null); notify('success', `Undid the AI change to ${aiUndo.path}.`); }}>Undo AI change</button>
               <button type="button" className="btn btn-small btn-ghost" onClick={() => setAiUndo(null)}>Keep it</button>
+            </div>
+          ) : null}
+
+          {loaded && pulling ? (
+            <div className="banner banner-info" role="status" aria-live="polite">
+              <div className="banner-body">
+                <strong>Pulling {activeSite ? `${activeSite.owner}/${activeSite.repo}` : 'site'}…</strong>
+                <div>
+                  {pullProgress?.stage === 'tree' || !pullProgress?.filesTotal
+                    ? 'Listing files on GitHub…'
+                    : `Downloading editable files: ${pullProgress.filesDone} of ${pullProgress.filesTotal}` +
+                      (pullProgress.bytesTotal > 0
+                        ? ` (${(pullProgress.bytesDone / 1_000_000).toFixed(1)} of ${(pullProgress.bytesTotal / 1_000_000).toFixed(1)} MB)`
+                        : '')}
+                  {' '}Media stays on GitHub. Switching tabs will not cancel this; if you switch apps or close StanPress, the pull resumes automatically when you return (already-downloaded files are cached).
+                </div>
+                {pullProgress && pullProgress.filesTotal > 0 ? (
+                  <progress value={pullProgress.filesDone} max={pullProgress.filesTotal} style={{ width: '100%' }} />
+                ) : null}
+              </div>
+              <button type="button" className="btn btn-small btn-ghost" onClick={() => pullTaskManager.cancel()}>Cancel pull</button>
             </div>
           ) : null}
 

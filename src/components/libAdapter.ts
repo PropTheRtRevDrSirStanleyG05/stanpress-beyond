@@ -892,6 +892,44 @@ function ghClient(token: string): Any {
 
 const TEXT_FILE = /\.(html?|css|m?js|jsonc?|txt|md|xml|svg|ya?ml|toml|csv|webmanifest)$/i;
 const MAX_PULL_FILE_BYTES = 2_000_000;
+/** Blob-sha → content cache: cancelled/retried pulls resume. */
+const pullBlobCache = new Map<string, string>();
+/** Persist downloaded blobs in IndexedDB (WebView IDB persists on
+ *  Android) so interrupted pulls resume after relaunch. Best-effort. */
+function pullStore(): Any {
+  try { return typeof Lib.IndexedDbStore === 'function' && typeof indexedDB !== 'undefined'
+    ? new Lib.IndexedDbStore('stanpress-beyond-pull', 'kv', '') : null; }
+  catch { return null; }
+}
+let pullStoreCache: Any = undefined;
+function getPullStore(): Any {
+  if (pullStoreCache === undefined) pullStoreCache = pullStore();
+  return pullStoreCache;
+}
+async function loadPersistedBlobCache(shas: string[]): Promise<void> {
+  const store = getPullStore(); if (!store) return;
+  await Promise.all(shas.filter((sha) => sha && !pullBlobCache.has(sha)).map(async (sha) => {
+    try { const v = await store.get(`pull-blob:${sha}`);
+      if (typeof v === 'string') pullBlobCache.set(sha, v); } catch { /* cache miss */ }
+  }));
+}
+async function persistBlobCache(files: UiFile[]): Promise<void> {
+  const store = getPullStore(); if (!store) return;
+  for (const f of files) {
+    if (!f.sha) continue;
+    try { await store.set(`pull-blob:${f.sha}`, f.content); } catch { return; }
+  }
+}
+/** App-level pull task manager singleton (outside component lifecycle). */
+export const pullTaskManager: Any = (() => {
+  const store = getPullStore() ?? {
+    backend: 'memory', _m: new Map(),
+    async get(k: string) { return this._m.get(k); },
+    async set(k: string, v: unknown) { this._m.set(k, v); },
+    async delete(k: string) { this._m.delete(k); },
+  };
+  return new Lib.PullTaskManager(store);
+})();
 
 export type DeviceFlowUiState = 'starting' | 'waiting' | 'authorized' | 'expired' | 'denied' | 'error';
 
@@ -1150,55 +1188,30 @@ export const githubAdapter = {
    * lib deliberately exposes the primitives). Binary/oversized files are
    * listed in the tree (so push diffs stay correct) but not downloaded.
    */
-  async pullSite(token: string, site: UiSite): Promise<PulledSite> {
+  async pullSite(token: string, site: UiSite, opts: {
+    signal?: AbortSignal;
+    onProgress?: (p: { stage: string; filesDone: number; filesTotal: number; bytesDone: number; bytesTotal: number }) => void;
+  } = {}): Promise<PulledSite> {
     const client = ghClient(token);
-    if (!client?.getHeadSha || !client?.getTree || !client?.getFileContent) {
+    if (!client?.getHeadSha || !client?.getTree || !client?.getBlobTexts) {
       throw notReady('Site pull');
     }
-    const headSha: string = await client.getHeadSha(site.owner, site.repo, site.branch);
-    const tree: Any[] = await client.getTree(site.owner, site.repo, headSha);
+    opts.onProgress?.({ stage: 'tree', filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0 });
+    const headSha: string = await client.getHeadSha(site.owner, site.repo, site.branch, { signal: opts.signal });
+    const tree: Any[] = await client.getTree(site.owner, site.repo, headSha, { signal: opts.signal });
     const blobs = (Array.isArray(tree) ? tree : []).filter((t) => t?.type === 'blob' && t?.path);
     const detection = typeof Lib.detectSiteProfile === 'function'
       ? Lib.detectSiteProfile(blobs) : undefined;
-    // Large exports: one zipball request instead of thousands of contents
-    // calls (GitHub rate limit), extracting only editable files. The rest
-    // stay tree-only, exactly like binaries — diff-safe, never deleted.
-    const EDITABLE = /(\.html?$|wp-content\/themes\/.*\.(css|js)$|(^|\/)(wrangler\.(jsonc?|toml)|[^/]+\.(txt|md|xml|jsonc?))$)/i;
-    if (blobs.length > 400 && typeof client.getZipball === 'function') {
-      try {
-        const zipBytes: Uint8Array = await client.getZipball(site.owner, site.repo, headSha);
-        const wanted = new Map(blobs.filter((t) => EDITABLE.test(str(t.path)) &&
-          (typeof t.size !== 'number' || t.size <= MAX_PULL_FILE_BYTES))
-          .map((t) => [str(t.path), t]));
-        const entries = Lib.importZipEntries
-          ? Lib.importZipEntries(zipBytes, wanted)
-          : null;
-        if (entries?.length) {
-          return { headSha, branch: site.branch, files: entries, detection,
-            tree: blobs.map((t) => ({ path: str(t.path), sha: str(t.sha), type: 'blob' as const })),
-            pulledAt: new Date().toISOString() };
-        }
-      } catch { /* fall through to per-file pull */ }
-    }
-    const downloadable = blobs.filter(
-      (t) => TEXT_FILE.test(str(t.path)) && (typeof t.size !== 'number' || t.size <= MAX_PULL_FILE_BYTES),
-    );
-    const files: UiFile[] = [];
-    const batchSize = 8;
-    for (let i = 0; i < downloadable.length; i += batchSize) {
-      const batch = downloadable.slice(i, i + batchSize);
-      const results = await Promise.all(
-        batch.map(async (entry) => {
-          const got = await client.getFileContent(site.owner, site.repo, str(entry.path), headSha);
-          return {
-            path: str(entry.path),
-            content: str(pick(got, 'content')),
-            sha: str(pick(got, 'sha') ?? entry.sha) || undefined,
-          } satisfies UiFile;
-        }),
-      );
-      files.push(...results);
-    }
+    // Selective batched pull — NEVER the whole-repo zipball (771 MB
+    // buffered on Android hung pulls for an hour, v0.1.3). Editable
+    // files only, GraphQL batches, progress + cancel + sha cache so a
+    // cancelled/retried pull resumes instead of restarting.
+    const selected = Lib.selectPullFiles(blobs, MAX_PULL_FILE_BYTES);
+    await loadPersistedBlobCache(selected.map((t: Any) => str(t.sha)));
+    const files: UiFile[] = await client.getBlobTexts(site.owner, site.repo,
+      selected.map((t: Any) => ({ path: str(t.path), sha: str(t.sha), size: typeof t.size === 'number' ? t.size : undefined })),
+      { signal: opts.signal, onProgress: opts.onProgress, cache: pullBlobCache });
+    void persistBlobCache(files);
     if (files.length === 0) {
       throw new Error(
         `Pulled ${site.owner}/${site.repo}@${site.branch} but found no editable text files. Is this the right branch, and is it a static site?`,
