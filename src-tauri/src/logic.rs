@@ -445,6 +445,38 @@ pub fn resolve_static_path(root: &Path, url_path: &str) -> Option<PathBuf> {
     Some(resolved)
 }
 
+/// Map a Playground request path to an Android APK asset URI.
+///
+/// On Android Tauri stores `bundle.resources` inside the APK as assets:
+/// `resource_dir()` returns the special prefix `asset://localhost/`, NOT a
+/// filesystem path, so `Path::is_file()` on it is always false (the
+/// v0.1.4 "no bundled Playground assets found" device bug). The loopback
+/// static server therefore reads these files through the fs plugin
+/// (`FsExt::fs().read`) using URIs built here. `prefix` is the asset
+/// directory holding the bundle (e.g. `playground`); traversal is refused
+/// by the same guard as the filesystem server.
+pub fn android_asset_uri(prefix: &str, url_path: &str) -> Option<String> {
+    let root = if prefix.is_empty() {
+        PathBuf::from(".")
+    } else {
+        PathBuf::from(prefix)
+    };
+    let resolved = resolve_static_path(&root, url_path)?;
+    let rel = resolved.strip_prefix(".").unwrap_or(&resolved);
+    let joined = rel
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => s.to_str(),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    if joined.is_empty() {
+        return None;
+    }
+    Some(format!("asset://localhost/{joined}"))
+}
+
 /// Parse a single-range `Range: bytes=start-end` header against a file size.
 /// Returns inclusive `(start, end)`. Multi-range and malformed headers yield
 /// `None` (caller serves the full body with 200, which HTTP permits).
@@ -873,6 +905,29 @@ mod tests {
             "/..",
         ] {
             assert_eq!(resolve_static_path(root, evil), None, "must reject {evil}");
+        }
+    }
+
+    #[test]
+    fn android_asset_uri_mapping() {
+        assert_eq!(
+            android_asset_uri("playground", "/remote.html").as_deref(),
+            Some("asset://localhost/playground/remote.html")
+        );
+        assert_eq!(
+            android_asset_uri("playground", "/assets/php.wasm?v=1").as_deref(),
+            Some("asset://localhost/playground/assets/php.wasm")
+        );
+        assert_eq!(
+            android_asset_uri("", "/remote.html").as_deref(),
+            Some("asset://localhost/remote.html")
+        );
+        assert_eq!(
+            android_asset_uri("playground", "/").as_deref(),
+            Some("asset://localhost/playground/index.html")
+        );
+        for evil in ["/../secret", "/%2e%2e/secret", "/a/../../secret"] {
+            assert_eq!(android_asset_uri("playground", evil), None);
         }
     }
 

@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 use logic::{
-    build_ia_upload_request, content_type_for, decode_jsonrpc_line, encode_jsonrpc_line,
-    ia_public_urls, parse_range_header, progress_percent, resolve_static_path,
+    android_asset_uri, build_ia_upload_request, content_type_for, decode_jsonrpc_line,
+    encode_jsonrpc_line, ia_public_urls, parse_range_header, progress_percent, resolve_static_path,
     sanitize_ia_identifier, validate_external_url, validate_secret_key, FileSecretStore,
 };
 
@@ -66,8 +66,29 @@ impl Drop for McpChild {
 
 struct PlaygroundServer {
     base_url: String,
-    root: PathBuf,
+    root: String,
     abort: tauri::async_runtime::JoinHandle<()>,
+}
+
+/// Where the bundled Playground assets live. Desktop: a real directory.
+/// Android: inside the APK as assets (`asset://localhost/<prefix>/...`),
+/// readable only through the fs plugin — `resource_dir()` there is that
+/// URI prefix, not a filesystem path, so directory probing always fails
+/// (v0.1.4 device bug). Serving from assets avoids extracting ~331 MB /
+/// 2,455 files to app data on first boot.
+#[derive(Clone)]
+enum PlaygroundSource {
+    Directory(PathBuf),
+    AndroidAssets(String),
+}
+
+impl PlaygroundSource {
+    fn label(&self) -> String {
+        match self {
+            PlaygroundSource::Directory(p) => p.to_string_lossy().into_owned(),
+            PlaygroundSource::AndroidAssets(prefix) => format!("asset://localhost/{prefix}"),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -752,6 +773,23 @@ fn playground_root_candidates(app: &AppHandle) -> Vec<PathBuf> {
 /// error instead of a silently broken editor.
 const PLAYGROUND_PORTS: [u16; 1] = [5400];
 
+/// Android only in practice: find which APK-asset prefix holds the
+/// Playground bundle by reading `remote.html` through the fs plugin.
+/// `bundle.resources` maps `resources/playground/` -> `playground/`, so
+/// that prefix is expected; the others guard layout drift. Returns None
+/// on desktop (asset:// reads simply fail there).
+fn probe_android_asset_prefix(app: &AppHandle) -> Option<PlaygroundSource> {
+    use tauri_plugin_fs::FsExt;
+    for prefix in ["playground", "resources/playground", ""] {
+        if let Some(uri) = android_asset_uri(prefix, "/remote.html") {
+            if app.fs().read(PathBuf::from(&uri)).is_ok() {
+                return Some(PlaygroundSource::AndroidAssets(prefix.to_string()));
+            }
+        }
+    }
+    None
+}
+
 /// Start (or return the already-running) static server for the bundled
 /// WordPress Playground assets on `127.0.0.1:5400` (see
 /// PLAYGROUND_PORTS). Serving over http://127.0.0.1 gives the Playground
@@ -765,27 +803,39 @@ async fn playground_server_start(
     state: State<'_, AppState>,
     root: Option<String>,
 ) -> Result<PlaygroundServerInfo, String> {
-    let root_path: PathBuf = match root {
+    let source: PlaygroundSource = match root {
         Some(r) if !r.trim().is_empty() => {
             let p = PathBuf::from(&r);
             if !p.is_dir() {
                 return Err(format!("playground root {r:?} is not a directory"));
             }
-            p
+            let canonical = p
+                .canonicalize()
+                .map_err(|e| format!("cannot resolve playground root {p:?}: {e}"))?;
+            PlaygroundSource::Directory(canonical)
         }
-        _ => playground_root_candidates(&app)
+        _ => match playground_root_candidates(&app)
             .into_iter()
             .find(|p| p.join("remote.html").is_file())
-            .ok_or_else(|| {
+        {
+            Some(p) => {
+                let canonical = p
+                    .canonicalize()
+                    .map_err(|e| format!("cannot resolve playground root {p:?}: {e}"))?;
+                PlaygroundSource::Directory(canonical)
+            }
+            // Android: resources live in the APK as assets; probe the
+            // known prefixes by actually reading remote.html through the
+            // fs plugin (the only reader that resolves asset:// URIs).
+            None => probe_android_asset_prefix(&app).ok_or_else(|| {
                 "no bundled Playground assets found (looked for playground/remote.html \
-                 in resources, app data, and the dev repo layout; run \
-                 scripts/stage-playground.mjs); pass `root` explicitly"
+                 in resources, app data, the dev repo layout, and Android APK \
+                 assets; run scripts/stage-playground.mjs); pass `root` explicitly"
                     .to_string()
             })?,
+        },
     };
-    let canonical_root = root_path
-        .canonicalize()
-        .map_err(|e| format!("cannot resolve playground root {root_path:?}: {e}"))?;
+    let root_label = source.label();
 
     {
         let guard = state
@@ -793,10 +843,10 @@ async fn playground_server_start(
             .lock()
             .map_err(|_| "playground state lock poisoned".to_string())?;
         if let Some(server) = guard.as_ref() {
-            if server.root == canonical_root {
+            if server.root == root_label {
                 return Ok(PlaygroundServerInfo {
                     base_url: server.base_url.clone(),
-                    root: server.root.to_string_lossy().into_owned(),
+                    root: server.root.clone(),
                     running: true,
                 });
             }
@@ -832,14 +882,16 @@ async fn playground_server_start(
         .port();
     let base_url = format!("http://127.0.0.1:{port}/");
 
-    let serve_root = canonical_root.clone();
+    let serve_source = source.clone();
+    let serve_app = app.clone();
     let handle = tauri::async_runtime::spawn(async move {
         loop {
             match listener.accept().await {
                 Ok((stream, _peer)) => {
-                    let root = serve_root.clone();
+                    let source = serve_source.clone();
+                    let app = serve_app.clone();
                     tokio::spawn(async move {
-                        let _ = handle_static_connection(stream, root).await;
+                        let _ = handle_static_connection(stream, source, Some(app)).await;
                     });
                 }
                 Err(_) => break,
@@ -853,12 +905,12 @@ async fn playground_server_start(
         .map_err(|_| "playground state lock poisoned".to_string())?;
     *guard = Some(PlaygroundServer {
         base_url: base_url.clone(),
-        root: canonical_root.clone(),
+        root: root_label.clone(),
         abort: handle,
     });
     Ok(PlaygroundServerInfo {
         base_url,
-        root: canonical_root.to_string_lossy().into_owned(),
+        root: root_label,
         running: true,
     })
 }
@@ -874,7 +926,7 @@ fn playground_server_status(state: State<'_, AppState>) -> PlaygroundServerInfo 
         Ok(guard) => match guard.as_ref() {
             Some(server) => PlaygroundServerInfo {
                 base_url: server.base_url.clone(),
-                root: server.root.to_string_lossy().into_owned(),
+                root: server.root.clone(),
                 running: true,
             },
             None => PlaygroundServerInfo {
@@ -893,7 +945,8 @@ fn playground_server_status(state: State<'_, AppState>) -> PlaygroundServerInfo 
 
 async fn handle_static_connection(
     mut stream: tokio::net::TcpStream,
-    root: PathBuf,
+    source: PlaygroundSource,
+    app: Option<AppHandle>,
 ) -> std::io::Result<()> {
     use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
@@ -969,6 +1022,75 @@ async fn handle_static_connection(
         )
         .await;
     }
+
+    // Android APK assets: read through the fs plugin (asset:// URIs are
+    // not filesystem paths) and serve from memory with range slicing.
+    // Largest bundle file is ~31 MB; per-request reads are bounded by it.
+    if let PlaygroundSource::AndroidAssets(prefix) = &source {
+        use tauri_plugin_fs::FsExt;
+        let Some(uri) = android_asset_uri(prefix, raw_path) else {
+            return respond_text(&mut stream, "403 Forbidden", "forbidden", ISOLATION_HEADERS)
+                .await;
+        };
+        let Some(app) = app.clone() else {
+            return respond_text(
+                &mut stream,
+                "500 Internal Server Error",
+                "asset reader unavailable",
+                ISOLATION_HEADERS,
+            )
+            .await;
+        };
+        let read_uri = uri.clone();
+        let bytes = tokio::task::spawn_blocking(move || {
+            app.fs().read(PathBuf::from(&read_uri)).or_else(|_| {
+                // Directory without trailing slash -> its index.html.
+                app.fs()
+                    .read(PathBuf::from(format!("{read_uri}/index.html")))
+            })
+        })
+        .await
+        .ok()
+        .and_then(|r| r.ok());
+        let Some(bytes) = bytes else {
+            return respond_text(&mut stream, "404 Not Found", "not found", ISOLATION_HEADERS)
+                .await;
+        };
+        let file_len = bytes.len() as u64;
+        let range = range_header
+            .as_deref()
+            .and_then(|h| parse_range_header(h, file_len));
+        let (start, end, status) = match range {
+            Some((s, e)) => (s, e, "206 Partial Content"),
+            None if file_len == 0 => (0, 0, "200 OK"),
+            None => (0, file_len - 1, "200 OK"),
+        };
+        let body: &[u8] = if file_len == 0 {
+            &[]
+        } else {
+            &bytes[start as usize..=end as usize]
+        };
+        let mut head = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{ISOLATION_HEADERS}",
+            content_type_for(std::path::Path::new(&uri)),
+            body.len()
+        );
+        if range.is_some() {
+            head.push_str(&format!(
+                "Content-Range: bytes {start}-{end}/{file_len}\r\n"
+            ));
+        }
+        head.push_str("\r\n");
+        stream.write_all(head.as_bytes()).await?;
+        if method != "HEAD" && !body.is_empty() {
+            stream.write_all(body).await?;
+        }
+        return stream.flush().await;
+    }
+    let PlaygroundSource::Directory(root) = &source else {
+        unreachable!("AndroidAssets handled above")
+    };
+    let root = root.clone();
 
     let Some(mut file_path) = resolve_static_path(&root, raw_path) else {
         return respond_text(&mut stream, "403 Forbidden", "forbidden", ISOLATION_HEADERS).await;
@@ -1233,7 +1355,9 @@ mod server_tests {
                 let (stream, _) = listener.accept().await.unwrap();
                 let root = serve_root.clone();
                 tokio::spawn(async move {
-                    let _ = handle_static_connection(stream, root).await;
+                    let _ =
+                        handle_static_connection(stream, PlaygroundSource::Directory(root), None)
+                            .await;
                 });
             }
         });
