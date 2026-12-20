@@ -578,7 +578,9 @@ class StanPress {
 		if ( '' === $profile['branch'] ) {
 			$profile['branch'] = 'main';
 		}
-		return $profile;
+		// Plugins (e.g. Orion-Synthexis) contribute their settings —
+		// WP options are the source of truth, host mirrors them.
+		return apply_filters( 'stanpress_site_profile', $profile );
 	}
 
 	/**

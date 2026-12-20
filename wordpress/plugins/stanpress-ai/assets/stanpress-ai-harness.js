@@ -20,7 +20,7 @@
 (function (global) {
 	'use strict';
 
-	var VERSION = '0.6.0';
+	var VERSION = '0.6.1';
 	var LAYERS = ['identity', 'identity-dev', 'visitor', 'developer', 'site'];
 	var LAYER_LABEL = {
 		identity: 'Your identity file',

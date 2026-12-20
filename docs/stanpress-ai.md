@@ -12,7 +12,7 @@ Optional plugin — bundled with StanPress Beyond and also released as a
 standalone zip (`orion-synthexis-<version>.zip`, from v0.1.1) for
 **standard WordPress** (Plugins > Add New > Upload Plugin; no
 StanPress core required, `[stanpress_ai_chat]` / block /
-`[stanpress_ai_chat harness="yes"]`, Settings > Orion-Synthexis) —
+`[stanpress_ai_chat harness="yes"]`, Plugins > Orion-Synthexis) —
 that gives a **free static website its own AI**,
 running entirely client-side in the visitor's browser. No server, no API
 keys, no per-message cost, works on any static host (GitHub Pages,
@@ -42,7 +42,7 @@ Orion-Synthexis footprint.
    also appears in the harness footer, Knowledge Packs panel,
    learned-skills export/import area, shortcode/block chat, per-page
    widget footer, identity/privacy answers, plugin settings, and the
-   StanPress Editor toggle.
+   StanPress Editor mirror panel.
    Answers are grounded in the site's knowledge pack, cite their source
    pages, and decline honestly when the site doesn't cover a question.
 2. **Tiny per-page chat box** — a floating "Ask Orion-Synthexis" button on every
@@ -73,8 +73,8 @@ The AI's knowledge is your website itself:
 - **Identity files (0.6.0)** — `SOUL.md` (who the AI is: purpose,
   values, voice), `PERSONALITY.md` (tone/style traits), and
   `MEMORY.md` (durable facts/preferences), like the agent files this
-  mirrors. Developer defaults, in order: plugin settings textareas /
-  StanPress Editor identity fields (with .md import + templates),
+  mirrors. Developer defaults, in order: Plugins > Orion-Synthexis settings textareas
+  (with .md import + templates),
   then `knowledge-pack/SOUL.md` / `MEMORY.md` / `PERSONALITY.md`
   (WordPress: same names in `wp-content/stanpress-knowledge-pack/`),
   then built-in editable templates. Export writes
@@ -157,10 +157,16 @@ Editor assistance is likewise fully offline.
 
 ## Settings
 
-WordPress → Settings → Orion-Synthexis: chat page on/off, per-page chat
-box on/off, editor assistance on/off, persona name/voice (blank name =
-Orion-Synthexis; the StanPress Editor toggle area has the same persona
-fields for exports), site name. Shortcode
+WordPress Admin → **Plugins → Orion-Synthexis** (also the Settings
+action link on the Plugins screen) is the source of truth for every
+visitor-plugin setting, in standard WordPress and StanPress Beyond's
+bundled WP alike: master enable, chat page on/off, per-page chat box
+on/off, editor assistance on/off, persona name/voice (blank name =
+Orion-Synthexis), SOUL.md/MEMORY.md/PERSONALITY.md, site name. The
+StanPress host Editor panel is a read-only mirror that syncs from WP
+options on editor boot for export/publish. (BYOK/MCP in the host AI
+assistant tab is separate — that is StanPress's own assistant, not
+the visitor plugin.) Shortcode
 `[stanpress_ai_chat]` and the **Orion-Synthexis Chat** block place the
 chat anywhere. REST: `GET stanpress-ai/v1/status`,
 `GET stanpress-ai/v1/knowledge` (editors only).

@@ -50,9 +50,7 @@ export function EditorScreen({
   onExportFolder,
   onNavigate,
   notify,
-  onToggleStanpressAi,
-  onStanpressAiPersona,
-  onStanpressAiIdentity,
+  onStanpressAiSync,
 }: {
   site: UiSite | null;
   pulled: PulledSite | null;
@@ -72,16 +70,10 @@ export function EditorScreen({
   onExportFolder: () => void;
   onNavigate: (screen: Screen) => void;
   notify: (kind: 'success' | 'error' | 'info', message: string) => void;
-  onToggleStanpressAi: (enabled: boolean) => void;
-  /** Persona name/voice for Orion-Synthexis on this site (blank name
-   * = its original name, Orion-Synthexis). Wired into export. */
-  onStanpressAiPersona: (personaName: string, personaVoice: string) => void;
-  /** Developer identity defaults (SOUL/MEMORY/PERSONALITY). Blank =
-   * knowledge-pack/SOUL.md etc. in the site, then built-in templates.
-   * Visitors override locally in the harness; never harvested. */
-  onStanpressAiIdentity: (identity: {
-    soulMd?: string; memoryMd?: string; personalityMd?: string;
-  }) => void;
+  /** Mirror of WP Plugins > Orion-Synthexis settings (source of
+   * truth in WP Admin, standard WP + bundled alike). Host UI is
+   * read-only; sync updates export config from WP options. */
+  onStanpressAiSync: (ai: NonNullable<UiSite['stanpressAi']>) => void;
 }) {
   const [tab, setTab] = useState<EditorTab>('gutenberg');
   const [boot, setBoot] = useState<BootState>('idle');
@@ -203,6 +195,24 @@ export function EditorScreen({
         pagePath: selected?.path,
       });
       handleRef.current = handle;
+      // Sync Orion-Synthexis config from WP options (Plugins screen
+      // is source of truth); host mirror/export follow it.
+      try {
+        const ai = await handle.readAiSettings?.();
+        if (ai) {
+          const st = (ai.settings ?? {}) as Record<string, unknown>;
+          onStanpressAiSync({
+            enabled: Boolean(ai.pluginActive) && st.enabled !== false,
+            chatPage: st.chat_page !== false,
+            widget: st.widget !== false,
+            personaName: typeof st.persona_name === 'string' ? st.persona_name : '',
+            personaVoice: typeof st.persona_voice === 'string' ? st.persona_voice : '',
+            soulMd: typeof st.soul_md === 'string' ? st.soul_md : '',
+            memoryMd: typeof st.memory_md === 'string' ? st.memory_md : '',
+            personalityMd: typeof st.personality_md === 'string' ? st.personality_md : '',
+          });
+        }
+      } catch { /* mirror keeps last synced values */ }
       setBoot('ready');
       notify('success', `WordPress Playground / Gutenberg is ready (${handle.remoteUrl}).`);
     } catch (err) {
@@ -276,81 +286,20 @@ export function EditorScreen({
           </p>
         </div>
         <div className="screen-head-actions">
-          <details className="orion-details"><summary>Orion-Synthexis AI for visitors (optional)</summary><p className="field-hint">Adds a chat page + per-page chat box when you export/publish. Off = nothing added. It runs locally in each visitor's browser: their personal Knowledge Packs and chats stay on their device — your website never harvests them to improve this AI or to help build other AI.</p><label className="check" title="Optional Orion-Synthexis plugin: export includes the client-side AI chat page, per-page chat box and a knowledge pack built from the whole site plus knowledge-pack/. Activate the Orion-Synthexis (StanPress AI) plugin in WordPress for editor assistance. Off = zero footprint.">
-            <input
-              type="checkbox"
-              checked={Boolean(site.stanpressAi?.enabled)}
-              onChange={(e) => onToggleStanpressAi(e.target.checked)}
-            />{' '}
-            Orion-Synthexis
-          </label>
-          {site.stanpressAi?.enabled ? (
-            <span className="persona-fields">
-              <label className="persona-field">
-                <span>AI name</span>
-                <input
-                  type="text"
-                  maxLength={80}
-                  placeholder="Orion-Synthexis"
-                  aria-label="Orion-Synthexis persona name (blank keeps its original name)"
-                  value={site.stanpressAi.personaName ?? ''}
-                  onChange={(e) => onStanpressAiPersona(
-                    e.target.value, site.stanpressAi?.personaVoice ?? '')}
-                />
-              </label>
-              <label className="persona-field">
-                <span>Voice / style</span>
-                <input
-                  type="text"
-                  maxLength={500}
-                  placeholder="e.g. Warm, brief, plain-spoken"
-                  aria-label="Orion-Synthexis persona voice or style"
-                  value={site.stanpressAi.personaVoice ?? ''}
-                  onChange={(e) => onStanpressAiPersona(
-                    site.stanpressAi?.personaName ?? '', e.target.value)}
-                />
-              </label>
-
-              {([
-                ['soulMd', 'SOUL.md — who the AI is (purpose, values, voice)'],
-                ['memoryMd', 'MEMORY.md — durable facts & preferences it starts with'],
-                ['personalityMd', 'PERSONALITY.md — tone & style traits'],
-              ] as const).map(([key, label]) => (
-                <label className="persona-field" key={key}>
-                  <span>{label}</span>
-                  <textarea
-                    rows={6}
-                    maxLength={20000}
-                    placeholder="Blank = knowledge-pack file in your site, then the built-in template. Visitors can override locally in the harness — their versions stay on their device and are never harvested."
-                    aria-label={`Orion-Synthexis ${label}`}
-                    value={site.stanpressAi?.[key] ?? ''}
-                    onChange={(e) => onStanpressAiIdentity({
-                      soulMd: site.stanpressAi?.soulMd,
-                      memoryMd: site.stanpressAi?.memoryMd,
-                      personalityMd: site.stanpressAi?.personalityMd,
-                      [key]: e.target.value,
-                    })}
-                  />
-                  <input
-                    type="file"
-                    accept=".md,.markdown,.txt"
-                    aria-label={`Import ${label} from a file`}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      void file.text().then((text) => onStanpressAiIdentity({
-                        soulMd: site.stanpressAi?.soulMd,
-                        memoryMd: site.stanpressAi?.memoryMd,
-                        personalityMd: site.stanpressAi?.personalityMd,
-                        [key]: text.slice(0, 20000),
-                      }));
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
-              ))}
-            </span>
-          ) : null}
+          <details className="orion-details"><summary>Orion-Synthexis AI for visitors (optional)</summary>
+          <p className="field-hint">
+            Managed in <strong>WordPress Admin → Plugins → Orion-Synthexis</strong> — the same
+            screen as standard WordPress: enable toggle, chat page, per-page chat box, editor
+            assistance, persona name/voice, and SOUL.md / MEMORY.md / PERSONALITY.md.
+            Boot the WordPress editor below, open Plugins there, and activate/configure it;
+            this panel mirrors those settings for export/publish.
+          </p>
+          <p className="field-hint">
+            Status: {site.stanpressAi?.enabled
+              ? `on${site.stanpressAi.personaName ? ` · ${site.stanpressAi.personaName}` : ''} · SOUL ${site.stanpressAi.soulMd ? 'custom' : 'default'} · MEMORY ${site.stanpressAi.memoryMd ? 'custom' : 'default'} · PERSONALITY ${site.stanpressAi.personalityMd ? 'custom' : 'default'}`
+              : 'off (plugin inactive or disabled in WordPress) — exports carry zero AI footprint'}
+          </p>
+          <p className="field-hint">It runs locally in each visitor&apos;s browser: their personal Knowledge Packs and chats stay on their device — your website never harvests them to improve this AI or to help build other AI.</p>
           </details>
           {site.kind === 'local' ? (
             <>

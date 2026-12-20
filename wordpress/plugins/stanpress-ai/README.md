@@ -22,7 +22,7 @@ GPL-2.0-or-later. Ported mechanisms from Synthexis KeimKern Studio
 
 `SOUL.md` (who the AI is), `PERSONALITY.md` (tone/style), and
 `MEMORY.md` (durable facts/preferences). Developer defaults in
-Settings > Orion-Synthexis (textareas, .md import, templates) or as
+Plugins > Orion-Synthexis (textareas, .md import, templates) or as
 `SOUL.md`/`MEMORY.md`/`PERSONALITY.md` in the Knowledge Pack folder.
 Visitors override locally in the harness Identity tab — highest
 precedence, browser-only, never harvested. "Remember that …" in chat

@@ -127,7 +127,7 @@ function patchBundle() {
   };
   walk(overlayRoot);
   delta.push("wp-settings.php", "wp-admin/menu.php", "wp-includes/post-thumbnail-template.php");
-  const pluginRoot = join(root, "wordpress/build/wordpress/wp-content/plugins/stanpress-ai");
+  const pluginRoot = join(root, "wordpress/plugins/stanpress-ai"); // source, not stale build copy
   const walkPlugin = (dir, base = dir) => { for (const e of execFileSync("find", [dir, "-type", "f"]).toString().trim().split("\n")) { if (e) delta.push("wp-content/plugins/stanpress-ai/" + e.slice(base.length + 1)); } };
   walkPlugin(pluginRoot);
   const patchedTree = join(root, "wordpress/build/wordpress");
@@ -141,7 +141,7 @@ function patchBundle() {
   const files = readUstar(zlib.zstdDecompressSync(readFileSync(tarPath)));
   if (!files.has("wp-includes/version.php")) throw new Error("tar layout unrecognised");
   for (const rel of delta) {
-    files.set(rel, readFileSync(join(patchedTree, rel)));
+    files.set(rel, readFileSync(rel.startsWith("wp-content/plugins/stanpress-ai/") ? join(pluginRoot, rel.slice("wp-content/plugins/stanpress-ai/".length)) : join(patchedTree, rel)));
     const parts = rel.split("/").slice(0, -1);
     for (let i = 1; i <= parts.length; i++) {
       const dir = parts.slice(0, i).join("/") + "/";
@@ -259,6 +259,9 @@ async function handleGithub(route, url) {
     status, headers: { ...CORS, "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   const path = url.pathname;
+  if (path === "/graphql") return json(200, { data: { repository: { f0: { text: QA_HTML, isBinary: false } } } });
+  if (/^\/repos\/[^/]+\/[^/]+\/git\/blobs\/.+$/.test(path))
+    return json(200, { sha: "a".repeat(40), size: QA_HTML.length, encoding: "base64", content: Buffer.from(QA_HTML).toString("base64") });
   if (path === "/user") return json(200, { id: 424242, login: "qa-stanpress", name: "QA StanPress", email: null });
   if (/^\/repos\/[^/]+\/[^/]+\/git\/ref\/heads\/.+$/.test(path))
     return json(200, { ref: "refs/heads/main", object: { sha: QA_HEAD, type: "commit" } });
@@ -301,7 +304,7 @@ async function main(){
  await nav("Editor").click();
  const pull=page.getByRole("button",{name:/Pull site( now)?/}).first();
  await pull.waitFor({state:"visible",timeout:15000});await pull.click();
- const start=page.getByRole("button",{name:"Start Gutenberg editor",exact:true});
+ const start=page.getByRole("button",{name:"Start visual editor",exact:true});
  await start.waitFor({state:"visible",timeout:30000});await start.click();
  log("booting Playground…");
  let frame=await wpFrame();evidence.checks.gutenbergBooted=true;await sleep(3000);
@@ -358,10 +361,10 @@ async function main(){
  evidence.checks.suggestionsShown=/autofill/i.test(afterText)&&/suggestions/i.test(afterText);
  await screenshot("plugin-editor-sidebar.png");
  // Settings page via wp-admin navigation in frame.
- await frame.evaluate(()=>{location.href="options-general.php?page=stanpress-ai";});
+ await frame.evaluate(()=>{location.href="plugins.php?page=stanpress-ai";});
  await sleep(6000);
  const settingsText=await frame.locator("body").innerText().catch(()=>"" );
- evidence.checks.settingsPage=settingsText.includes("Orion-Synthexis (StanPress AI) by STANBEYOND")&&settingsText.includes("Knowledge pack");
+ evidence.checks.settingsPage=settingsText.includes("Orion-Synthexis by STANBEYOND")&&settingsText.includes("Knowledge pack")&&settingsText.includes("SOUL.md")&&settingsText.includes("MEMORY.md")&&settingsText.includes("PERSONALITY.md")&&/Enabled/.test(settingsText);
  await screenshot("plugin-settings.png");
  evidence.pass=Object.values(evidence.checks).every(Boolean)&&evidence.pageErrors.length===0;
 }

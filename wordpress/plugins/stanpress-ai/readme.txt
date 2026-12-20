@@ -4,7 +4,7 @@ Tags: ai, chat, knowledge base, coding, static site
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.0
+Stable tag: 0.6.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -37,7 +37,7 @@ Features:
 * Tiny per-page chat box (summarize this page / ask).
 * Gutenberg editor autocorrect/autofill/suggestions
   (accept/dismiss, never auto-applied).
-* Persona name/voice settings (Settings > Orion-Synthexis).
+* Persona name/voice settings (Plugins > Orion-Synthexis).
 
 This plugin works standalone on standard WordPress — no StanPress
 Beyond core is required. It also ships bundled with StanPress Beyond,
@@ -55,7 +55,7 @@ decline rather than inventing code.
 1. Upload the plugin zip via Plugins > Add New > Upload Plugin, or
    unzip into wp-content/plugins/ (folder name: stanpress-ai).
 2. Activate "Orion-Synthexis by STANBEYOND".
-3. Configure under Settings > Orion-Synthexis, then place
+3. Configure under Plugins > Orion-Synthexis, then place
    [stanpress_ai_chat] or the block on any page.
 
 == Frequently Asked Questions ==
@@ -74,6 +74,11 @@ No. Standard WordPress is fully supported. StanPress Beyond is only
 needed for the static-export workflow.
 
 == Changelog ==
+
+= 0.6.1 =
+* Settings moved under Plugins > Orion-Synthexis (with Settings
+  action link on the Plugins screen) — same screen in standard
+  WordPress and StanPress Beyond; master enable toggle.
 
 = 0.6.0 =
 * SOUL.md / MEMORY.md / PERSONALITY.md identity files: developer

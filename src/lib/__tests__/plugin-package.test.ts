@@ -19,7 +19,7 @@ describe("standalone WordPress plugin package", () => {
     expect(php).toContain("Requires PHP:      7.4");
     expect(php).toContain("Educational AI Technology developed by");
     expect(php).toContain("never harvests them to improve this AI");
-    expect(pluginVersion(php)).toBe("0.6.0");
+    expect(pluginVersion(php)).toBe("0.6.1");
   });
 
   it("no StanPress-core dependency; graceful standalone paths", () => {
@@ -36,7 +36,7 @@ describe("standalone WordPress plugin package", () => {
 
   it("readme.txt carries disclosures and standalone install", () => {
     expect(readme).toContain("=== Orion-Synthexis by STANBEYOND ===");
-    expect(readme).toContain("Stable tag: 0.6.0");
+    expect(readme).toContain("Stable tag: 0.6.1");
     expect(readme).toContain("Educational AI Technology developed by");
     expect(readme).toContain("never harvests them to improve this AI");
     expect(readme).toContain("no StanPress");
@@ -45,7 +45,7 @@ describe("standalone WordPress plugin package", () => {
   it("zip is deterministic, slug-rooted, plugin files only", () => {
     const a = packagePlugin(mkdtempSync(join(tmpdir(), "spai-a-")));
     const b = packagePlugin(mkdtempSync(join(tmpdir(), "spai-b-")));
-    expect(a.outPath.endsWith("orion-synthexis-0.6.0.zip")).toBe(true);
+    expect(a.outPath.endsWith("orion-synthexis-0.6.1.zip")).toBe(true);
     expect(a.sha256).toBe(b.sha256);
     const names = a.entries.map((e: { name: string }) => e.name);
     expect(names.every((n: string) => n.startsWith("stanpress-ai/"))).toBe(true);
@@ -60,5 +60,30 @@ describe("standalone WordPress plugin package", () => {
     expect(zip.readUInt32LE(0)).toBe(0x04034b50);
     expect(crc32(Buffer.from("123456789"))).toBe(0xcbf43926);
     expect(buildZip([["x.txt", Buffer.from("hi")]]).length).toBeGreaterThan(50);
+  });
+});
+
+describe("Plugins-screen source of truth (Stanley 2026-12-20)", () => {
+  it("settings live under Plugins with action link + master toggle", () => {
+    expect(php).toContain("add_plugins_page(");
+    expect(php).not.toContain("add_options_page(");
+    expect(php).toContain("plugin_action_links_' . plugin_basename( __FILE__ )");
+    expect(php).toContain("plugins.php?page=stanpress-ai");
+    expect(php).toContain("'enabled'   => true");
+    expect(php).toContain("[enabled]\" value=\"1\"");
+    expect(php).toContain("manage_options");
+    expect(php).toContain("settings_fields( 'stanpress_ai' )"); // nonce
+    for (const f of ["chat_page", "widget", "editor", "persona_name", "persona_voice"])
+      expect(php).toContain(`[${f}]`);
+    expect(php).toContain("[<?php echo esc_attr( $key ); ?>_md]"); // SOUL/MEMORY/PERSONALITY
+  });
+  it("host Editor is a read-only mirror synced from WP options", () => {
+    const editor = readFileSync(join(process.cwd(), "src/components/EditorScreen.tsx"), "utf8");
+    const adapter = readFileSync(join(process.cwd(), "src/components/libAdapter.ts"), "utf8");
+    expect(editor).toContain("WordPress Admin → Plugins → Orion-Synthexis");
+    expect(editor).not.toContain("onToggleStanpressAi");
+    expect(editor).not.toContain("onStanpressAiIdentity");
+    expect(adapter).toContain("stanpress_ai_settings");
+    expect(adapter).toContain("is_plugin_active('stanpress-ai/stanpress-ai.php')");
   });
 });

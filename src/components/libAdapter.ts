@@ -1798,6 +1798,9 @@ export interface PlaygroundHandle {
   /** Exact remote.html URL booted (bundled loopback in shipping builds). */
   remoteUrl: string;
   exportHtml?: () => Promise<string | null>;
+  /** Orion-Synthexis settings from WP options (Plugins screen is
+   * source of truth); null when plugin inactive/unavailable. */
+  readAiSettings?: () => Promise<Record<string, unknown> | null>;
   dispose?: () => void;
 }
 
@@ -1880,9 +1883,24 @@ export async function bootPlaygroundAdapter(
           return text.trim() ? text : null;
         }
       : undefined;
+  const readAiSettings =
+    typeof raw?.runPHP === 'function'
+      ? async (): Promise<Record<string, unknown> | null> => {
+          const php =
+            `<?php require '/wordpress/wp-load.php'; ` +
+            `if (!function_exists('is_plugin_active')) require_once ABSPATH . 'wp-admin/includes/plugin.php'; ` +
+            `$active = is_plugin_active('stanpress-ai/stanpress-ai.php'); ` +
+            `$s = get_option('stanpress_ai_settings', []); ` +
+            `echo json_encode(['pluginActive' => $active, 'settings' => is_array($s) ? $s : []]);`;
+          const out = await raw.runPHP(php);
+          const text = typeof out === 'string' ? out : str(pick(out, 'text', 'output', 'result'));
+          try { return JSON.parse(text); } catch { return null; }
+        }
+      : undefined;
   return {
     remoteUrl,
     exportHtml,
+    readAiSettings,
     dispose: typeof raw?.dispose === 'function' ? () => raw.dispose() : undefined,
   };
 }

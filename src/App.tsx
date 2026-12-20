@@ -631,25 +631,10 @@ export default function App() {
               onExportFolder={() => void exportActiveFolder()}
               onNavigate={navigate}
               notify={notify}
-              onToggleStanpressAi={(enabled) => {
+              onStanpressAiSync={(ai) => {
                 if (!activeSite) return;
                 setSites((prev) => prev.map((s) => s.id === activeSite.id
-                  ? { ...s, stanpressAi: { ...s.stanpressAi, enabled } }
-                  : s));
-                notify('info', enabled
-                  ? 'Orion-Synthexis on for this site: exports/pushes include the AI chat page, per-page chat box and knowledge pack. Activate the Orion-Synthexis (StanPress AI) plugin in WordPress for editor autocorrect/autofill.'
-                  : 'Orion-Synthexis off for this site: exports carry zero AI footprint.');
-              }}
-              onStanpressAiPersona={(personaName, personaVoice) => {
-                if (!activeSite) return;
-                setSites((prev) => prev.map((s) => s.id === activeSite.id
-                  ? { ...s, stanpressAi: { ...s.stanpressAi, enabled: true, personaName, personaVoice } }
-                  : s));
-              }}
-              onStanpressAiIdentity={(identity) => {
-                if (!activeSite) return;
-                setSites((prev) => prev.map((s) => s.id === activeSite.id
-                  ? { ...s, stanpressAi: { ...s.stanpressAi, enabled: true, ...identity } }
+                  ? { ...s, stanpressAi: ai }
                   : s));
               }}
             />

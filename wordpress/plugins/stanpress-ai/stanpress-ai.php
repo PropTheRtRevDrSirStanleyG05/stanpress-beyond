@@ -3,7 +3,7 @@
  * Plugin Name:       Orion-Synthexis by STANBEYOND
  * Plugin URI:        https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond
  * Description:       Orion-Synthexis, optional client-side Chimera+Pseudo-AI for static sites: the whole website becomes its knowledge pack, plus an optional Knowledge Pack folder. Adds a full client-side coding harness page (ai-chat.html: three-layer Knowledge Packs, virtual workspace, sandboxed verifier, learned skills), a tiny per-page chat box (summarize/ask), and editor autocorrect/autofill/suggestions. No server, no API keys — everything runs in the visitor's browser.
- * Version:           0.6.0
+ * Version:           0.6.1
  * Author:            Stanley Garland (STANBEYOND)
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -12,7 +12,7 @@
  * Tested up to:      7.2
  * Requires PHP:      7.4
  *
- * Works standalone on standard WordPress (Settings > Orion-Synthexis,
+ * Works standalone on standard WordPress (Plugins > Orion-Synthexis,
  * [stanpress_ai_chat] shortcode / block, per-page widget, Gutenberg
  * editor help) and bundled with StanPress Beyond for static export.
  * No StanPress core is required: the stanpress_site_profile filter is
@@ -37,7 +37,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'STANPRESS_AI_VERSION', '0.6.0' );
+define( 'STANPRESS_AI_VERSION', '0.6.1' );
 define( 'STANPRESS_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'STANPRESS_AI_URL', plugin_dir_url( __FILE__ ) );
 /** Devs drop extra knowledge files here (md/txt/json/html). */
@@ -49,6 +49,7 @@ class StanPress_AI {
 
 	public static function defaults() {
 		return array(
+			'enabled'   => true,   // Master toggle (Plugins > Orion-Synthexis).
 			'chat_page' => true,   // Standard AI Chat UI page on export.
 			'widget'    => true,   // Tiny per-page chat box on exported pages.
 			'editor'    => true,   // Autocorrect/autofill/suggestions in Gutenberg.
@@ -75,6 +76,7 @@ class StanPress_AI {
 
 	public static function register_hooks() {
 		add_action( 'admin_menu', array( __CLASS__, 'admin_menu' ) );
+		add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), array( __CLASS__, 'plugin_action_links' ) );
 		add_action( 'admin_init', array( __CLASS__, 'register_settings' ) );
 		add_action( 'init', array( __CLASS__, 'register_block' ) );
 		add_shortcode( 'stanpress_ai_chat', array( __CLASS__, 'chat_shortcode' ) );
@@ -90,14 +92,26 @@ class StanPress_AI {
 
 	/* ------------------------------------------------ settings UI */
 
+	/** Primary controls live under Plugins (Stanley, 2026-12-20):
+	 * the same screen in standard WordPress and in StanPress Beyond's
+	 * bundled WP admin. Host Editor UI is a read-only mirror. */
 	public static function admin_menu() {
-		add_options_page(
+		add_plugins_page(
 			__( 'Orion-Synthexis', 'stanpress-ai' ),
 			__( 'Orion-Synthexis', 'stanpress-ai' ),
 			'manage_options',
 			'stanpress-ai',
 			array( __CLASS__, 'settings_page' )
 		);
+	}
+
+	public static function plugin_action_links( $links ) {
+		array_unshift(
+			$links,
+			'<a href="' . esc_url( admin_url( 'plugins.php?page=stanpress-ai' ) ) . '">'
+				. esc_html__( 'Settings', 'stanpress-ai' ) . '</a>'
+		);
+		return $links;
 	}
 
 	public static function register_settings() {
@@ -118,6 +132,7 @@ class StanPress_AI {
 		$name  = function_exists( 'mb_substr' ) ? mb_substr( $name, 0, 80 ) : substr( $name, 0, 80 );
 		$voice = function_exists( 'mb_substr' ) ? mb_substr( $voice, 0, 500 ) : substr( $voice, 0, 500 );
 		return array(
+			'enabled'       => ! empty( $input['enabled'] ),
 			'chat_page'     => ! empty( $input['chat_page'] ),
 			'widget'        => ! empty( $input['widget'] ),
 			'editor'        => ! empty( $input['editor'] ),
@@ -256,8 +271,9 @@ class StanPress_AI {
 		$chunks   = count( $index['chunks'] );
 		?>
 		<div class="wrap">
-			<h1><?php esc_html_e( 'Orion-Synthexis (StanPress AI) by STANBEYOND', 'stanpress-ai' ); ?></h1>
+			<h1><?php esc_html_e( 'Orion-Synthexis by STANBEYOND', 'stanpress-ai' ); ?></h1>
 			<p><?php esc_html_e( 'Your whole website becomes the AI\'s knowledge pack. Everything runs client-side in the visitor\'s browser — no server, no API keys, works on free static hosting. Answers cite their source pages and decline honestly when the site does not cover a question.', 'stanpress-ai' ); ?></p>
+			<p><?php echo esc_html( self::persona()['personaName'] . ' is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.' ); ?></p>
 			<p><?php echo esc_html( self::privacy_disclosure( self::persona()['personaName'] ) ); ?></p>
 			<p>
 				<?php
@@ -274,6 +290,11 @@ class StanPress_AI {
 			<form method="post" action="options.php">
 				<?php settings_fields( 'stanpress_ai' ); ?>
 				<table class="form-table" role="presentation">
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Orion-Synthexis', 'stanpress-ai' ); ?></th>
+						<td><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[enabled]" value="1" <?php checked( $s['enabled'] ); ?>>
+						<?php esc_html_e( 'Enabled — chat page, per-page chat box, editor assistance and static export. Off = zero Orion-Synthexis footprint. This Plugins screen is the source of truth in standard WordPress and StanPress Beyond alike.', 'stanpress-ai' ); ?></label></td>
+					</tr>
 					<tr>
 						<th scope="row"><?php esc_html_e( 'AI Chat page', 'stanpress-ai' ); ?></th>
 						<td><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[chat_page]" value="1" <?php checked( $s['chat_page'] ); ?>>
@@ -380,6 +401,9 @@ class StanPress_AI {
 	}
 
 	public static function chat_shortcode( $atts = array() ) {
+		if ( empty( self::settings()['enabled'] ) ) {
+			return '';
+		}
 		$atts    = shortcode_atts( array( 'harness' => '' ), is_array( $atts ) ? $atts : array(), 'stanpress_ai_chat' );
 		$harness = in_array( strtolower( (string) $atts['harness'] ), array( '1', 'yes', 'true' ), true );
 		wp_enqueue_script(
@@ -409,7 +433,7 @@ class StanPress_AI {
 
 	public static function enqueue_frontend() {
 		$s = self::settings();
-		if ( empty( $s['widget'] ) || is_admin() ) {
+		if ( empty( $s['enabled'] ) || empty( $s['widget'] ) || is_admin() ) {
 			return;
 		}
 		wp_enqueue_script(
@@ -430,7 +454,7 @@ class StanPress_AI {
 	/** Engine autoInit mounts the widget off this <html> attribute. */
 	public static function html_attributes( $output ) {
 		$s = self::settings();
-		if ( ! empty( $s['widget'] ) && ! is_admin() ) {
+		if ( ! empty( $s['enabled'] ) && ! empty( $s['widget'] ) && ! is_admin() ) {
 			$output .= ' data-stanpress-ai-widget';
 		}
 		return $output;
@@ -438,7 +462,7 @@ class StanPress_AI {
 
 	public static function body_class( $classes ) {
 		$s = self::settings();
-		if ( ! empty( $s['widget'] ) && ! is_admin() ) {
+		if ( ! empty( $s['enabled'] ) && ! empty( $s['widget'] ) && ! is_admin() ) {
 			// Engine autoInit reads this attribute via a companion filter
 			// on language_attributes in exported documents; in WP preview
 			// the widget mounts from the data attribute added below.
@@ -451,7 +475,7 @@ class StanPress_AI {
 
 	public static function enqueue_editor() {
 		$s = self::settings();
-		if ( empty( $s['editor'] ) ) {
+		if ( empty( $s['enabled'] ) || empty( $s['editor'] ) ) {
 			return;
 		}
 		wp_enqueue_script(

@@ -1,7 +1,7 @@
 // Orion-Synthexis (StanPress AI plugin) static-export integration. GPLv2+.
 //
 // When enabled for a site (the optional Orion-Synthexis plugin activated in
-// WordPress + the per-site host toggle), export gains:
+// WordPress Plugins screen), export gains:
 //   stanpress-ai/stanpress-ai.js   client-side Chimera+Pseudo-AI engine
 //   stanpress-ai/knowledge.json    versioned knowledge pack: the entire
 //                                  website + knowledge-pack/ folder
@@ -73,7 +73,7 @@ export function sanitizePersona(
 /* ------------------------------------------------ identity files */
 /** SOUL.md = who the AI is; PERSONALITY.md = tone/style traits;
  * MEMORY.md = durable facts/preferences. Developer defaults come
- * from settings/host fields or knowledge-pack/SOUL.md etc.; visitors
+ * from Plugins settings or knowledge-pack/SOUL.md etc.; visitors
  * override locally in the harness (highest precedence, never
  * harvested). No content/safety filters: identity steers voice and
  * memory, it never gates topics. Templates mirror the client engine
@@ -152,7 +152,7 @@ export function isIdentityPackPath(path: string): boolean {
   return /^knowledge-pack\/(soul|memory|personality)\.md$/i.test(path);
 }
 
-/** Effective developer identity: explicit settings/host fields win,
+/** Effective developer identity: explicit Plugins settings win,
  * then knowledge-pack files, then the editable templates. */
 export function resolveIdentity(
   files: LocalSiteFile[],
@@ -366,7 +366,7 @@ export function aiDisclosure(personaName: string): string {
  * Fixed privacy disclosure, shown wherever the educational disclosure
  * is (AI Chat/harness page, shortcode/block chat, per-page widget,
  * Knowledge Packs + skills panels, identity/privacy answers, plugin
- * settings, host Editor toggle). Persona settings may rename the AI;
+ * settings, host Editor mirror). Persona settings may rename the AI;
  * they cannot remove this line. It is true by construction: the
  * engine is client-side only, visitor packs/chats live in the
  * visitor's browser storage, and a static site has no endpoint that
