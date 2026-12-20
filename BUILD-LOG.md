@@ -786,3 +786,5 @@
   | `StanPress.Beyond_0.1.4_amd64.AppImage.sig` | 448 B | `sha256:c7fcd3eaa1114485b75d3eb9bced5914aa2212e107973ea04748d2bc923ab147` |
   | `orion-synthexis-0.6.1.zip` | 527,060 B (0.5 MiB) | `sha256:90a86a1eae0ed0b999e725c5b24794faab4fcafc7fce7075831a4f5b74529f5f` |
   | `latest.json` | 3,560 B | `sha256:7de42247737c003419eb3fab3066bde1772ce49c3248c744ad31c27a0352b5b1` |
+
+- 2026-12-20 — v0.1.5 prepared (Android Playground boot served from APK assets + loopback cleartext + CI APK asset guard; WP-first Editor, whole site inside WordPress, no host file selector; single-payload import primary with chunked silent fallback); approved by Stanley, ready to tag.
