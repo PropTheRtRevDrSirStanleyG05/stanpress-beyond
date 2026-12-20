@@ -1073,6 +1073,7 @@
 		['thanks', ['thank you so much', 'thanks a lot', 'appreciate it', 'many thanks']],
 		['smalltalk', ['how are you doing today', 'how is your day', 'what is up', 'how do you feel']],
 		['identity', ['who are you', 'what is your name', 'are you an ai', 'what are you']],
+		['privacy', ['is this private', 'do you collect my data', 'are my chats harvested', 'do you harvest my data', 'is my data used for training', 'where does my data go']],
 		['capabilities', ['what can you do', 'what are your capabilities', 'how can you help me', 'what do you do']],
 		['summarize', ['summarize this text', 'give me a summary', 'tldr of this', 'shorten this passage']],
 		['paraphrase', ['paraphrase this sentence', 'reword this please', 'say this differently', 'rewrite this in other words']],
@@ -1626,8 +1627,16 @@
 				'conducting seeded flagship experts that stay on disk until needed. ' +
 				"Right now you're talking to my conversational tier — templates and " +
 				'retrieval, no generation. ' + this.personaName +
-				' is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.' + this.voiceSuffix(),
+				' is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute. ' +
+				this.personaName + ' runs locally in your browser. Your personal Knowledge Packs and chats stay on your device — the website you are visiting never harvests them to improve this AI or to help build other AI.' + this.voiceSuffix(),
 				0.96, 'persona-template', 'identity');
+		if (intent === 'privacy' && conf >= 0.4)
+			return convAns(this.personaName +
+				' runs locally in your browser. Your personal Knowledge Packs ' +
+				'and chats stay on your device — the website you are visiting ' +
+				'never harvests them to improve this AI or to help build ' +
+				'other AI.' + this.voiceSuffix(),
+				0.96, 'privacy-template', 'privacy');
 		if (intent === 'capabilities' && conf >= 0.4)
 			return convAns('Without waking a generated model I can: chat and track topics, ' +
 				'fill forms (reminders, meetings, bug reports), recall verified answers, ' +
@@ -1736,7 +1745,7 @@
 			'are you real'],
 			"I'm real software, yes — {persona}. Part pseudo-AI (templates, " +
 			'retrieval, symbolic engines), part seeded generated models that ' +
-			'wake only when needed. {persona} is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.'],
+			'wake only when needed. {persona} is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute. {persona} runs locally in your browser. Your personal Knowledge Packs and chats stay on your device — the website you are visiting never harvests them to improve this AI or to help build other AI.'],
 		[['do you have feelings', 'do you feel', 'are you conscious',
 			'are you sentient', 'do you have emotions'],
 			"I don't have feelings or consciousness — I recognize sentiment " +
@@ -1746,7 +1755,11 @@
 			'who is your creator'],
 			'Stanley Garland built me as part of STANBEYOND / Synthexis ' +
 			'KeimKern Studio — a hybrid pseudo-AI and seeded-model engine ' +
-			'that runs light on RAM. {persona} is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.'],
+			'that runs light on RAM. {persona} is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute. {persona} runs locally in your browser. Your personal Knowledge Packs and chats stay on your device — the website you are visiting never harvests them to improve this AI or to help build other AI.'],
+		[['is this private', 'do you collect my data', 'are my chats harvested',
+			'do you harvest', 'used for training', 'where does my data go',
+			'do you send my data', 'is my data safe'],
+			'{persona} runs locally in your browser. Your personal Knowledge Packs and chats stay on your device — the website you are visiting never harvests them to improve this AI or to help build other AI.'],
 		[['how old are you', 'what is your age'],
 			"I don't have an age like a person — I'm a young build, still " +
 			'being assembled piece by piece.'],
@@ -2270,7 +2283,8 @@
 			return this.finish(convAns("I'm " + this.personaName +
 				', the combined pseudo-AI and seeded-model intelligence in ' +
 				'Synthexis KeimKern Studio. ' + this.personaName +
-				' is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.' + this.voiceSuffix(),
+				' is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute. ' +
+				this.personaName + ' runs locally in your browser. Your personal Knowledge Packs and chats stay on your device — the website you are visiting never harvests them to improve this AI or to help build other AI.' + this.voiceSuffix(),
 				0.98, 'identity-template', 'identity'));
 		if (n.indexOf('tell me a joke') >= 0 || n === 'joke' || n.indexOf('make me laugh') >= 0) {
 			var jokes = ['Why do programmers prefer dark mode? Because light attracts bugs.',

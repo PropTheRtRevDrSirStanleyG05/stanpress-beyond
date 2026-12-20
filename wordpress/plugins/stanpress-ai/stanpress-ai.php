@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Orion-Synthexis (StanPress AI) by STANBEYOND
  * Description:       Orion-Synthexis, optional client-side Chimera+Pseudo-AI for static sites: the whole website becomes its knowledge pack, plus an optional Knowledge Pack folder. Adds a full client-side coding harness page (ai-chat.html: three-layer Knowledge Packs, virtual workspace, sandboxed verifier, learned skills), a tiny per-page chat box (summarize/ask), and editor autocorrect/autofill/suggestions. No server, no API keys — everything runs in the visitor's browser.
- * Version:           0.5.0
+ * Version:           0.5.1
  * Author:            Stanley Garland (STANBEYOND)
  * License:           GPL-2.0-or-later
  * Text Domain:       stanpress-ai
@@ -23,7 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'STANPRESS_AI_VERSION', '0.5.0' );
+define( 'STANPRESS_AI_VERSION', '0.5.1' );
 define( 'STANPRESS_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'STANPRESS_AI_URL', plugin_dir_url( __FILE__ ) );
 /** Devs drop extra knowledge files here (md/txt/json/html). */
@@ -103,6 +103,17 @@ class StanPress_AI {
 		);
 	}
 
+	/** Fixed privacy disclosure (non-removable): visitor Knowledge
+	 * Packs and chats live only in the visitor's browser; the static
+	 * site being visited never harvests them to improve this AI or
+	 * to help build other AI. */
+	public static function privacy_disclosure( $persona_name ) {
+		return $persona_name . ' runs locally in your browser. '
+			. 'Your personal Knowledge Packs and chats stay on your device — '
+			. 'the website you are visiting never harvests them to improve '
+			. 'this AI or to help build other AI.';
+	}
+
 	/** Configured persona for chat page, widget, editor, and export.
 	 * Blank or the legacy default 'StanPress AI' resolves to the AI's
 	 * original name, Orion-Synthexis; a custom name still overrides. */
@@ -144,6 +155,7 @@ class StanPress_AI {
 		<div class="wrap">
 			<h1><?php esc_html_e( 'Orion-Synthexis (StanPress AI) by STANBEYOND', 'stanpress-ai' ); ?></h1>
 			<p><?php esc_html_e( 'Your whole website becomes the AI\'s knowledge pack. Everything runs client-side in the visitor\'s browser — no server, no API keys, works on free static hosting. Answers cite their source pages and decline honestly when the site does not cover a question.', 'stanpress-ai' ); ?></p>
+			<p><?php echo esc_html( self::privacy_disclosure( self::persona()['personaName'] ) ); ?></p>
 			<p>
 				<?php
 				printf(
@@ -232,13 +244,16 @@ class StanPress_AI {
 			'before'
 		);
 		self::inline_config( 'stanpress-ai' );
-		// Fixed disclosure: persona settings rename the AI but cannot
-		// remove who developed it.
+		// Fixed disclosures: persona settings rename the AI but cannot
+		// remove who developed it, nor the local-only privacy line.
 		$persona = self::persona();
 		return '<div data-stanpress-ai-chat></div>'
 			. '<p class="stanpress-ai-disclosure">'
 			. esc_html( $persona['personaName'] )
-			. ' is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.</p>';
+			. ' is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.</p>'
+			. '<p class="stanpress-ai-privacy-disclosure">'
+			. esc_html( self::privacy_disclosure( $persona['personaName'] ) )
+			. '</p>';
 	}
 
 	public static function enqueue_frontend() {

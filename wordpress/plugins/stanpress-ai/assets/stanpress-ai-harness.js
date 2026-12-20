@@ -20,7 +20,7 @@
 (function (global) {
 	'use strict';
 
-	var VERSION = '0.5.0';
+	var VERSION = '0.5.1';
 	var LAYERS = ['visitor', 'developer', 'site'];
 	var LAYER_LABEL = {
 		visitor: 'Your pack',
@@ -36,6 +36,19 @@
 	var LAYER_TIER = { visitor: 3000, developer: 2000, site: 1000 };
 
 	function core() { return global.StanPressAI || null; }
+	/* Fixed privacy disclosure (non-removable): visitor packs, chats,
+	 * workspace and skills live only in this browser; the static site
+	 * being visited never harvests them to improve this AI or to help
+	 * build other AI. Shown in the harness footer, Knowledge Packs
+	 * panel and learned-skills export/import area. */
+	function privacyDisclosure(personaName) {
+		var c = core();
+		if (c && c.privacyDisclosure) return c.privacyDisclosure(personaName);
+		return personaName + ' runs locally in your browser. ' +
+			'Your personal Knowledge Packs and chats stay on your device — ' +
+			'the website you are visiting never harvests them to improve ' +
+			'this AI or to help build other AI.';
+	}
 	function norm(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
 	function words(s) { return norm(s).split(/[^a-z0-9\u00C0-\uFFFF]+/i).filter(Boolean); }
 	function esc(s) {
@@ -1382,7 +1395,7 @@
 			'Answers search your imported packs first, then the developer pack, ' +
 			'then this website — citations say which. Ask for a code change ' +
 			'(e.g. “change main.js to log the title”) and you get a diff to ' +
-			'verify, accept, or reject. Nothing is sent anywhere.'));
+			'verify, accept, or reject. ' + privacyDisclosure(persona.personaName)));
 		var log = el('div', 'spai-h-log');
 		log.setAttribute('aria-live', 'polite');
 		log.appendChild(el('div', 'spai-h-msg spai-h-bot',
@@ -1740,7 +1753,8 @@
 			'Precedence: your imported packs first, then the developer pack ' +
 			'shipped with this site, then the website itself. Your packs are ' +
 			'stored only in this browser (IndexedDB/OPFS) — clear them anytime; ' +
-			'they never touch the site or its hosting.'));
+			'they never touch the site or its hosting. ' +
+			privacyDisclosure(persona.personaName)));
 		var packRow = el('div', 'spai-h-row');
 		var packInput = el('input');
 		packInput.type = 'file';
@@ -1772,7 +1786,9 @@
 		packsPanel.appendChild(el('p', 'spai-h-note',
 			'Skills are macros learned from accepted changes plus the Online RLS ' +
 			'weights. Export one .json and import it on any StanPress site to ' +
-			'carry your customized ' + persona.personaName + ' with you.'));
+			'carry your customized ' + persona.personaName + ' with you. ' +
+			'Exporting is the only way they leave this device, and only when ' +
+			'you choose it: ' + privacyDisclosure(persona.personaName)));
 		var skillRow = el('div', 'spai-h-row');
 		var skillInput = el('input');
 		skillInput.type = 'file';
@@ -1965,10 +1981,12 @@
 		verifyPanel.appendChild(verifyOut);
 		verifyPanel.appendChild(sandboxMount);
 
-		/* disclosure: fixed, non-removable */
+		/* disclosures: fixed, non-removable */
 		root.appendChild(el('p', 'spai-h-note spai-h-disclosure',
 			persona.personaName + ' is an Educational AI Technology developed by ' +
 			'STANBEYOND / The Stanley Garland Institute.'));
+		root.appendChild(el('p', 'spai-h-note spai-h-privacy-disclosure',
+			privacyDisclosure(persona.personaName)));
 
 		/* restore persisted state, then index */
 		renderTree();
@@ -2028,6 +2046,7 @@
 		opfsLoadWorkspace: opfsLoadWorkspace,
 		workerSource: workerSource, WorkerClient: WorkerClient,
 		highlight: highlight, mountHarness: mountHarness,
+		privacyDisclosure: privacyDisclosure,
 	};
 	global.StanPressAIHarness = api;
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;

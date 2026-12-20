@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
-import { augmentExportWithAi, aiChatPageHtml } from "../stanpressAi";
+import { augmentExportWithAi, aiChatPageHtml, aiPrivacyDisclosure } from "../stanpressAi";
 import type { LocalSiteFile } from "../localSite";
 
 // Shipped engine + harness exactly as exported sites run them.
@@ -264,7 +264,40 @@ describe("export integration", () => {
   });
 
   it("engine version bumped, harness version matches", () => {
-    expect(AI.version).toBe("0.5.0");
-    expect(H.version).toBe("0.5.0");
+    expect(AI.version).toBe("0.5.1");
+    expect(H.version).toBe("0.5.1");
+  });
+
+  it("privacy disclosure: fixed wording, every exported surface", () => {
+    const priv = aiPrivacyDisclosure("Orion-Synthexis");
+    expect(priv).toBe(
+      "Orion-Synthexis runs locally in your browser. Your personal " +
+      "Knowledge Packs and chats stay on your device — the website you " +
+      "are visiting never harvests them to improve this AI or to help " +
+      "build other AI.");
+    // Persona rename keeps the line, with the configured name.
+    expect(aiPrivacyDisclosure("Ada")).toContain("Ada runs locally");
+    expect(aiChatPageHtml("My Site")).toContain(priv);
+    expect(aiChatPageHtml("My Site", { personaName: "Ada" }))
+      .toContain(aiPrivacyDisclosure("Ada"));
+    // Engine (chat/shortcode/widget footer) + harness (footer, packs
+    // panel, skills export/import) carry the same fixed line.
+    expect(AI.privacyDisclosure("Orion-Synthexis")).toBe(priv);
+    expect(H.privacyDisclosure("Orion-Synthexis")).toBe(priv);
+    const out = augmentExportWithAi(files, { enabled: true, siteName: "My Site" });
+    const byPath = new Map(out.map((f) => [f.path, f.content ?? ""]));
+    expect(byPath.get("ai-chat.html")).toContain(priv);
+    for (const asset of ["stanpress-ai/stanpress-ai.js",
+      "stanpress-ai/stanpress-ai-harness.js",
+      "stanpress-ai/stanpress-ai-fluency.js"]) {
+      expect(byPath.get(asset)).toContain("never harvests them to improve");
+      expect(byPath.get(asset)).toContain("help build other AI");
+    }
+    // PHP shortcode/block + settings carry it too; plugin is 0.5.1.
+    const php = readFileSync(join(assets, "../stanpress-ai.php"), "utf8");
+    expect(php).toContain("stanpress-ai-privacy-disclosure");
+    expect(php).toContain("never harvests them to improve");
+    expect(php).toContain("Version:           0.5.1");
+    expect(php).toContain("'STANPRESS_AI_VERSION', '0.5.1'");
   });
 });

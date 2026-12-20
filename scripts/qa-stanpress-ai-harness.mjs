@@ -36,6 +36,7 @@ writeFileSync(join(SITE, "ai-chat.html"),
   `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Ask Orion-Synthexis</title></head>
 <body><h1>Ask Orion-Synthexis</h1>
 <p class="spai-disclosure">Orion-Synthexis is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.</p>
+<p class="spai-privacy-disclosure">Orion-Synthexis runs locally in your browser. Your personal Knowledge Packs and chats stay on your device — the website you are visiting never harvests them to improve this AI or to help build other AI.</p>
 <div data-stanpress-ai-harness></div>
 <script src="stanpress-ai/stanpress-ai.js" defer></script></body></html>`);
 for (const name of ["stanpress-ai.js", "stanpress-ai-harness.js",
@@ -87,9 +88,15 @@ try {
   evidence.checks.disclosureVisible = await page.evaluate(() =>
     document.body.textContent.includes(
       "Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute."));
+  evidence.checks.privacyDisclosureVisible = await page.evaluate(() =>
+    document.body.textContent.includes(
+      "runs locally in your browser. Your personal Knowledge Packs and " +
+      "chats stay on your device — the website you are visiting never " +
+      "harvests them to improve this AI or to help build other AI.") &&
+    !!document.querySelector(".spai-h-privacy-disclosure"));
 
   // Import visitor pack via the real file input.
-  await page.click("text=Knowledge Packs");
+  await page.click(".spai-h-tab:text-is('Knowledge Packs')");
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
     page.click("text=Import pack files…"),
@@ -153,7 +160,7 @@ try {
   evidence.checks.staticCheck = true;
 
   // Skills export downloads a portable pack.
-  await page.click("text=Knowledge Packs");
+  await page.click(".spai-h-tab:text-is('Knowledge Packs')");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.click("text=Export skills + my packs (.json)"),
@@ -168,7 +175,7 @@ try {
   // Reload: pack + workspace restored from IndexedDB.
   await page.reload();
   await page.waitForFunction(() => document.body.textContent.includes("Ready."));
-  await page.click("text=Knowledge Packs");
+  await page.click(".spai-h-tab:text-is('Knowledge Packs')");
   evidence.checks.packPersisted = await page.evaluate(() =>
     document.body.textContent.includes("visitor-pack"));
 

@@ -227,6 +227,20 @@ export function aiDisclosure(personaName: string): string {
   return `${personaName} is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.`;
 }
 
+/**
+ * Fixed privacy disclosure, shown wherever the educational disclosure
+ * is (AI Chat/harness page, shortcode/block chat, per-page widget,
+ * Knowledge Packs + skills panels, identity/privacy answers, plugin
+ * settings, host Editor toggle). Persona settings may rename the AI;
+ * they cannot remove this line. It is true by construction: the
+ * engine is client-side only, visitor packs/chats live in the
+ * visitor's browser storage, and a static site has no endpoint that
+ * could receive them.
+ */
+export function aiPrivacyDisclosure(personaName: string): string {
+  return `${personaName} runs locally in your browser. Your personal Knowledge Packs and chats stay on your device — the website you are visiting never harvests them to improve this AI or to help build other AI.`;
+}
+
 export function aiChatPageHtml(
   siteName: string,
   personaInput?: StanPressAiOptions["persona"] | string,
@@ -248,6 +262,7 @@ export function aiChatPageHtml(
     "<body>",
     `<h1>Ask ${personaName} about ${name}</h1>`,
     `<p class="spai-disclosure">${escapeHtml(aiDisclosure(persona.personaName))}</p>`,
+    `<p class="spai-privacy-disclosure">${escapeHtml(aiPrivacyDisclosure(persona.personaName))}</p>`,
     ...(voice ? [voice] : []),
     "<p>A full coding harness in your browser: import your own Knowledge Packs, edit a project workspace, verify in a sandbox, and carry learned skills between sites. Your packs and files never leave this browser.</p>",
     "<div data-stanpress-ai-harness></div>",

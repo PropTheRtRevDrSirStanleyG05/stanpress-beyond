@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   aiChatPageHtml,
   aiDisclosure,
+  aiPrivacyDisclosure,
   augmentExportWithAi,
   buildKnowledgeIndex,
   injectWidget,
@@ -143,6 +144,18 @@ describe("(d) persona name/voice in answers", () => {
       .respond("who are you?").text).toContain(aiDisclosure("Ada"));
     expect(F.createConversationalEngine().respond("who made you?").text)
       .toContain("Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute");
+    // Identity + privacy answers carry the fixed local-only privacy
+    // disclosure: packs/chats are never harvested by the visited site.
+    expect(F.createConversationalEngine().respond("who are you?").text)
+      .toContain(aiPrivacyDisclosure("Orion-Synthexis"));
+    expect(F.createConversationalEngine({ personaName: "Ada" })
+      .respond("who are you?").text).toContain(aiPrivacyDisclosure("Ada"));
+    expect(F.createConversationalEngine().respond("who made you?").text)
+      .toContain("never harvests them to improve this AI or to help build other AI");
+    expect(F.createConversationalEngine().respond("is this private?").text)
+      .toContain(aiPrivacyDisclosure("Orion-Synthexis"));
+    expect(F.createConversationalEngine().respond("do you harvest my data?").text)
+      .toContain("never harvests them");
     const e = F.createConversationalEngine({
       personaName: "Ada",
       personaVoice: "warm and brief",
@@ -260,7 +273,12 @@ describe("(d) persona in static export config", () => {
     expect(aiChatPageHtml("Site", { personaName: "Ada" })).toContain(aiDisclosure("Ada"));
     // Shortcode/block render carries the same fixed disclosure (PHP).
     const php = readFileSync(join(assets, "../stanpress-ai.php"), "utf8");
+    expect(aiChatPageHtml("Site")).toContain(aiPrivacyDisclosure("Orion-Synthexis"));
+    expect(aiChatPageHtml("Site", { personaName: "Ada" }))
+      .toContain(aiPrivacyDisclosure("Ada"));
     expect(php).toContain("stanpress-ai-disclosure");
+    expect(php).toContain("stanpress-ai-privacy-disclosure");
+    expect(php).toContain("never harvests them to improve");
     expect(php).toContain(
       "is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.");
     expect(personaConfigScript({ personaName: "Ada", personaVoice: "" }))

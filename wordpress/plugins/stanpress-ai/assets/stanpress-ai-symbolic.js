@@ -280,7 +280,7 @@ class AimlEngine{
   e.add('goodbye','Goodbye.');e.add('bye','<srai>goodbye</srai>');
   e.add('my name is *','Nice to meet you, <star/>.');
   e.add('i like *','What do you like about <star/>?');
-  e.add('what is your name','I am Orion-Synthexis. Orion-Synthexis is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute.');
+  e.add('what is your name','I am Orion-Synthexis. Orion-Synthexis is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute. Orion-Synthexis runs locally in your browser. Your personal Knowledge Packs and chats stay on your device — the website you are visiting never harvests them to improve this AI or to help build other AI.');
   e.add('*','',null,null);e.cats.pop(); // no catch-all: decline instead
   return e;}
  matchPattern(pat,input){const p=pat.split(/\s+/),w=input.split(/\s+/);

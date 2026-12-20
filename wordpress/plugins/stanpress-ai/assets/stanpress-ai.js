@@ -60,6 +60,18 @@
 		return normalizePersona(null);
 	}
 
+	/* Fixed privacy disclosure (non-removable, like the educational
+	 * disclosure): the engine is client-side only, visitor packs and
+	 * chats live in the visitor's browser storage, and a static site
+	 * has no endpoint that could receive them — so they are never
+	 * harvested to improve this AI or to help build other AI. */
+	function privacyDisclosure(personaName) {
+		return personaName + ' runs locally in your browser. ' +
+			'Your personal Knowledge Packs and chats stay on your device — ' +
+			'the website you are visiting never harvests them to improve ' +
+			'this AI or to help build other AI.';
+	}
+
 	/* ---------------------------------------------------------- text */
 
 	function norm(q) {
@@ -2174,11 +2186,14 @@
 		});
 		root.appendChild(log);
 		root.appendChild(form);
-		/* Disclosure is fixed: persona settings rename the AI but
-		 * cannot remove who developed it. */
+		/* Disclosures are fixed: persona settings rename the AI but
+		 * cannot remove who developed it, nor the local-only privacy
+		 * line (visitor packs/chats are never harvested). */
 		root.appendChild(el('p', 'spai-note spai-disclosure',
 			persona.personaName + ' is an Educational AI Technology developed by STANBEYOND / The Stanley Garland Institute. ' +
 			'Chimera+Pseudo-AI, client-side · answers cite their sources.'));
+		root.appendChild(el('p', 'spai-note spai-privacy-disclosure',
+			privacyDisclosure(persona.personaName)));
 		return { log: log, input: input, persona: persona };
 	}
 
@@ -2335,7 +2350,7 @@
 	}
 
 	var api = {
-		version: '0.5.0',
+		version: '0.5.1',
 		INDEX_VERSION: INDEX_VERSION,
 		norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 		splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,
@@ -2346,6 +2361,7 @@
 		summarize: summarize, autocorrect: autocorrect,
 		completions: completions, suggestMeta: suggestMeta,
 		mountChat: mountChat, mountWidget: mountWidget, autoInit: autoInit,
+		privacyDisclosure: privacyDisclosure,
 		TitansMemory: TitansMemory, EsnRls: EsnRls, Hypernetwork: Hypernetwork,
 		jepaMcts: jepaMcts, activeInference: activeInference, Calibration: Calibration,
 		parseableAnswerKind: parseableAnswerKind, extractAnswer: extractAnswer,

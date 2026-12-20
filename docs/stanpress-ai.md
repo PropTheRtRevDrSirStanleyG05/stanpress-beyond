@@ -29,7 +29,15 @@ Orion-Synthexis footprint.
    AI Technology developed by STANBEYOND / The Stanley Garland
    Institute.*" — also shown by the shortcode/block chat and in
    identity answers. Persona settings may rename the AI; the
-   disclosure stays, with the configured name.
+   disclosure stays, with the configured name. Beside it, fixed and
+   equally non-removable, is the privacy disclosure: "*Orion-Synthexis
+   runs locally in your browser. Your personal Knowledge Packs and
+   chats stay on your device — the website you are visiting never
+   harvests them to improve this AI or to help build other AI.*" It
+   also appears in the harness footer, Knowledge Packs panel,
+   learned-skills export/import area, shortcode/block chat, per-page
+   widget footer, identity/privacy answers, plugin settings, and the
+   StanPress Editor toggle.
    Answers are grounded in the site's knowledge pack, cite their source
    pages, and decline honestly when the site doesn't cover a question.
 2. **Tiny per-page chat box** — a floating "Ask Orion-Synthexis" button on every
@@ -102,10 +110,22 @@ and says so when it doesn't know.
 
 ## Privacy
 
+**Orion-Synthexis runs locally in your browser. Your personal
+Knowledge Packs and chats stay on your device — the website you are
+visiting never harvests them to improve this AI or to help build
+other AI.** This disclosure is fixed and non-removable (persona
+settings may rename the AI; the line stays, with the configured
+name), and it is true by construction: the engine is client-side
+only, visitor packs/chats/workspace/skills live in the visitor's
+browser storage (IndexedDB/OPFS), and a static site has no endpoint
+that could receive them. Learned skills leave the device only when
+the visitor explicitly exports them.
+
 Everything runs in the visitor's browser. The only network fetch is
-the site's own `knowledge.json` next to the script. No analytics, no
-keys, no third-party calls. Editor assistance is likewise fully
-offline.
+the site's own `knowledge.json` next to the script (plus, on the
+harness page only, the lazy TypeScript compiler from a CDN on first
+TypeScript check). No analytics, no keys, no third-party calls.
+Editor assistance is likewise fully offline.
 
 ## Settings
 

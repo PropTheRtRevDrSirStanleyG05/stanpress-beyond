@@ -269,7 +269,7 @@ export function EditorScreen({
           </p>
         </div>
         <div className="screen-head-actions">
-          <details className="orion-details"><summary>Orion-Synthexis AI for visitors (optional)</summary><p className="field-hint">Adds a chat page + per-page chat box when you export/publish. Off = nothing added.</p><label className="check" title="Optional Orion-Synthexis plugin: export includes the client-side AI chat page, per-page chat box and a knowledge pack built from the whole site plus knowledge-pack/. Activate the Orion-Synthexis (StanPress AI) plugin in WordPress for editor assistance. Off = zero footprint.">
+          <details className="orion-details"><summary>Orion-Synthexis AI for visitors (optional)</summary><p className="field-hint">Adds a chat page + per-page chat box when you export/publish. Off = nothing added. It runs locally in each visitor's browser: their personal Knowledge Packs and chats stay on their device — your website never harvests them to improve this AI or to help build other AI.</p><label className="check" title="Optional Orion-Synthexis plugin: export includes the client-side AI chat page, per-page chat box and a knowledge pack built from the whole site plus knowledge-pack/. Activate the Orion-Synthexis (StanPress AI) plugin in WordPress for editor assistance. Off = zero footprint.">
             <input
               type="checkbox"
               checked={Boolean(site.stanpressAi?.enabled)}

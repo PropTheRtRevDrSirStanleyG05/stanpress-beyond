@@ -10,5 +10,10 @@ per-page chat box, editor autocorrect/autofill/suggestions.
 Inactive by default. Full docs: `docs/stanpress-ai.md` in the
 StanPress Beyond repo.
 
+**Privacy disclosure (fixed, non-removable):** Orion-Synthexis runs
+locally in your browser. Your personal Knowledge Packs and chats
+stay on your device — the website you are visiting never harvests
+them to improve this AI or to help build other AI.
+
 GPL-2.0-or-later. Ported mechanisms from Synthexis KeimKern Studio
 (MIT, Stanley Garland).
