@@ -1842,7 +1842,15 @@ async function resolvePlaygroundRemoteUrl(): Promise<string> {
 
 export async function bootPlaygroundAdapter(
   iframe: HTMLIFrameElement,
-  opts: { siteName?: string; pagePath?: string; files?: Array<{path:string;content:string;base64?:string}>; dirty?: Record<string,string> },
+  opts: {
+    siteName?: string; pagePath?: string;
+    files?: Array<{path:string;content:string;base64?:string}>;
+    dirty?: Record<string,string>;
+    /** Identity for the import checkpoint (site id + pulled head). */
+    importKey?: string;
+    onImportProgress?: (p: import('../lib/wpSiteSync').ImportProgress) => void;
+    importSignal?: AbortSignal;
+  },
 ): Promise<PlaygroundHandle> {
   if (typeof Lib.buildClientOptions !== 'function') throw notReady('WordPress Playground boot');
   const remoteUrl = await resolvePlaygroundRemoteUrl();
@@ -1888,10 +1896,41 @@ export async function bootPlaygroundAdapter(
       : undefined;
   let importedPages = 0;
   if (typeof raw?.runPHP === 'function' && opts.files?.length) {
+    // Single-payload import primary (fast on device at 412 pages);
+    // chunked 25-page import is a silent fallback on failure/timeout/
+    // oversize, with progress/cancel/checkpoint only if it engages.
     const sync = await import('../lib/wpSiteSync');
-    const pages = sync.buildPageImports(opts.files, opts.dirty ?? {});
-    const out = await raw.runPHP(sync.buildImportPhp(pages, opts.siteName ?? 'StanPress Beyond'));
-    try { importedPages = JSON.parse(typeof out === 'string' ? out : str(pick(out,'text','output','result'))).imported ?? 0; } catch { importedPages = 0; }
+    const pageFiles = sync.orderedPageFiles(opts.files);
+    const allPaths = pageFiles.map((f) => f.path);
+    const key = sync.importCheckpointKey(opts.importKey ?? opts.siteName ?? 'site', allPaths);
+    const LS_CHECKPOINT = 'stanpress-beyond:wp-import-checkpoint-v1';
+    let checkpoint: import('../lib/wpSiteSync').ImportCheckpoint | null = null;
+    try { checkpoint = sync.parseImportCheckpoint(localStorage.getItem(LS_CHECKPOINT), key); } catch { /* fresh */ }
+    const size = sync.IMPORT_BATCH_SIZE;
+    const result = await sync.runSiteImport({
+      getAllPages: () => sync.buildPageImports(opts.files!, opts.dirty ?? {}),
+      totalPages: pageFiles.length,
+      allPaths,
+      siteName: opts.siteName ?? 'StanPress Beyond',
+      getBatch: (b) => sync.buildPageImportBatch(
+        pageFiles.slice(b * size, (b + 1) * size), opts.dirty ?? {}),
+      startBatch: checkpoint?.nextBatch ?? 0,
+      alreadyImported: checkpoint?.imported ?? 0,
+      runPhp: async (php) => {
+        const out = await raw.runPHP(php);
+        return typeof out === 'string' ? out : str(pick(out, 'text', 'output', 'result'));
+      },
+      onProgress: opts.onImportProgress,
+      signal: opts.importSignal,
+      checkpointKey: key,
+      onCheckpoint: (c) => {
+        try {
+          if (c) localStorage.setItem(LS_CHECKPOINT, JSON.stringify(c));
+          else localStorage.removeItem(LS_CHECKPOINT);
+        } catch { /* resume just restarts; upserts are idempotent */ }
+      },
+    });
+    importedPages = result.imported;
   }
   const syncToDraft = typeof raw?.runPHP === 'function' && opts.files?.length
     ? async (): Promise<Record<string, string>> => {
