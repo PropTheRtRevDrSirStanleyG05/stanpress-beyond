@@ -485,3 +485,37 @@ export function blankLocalSiteFiles(name: string): LocalSiteFile[] {
     },
   ];
 }
+
+/** Selective streaming unzip for GitHub zipball pulls: inflate ONLY the
+ *  wanted paths (editable files), skipping binaries/assets in-place so a
+ *  10k-file / 800 MB export never fully expands in memory. Zipball entries
+ *  carry a top wrapper folder (owner-repo-sha/) which is stripped. */
+export function importZipEntries(
+  bytes: Uint8Array,
+  wanted: Map<string, { sha?: string }>,
+): Array<{ path: string; content: string; sha?: string }> {
+  const out: Array<{ path: string; content: string; sha?: string }> = [];
+  const unzip = new Unzip();
+  unzip.register(UnzipInflate);
+  unzip.onfile = (file) => {
+    const rel = file.name.includes("/") ? file.name.slice(file.name.indexOf("/") + 1) : file.name;
+    const meta = wanted.get(rel);
+    if (!meta || file.name.endsWith("/")) return; // skip without inflating
+    const chunks: Uint8Array[] = [];
+    file.ondata = (err, data, final) => {
+      if (err) return;
+      if (data?.length) chunks.push(data);
+      if (final) {
+        const total = chunks.reduce((n, c) => n + c.length, 0);
+        const buf = new Uint8Array(total);
+        let at = 0;
+        for (const c of chunks) { buf.set(c, at); at += c.length; }
+        out.push({ path: rel, content: new TextDecoder().decode(buf), sha: meta.sha });
+      }
+    };
+    file.start();
+  };
+  unzip.push(bytes, true);
+  out.sort((a, b) => a.path.localeCompare(b.path));
+  return out;
+}

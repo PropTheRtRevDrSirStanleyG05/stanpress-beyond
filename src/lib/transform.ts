@@ -20,7 +20,18 @@ export interface HtmlImport {
   scriptSrcs: string[];
   /** Other preserved <head> markup (og meta, favicon links, ...). */
   headExtra: string[];
+  htmlAttrs: Record<string, string>;
+  bodyAttrs: Record<string, string>;
 }
+function attrsOf(el: Element | null, skip: string[] = []): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!el) return out;
+  for (const a of Array.from(el.attributes ?? []))
+    if (!skip.includes(a.name)) out[a.name] = a.value;
+  return out;
+}
+const attrString = (attrs?: Record<string, string>): string =>
+  Object.entries(attrs ?? {}).map(([k, v]) => ` ${k}="${escapeHtml(v)}"`).join("");
 
 interface DomParserLike { parseFromString(html: string, type: string): Document }
 function getParser(injected?: DomParserLike): DomParserLike {
@@ -165,6 +176,8 @@ export function htmlToBlocks(html: string, parser?: DomParserLike): HtmlImport {
     lang: doc.documentElement.getAttribute("lang") ?? undefined,
     description, blocks: blocks.join("\n\n"), css, js,
     stylesheetHrefs, scriptSrcs, headExtra,
+    htmlAttrs: attrsOf(doc.documentElement, ["lang"]),
+    bodyAttrs: attrsOf(body),
   };
 }
 
@@ -173,7 +186,8 @@ export function htmlToPageDoc(path: string, html: string, parser?: DomParserLike
   return {
     path, title: imp.title, blocks: imp.blocks, css: imp.css, js: imp.js,
     stylesheetHrefs: imp.stylesheetHrefs, scriptSrcs: imp.scriptSrcs,
-    lang: imp.lang, description: imp.description,
+    lang: imp.lang, description: imp.description, headExtra: imp.headExtra,
+    htmlAttrs: imp.htmlAttrs, bodyAttrs: imp.bodyAttrs,
   };
 }
 
@@ -245,6 +259,8 @@ export interface ExportOptions {
   stylesheetHrefs?: string[];
   scriptSrcs?: string[];
   headExtra?: string[];
+  htmlAttrs?: Record<string, string>;
+  bodyAttrs?: Record<string, string>;
 }
 
 /** Blocks -> complete clean static HTML document. */
@@ -267,9 +283,9 @@ export function blocksToStaticHtml(markup: string, opts: ExportOptions): string 
   if (opts.js?.trim()) tail.push(`<script>\n${opts.js.trim().replace(/<\/script/gi, "<\\/script")}\n</script>`);
   return [
     "<!DOCTYPE html>",
-    `<html lang="${escapeHtml(opts.lang ?? "en")}">`,
+    `<html lang="${escapeHtml(opts.lang ?? "en")}"${attrString(opts.htmlAttrs)}>`,
     "<head>", ...head, "</head>",
-    "<body>", body, ...tail, "</body>",
+    `<body${attrString(opts.bodyAttrs)}>`, body, ...tail, "</body>",
     "</html>", "",
   ].join("\n");
 }
@@ -278,6 +294,21 @@ export function pageDocToStaticHtml(page: PageDoc, headExtra?: string[]): string
   return blocksToStaticHtml(page.blocks, {
     title: page.title, lang: page.lang, description: page.description,
     css: page.css, js: page.js, stylesheetHrefs: page.stylesheetHrefs,
-    scriptSrcs: page.scriptSrcs, headExtra,
+    scriptSrcs: page.scriptSrcs, headExtra: headExtra ?? page.headExtra,
+    htmlAttrs: page.htmlAttrs, bodyAttrs: page.bodyAttrs,
+  });
+}
+
+/** Apply edited block markup back onto the ORIGINAL full document:
+ *  head, stylesheet/script assets, html/body attributes and extra head
+ *  markup are preserved; only the body content is replaced. Applying
+ *  blocksToHtml alone would destroy a full static-export page. */
+export function reconstructEditedPage(originalHtml: string, blocksMarkup: string, parser?: DomParserLike): string {
+  const imp = htmlToBlocks(originalHtml, parser);
+  return blocksToStaticHtml(blocksMarkup, {
+    title: imp.title, lang: imp.lang, description: imp.description,
+    css: imp.css, js: imp.js, stylesheetHrefs: imp.stylesheetHrefs,
+    scriptSrcs: imp.scriptSrcs, headExtra: imp.headExtra,
+    htmlAttrs: imp.htmlAttrs, bodyAttrs: imp.bodyAttrs,
   });
 }

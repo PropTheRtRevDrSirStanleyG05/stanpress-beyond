@@ -78,6 +78,12 @@ export interface PageDoc {
   lang?: string;
   /** Original <meta name="description"> content. */
   description?: string;
+  /** Preserved extra <head> markup (og meta, favicon, dns-prefetch...). */
+  headExtra?: string[];
+  /** Original <html> attributes (class, data-*, prefix...), lang excluded. */
+  htmlAttrs?: Record<string, string>;
+  /** Original <body> attributes (class, data-* theme hooks). */
+  bodyAttrs?: Record<string, string>;
   /** Git blob SHA of the file as last read from the repo, if known. */
   remoteSha?: string;
   dirty?: boolean;

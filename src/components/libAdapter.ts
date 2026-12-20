@@ -890,7 +890,7 @@ function ghClient(token: string): Any {
   }
 }
 
-const TEXT_FILE = /\.(html?|css|m?js|json|txt|md|xml|svg|ya?ml|toml|csv|webmanifest)$/i;
+const TEXT_FILE = /\.(html?|css|m?js|jsonc?|txt|md|xml|svg|ya?ml|toml|csv|webmanifest)$/i;
 const MAX_PULL_FILE_BYTES = 2_000_000;
 
 export type DeviceFlowUiState = 'starting' | 'waiting' | 'authorized' | 'expired' | 'denied' | 'error';
@@ -1158,6 +1158,28 @@ export const githubAdapter = {
     const headSha: string = await client.getHeadSha(site.owner, site.repo, site.branch);
     const tree: Any[] = await client.getTree(site.owner, site.repo, headSha);
     const blobs = (Array.isArray(tree) ? tree : []).filter((t) => t?.type === 'blob' && t?.path);
+    const detection = typeof Lib.detectSiteProfile === 'function'
+      ? Lib.detectSiteProfile(blobs) : undefined;
+    // Large exports: one zipball request instead of thousands of contents
+    // calls (GitHub rate limit), extracting only editable files. The rest
+    // stay tree-only, exactly like binaries — diff-safe, never deleted.
+    const EDITABLE = /(\.html?$|wp-content\/themes\/.*\.(css|js)$|(^|\/)(wrangler\.(jsonc?|toml)|[^/]+\.(txt|md|xml|jsonc?))$)/i;
+    if (blobs.length > 400 && typeof client.getZipball === 'function') {
+      try {
+        const zipBytes: Uint8Array = await client.getZipball(site.owner, site.repo, headSha);
+        const wanted = new Map(blobs.filter((t) => EDITABLE.test(str(t.path)) &&
+          (typeof t.size !== 'number' || t.size <= MAX_PULL_FILE_BYTES))
+          .map((t) => [str(t.path), t]));
+        const entries = Lib.importZipEntries
+          ? Lib.importZipEntries(zipBytes, wanted)
+          : null;
+        if (entries?.length) {
+          return { headSha, branch: site.branch, files: entries, detection,
+            tree: blobs.map((t) => ({ path: str(t.path), sha: str(t.sha), type: 'blob' as const })),
+            pulledAt: new Date().toISOString() };
+        }
+      } catch { /* fall through to per-file pull */ }
+    }
     const downloadable = blobs.filter(
       (t) => TEXT_FILE.test(str(t.path)) && (typeof t.size !== 'number' || t.size <= MAX_PULL_FILE_BYTES),
     );
@@ -1185,6 +1207,7 @@ export const githubAdapter = {
     return {
       headSha,
       branch: site.branch,
+      detection,
       files,
       tree: blobs.map((t) => ({ path: str(t.path), sha: str(t.sha), type: 'blob' as const })),
       pulledAt: new Date().toISOString(),
@@ -1564,6 +1587,15 @@ export const transformAdapter = {
   blocksToHtml(blocks: string): string | null {
     try {
       const raw = Lib.blocksToHtml?.(blocks);
+      return typeof raw === 'string' ? raw : null;
+    } catch {
+      return null;
+    }
+  },
+  /** Full-document reconstruction: preserves head/assets/body attrs. */
+  reconstructEditedPage(originalHtml: string, blocks: string): string | null {
+    try {
+      const raw = Lib.reconstructEditedPage?.(originalHtml, blocks);
       return typeof raw === 'string' ? raw : null;
     } catch {
       return null;

@@ -444,6 +444,42 @@ export function detectRenames(diff: DiffEntry[], local: LocalFile[] = [], remote
   return renames;
 }
 
+
+export interface DetectedSiteProfile {
+  root: string;
+  kind: "wordpress-static-export" | "static" | "unknown";
+  theme?: string;
+  hasWrangler: boolean;
+  htmlPages: number;
+  totalFiles: number;
+  summary: string;
+}
+/** Automatic detection from a repo tree (no downloads): site root,
+ *  static WordPress export markers, theme, wrangler config. */
+export function detectSiteProfile(tree: TreeEntry[]): DetectedSiteProfile {
+  const paths = tree.filter((t) => t.type === "blob").map((t) => t.path);
+  const set = new Set(paths);
+  const roots = ["", "public", "dist", "build", "out", "docs", "_site"];
+  let root = roots.find((r) => set.has(r ? `${r}/index.html` : "index.html")) ?? "";
+  if (!set.has(root ? `${root}/index.html` : "index.html")) {
+    const idx = paths.filter((p) => p.endsWith("/index.html")).sort((a, b) => a.length - b.length)[0];
+    root = idx ? idx.slice(0, -"/index.html".length) : "";
+  }
+  const pre = root ? `${root}/` : "";
+  const themePath = paths.find((p) =>
+    p.startsWith(`${pre}wp-content/themes/`) && p.endsWith("/style.css") &&
+    p.slice(`${pre}wp-content/themes/`.length).split("/").length === 2);
+  const theme = themePath?.match(/wp-content\/themes\/([^/]+)\//)?.[1];
+  const wp = Boolean(themePath) || paths.some((p) => p.startsWith(`${pre}wp-includes/`));
+  const hasWrangler = paths.some((p) => /(^|\/)wrangler\.(jsonc?|toml)$/.test(p));
+  const htmlPages = paths.filter((p) => /\.html?$/.test(p)).length;
+  const kind = wp ? "wordpress-static-export" : htmlPages ? "static" : "unknown";
+  const summary = `${kind === "wordpress-static-export" ? "WordPress static export" : kind === "static" ? "Static site" : "Site"}`
+    + ` at ${root ? root + "/" : "repo root"}${theme ? `, theme ${theme}` : ""}`
+    + `${hasWrangler ? ", wrangler config" : ""}, ${htmlPages} HTML pages, ${paths.length} files`;
+  return { root, kind, theme, hasWrangler, htmlPages, totalFiles: paths.length, summary };
+}
+
 // ------------------------------------------------------------- device flow
 /** Public Client ID of the registered "StanPress Beyond" GitHub OAuth App
  * (Device Flow enabled). A client_id is a public identifier, not a secret:
@@ -1041,6 +1077,22 @@ export class GitHubClient {
     Promise<{ content: string; sha: string; size: number }> {
     const f = await this.getFileContentBase64(owner, repo, path, ref, opts);
     return { content: base64ToUtf8(f.base64), sha: f.sha, size: f.size };
+  }
+
+
+  /** Whole-repo zipball in ONE request (codeload redirect followed by
+   *  fetch). Large static exports (10k+ files) must not pull file-by-file:
+   *  that exceeds GitHub's 5,000 req/hr authenticated rate limit. */
+  async getZipball(owner: string, repo: string, ref: string, opts: GitHubRequestOptions = {}): Promise<Uint8Array> {
+    const res = await this.fetchFn(
+      `${this.apiBase}/repos/${seg(owner)}/${seg(repo)}/zipball/${seg(ref)}`,
+      { headers: { Accept: "application/vnd.github+json",
+          ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
+        signal: opts.signal });
+    if (!res.ok) throw this.mapHttpError({ status: res.status, message: res.statusText,
+      method: "GET", path: "zipball", rateLimit: this.captureRateLimit(res.headers),
+      rateLimited: res.status === 429 });
+    return new Uint8Array(await res.arrayBuffer());
   }
 
   // ---- Atomic push: blobs -> tree(base_tree) -> commit -> ref update.

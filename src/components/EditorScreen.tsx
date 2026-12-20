@@ -661,7 +661,7 @@ function BlocksView({
           type="button"
           className="btn btn-small"
           onClick={() => {
-            const converted = transformAdapter.blocksToHtml(value);
+            const converted = transformAdapter.reconstructEditedPage(html, value) ?? transformAdapter.blocksToHtml(value);
             if (converted === null) {
               notify('error', 'Blocks-to-HTML transform is not available yet.');
               return;

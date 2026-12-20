@@ -359,7 +359,8 @@ export default function App() {
       const draftCount = Object.keys(dirtyBySite[activeSite.id] ?? {}).length;
       notify(
         'success',
-        `Pulled ${activeSite.owner}/${activeSite.repo}@${activeSite.branch} at ${shortSha(result.headSha)} (${result.files.length} files).` +
+        `Pulled ${activeSite.owner}/${activeSite.repo}@${activeSite.branch} at ${shortSha(result.headSha)} (${result.files.length} editable files).` +
+          (result.detection ? ` Detected: ${result.detection.summary}.` : '') +
           (draftCount > 0 ? ` Your ${draftCount} local draft change${draftCount === 1 ? '' : 's'} were kept.` : ''),
       );
     } catch (err) {
