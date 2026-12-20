@@ -624,3 +624,13 @@
   signed build attempted, but no android-apk artifact. Exact
   Gradle error needs signed-in log view (API logs 403
   unauthenticated). No tag/release.
+
+- 2026-12-19 — Release run #10 (50557911633, commit e44cad6,
+  artifacts only, password secrets re-entered): Stage bundle SUCCESS
+  (00:11–00:17Z), Linux .Deb+AppImage SUCCESS (desktop-ubuntu-latest
+  327,545,580 B), Windows NSIS .EXE SUCCESS (desktop-windows-latest
+  90,865,403 B); Android FAILED again at "Build APK" after
+  "Configure Android signing" succeeded — no android-apk artifact,
+  so no signed-APK proof yet and password re-entry did not resolve
+  it. Exact Gradle error needs signed-in log view (API logs 403
+  unauthenticated; annotation only "exit code 1"). No tag/release.
