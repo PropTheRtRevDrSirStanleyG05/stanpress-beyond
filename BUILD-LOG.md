@@ -669,3 +669,36 @@
 | `StanPress.Beyond_0.1.0_amd64.AppImage` | 201,681,400 B (192.3 MiB) | `sha256:d264480e666edf9d74df82eaa0e0c625b6f261145a3ca8952b8969346567a5fd` |
 
 - 2026-12-20 — **v0.1.1 prepared** (Stanley approved): version bump 0.1.0→0.1.1 consistent (package/lock, tauri.conf, Cargo/lock, core VERSION, UpdatesPanel; Android 0.1.1/1001), release notes docs/release-notes-v0.1.1.md. Includes native-HTTP fix, harness 0.6.0 + identity files + privacy disclosure, OTA updater, plugin zip. Ready to tag.
+
+- 2026-12-20 — **v0.1.1 PUBLISHED, all assets verified.** First tag
+  build (Release run #15, 50612985684, tag on ca8d776) FAILED at
+  "Assemble patched WordPress": wordpress/scripts/assemble.mjs still
+  verified the old plugin header "Orion-Synthexis (StanPress AI) by
+  STANBEYOND" after the standalone-package rename to "Orion-Synthexis
+  by STANBEYOND" (431e0a9) — the same stale marker had failed CI
+  #42–#47's WordPress job. Only orion-synthexis-0.6.0.zip attached.
+  Fix: one-line marker update pushed to main as b82c934; CI #48
+  (50617276553) all jobs SUCCESS. Tag v0.1.1 re-pointed server-side
+  to b82c934 (temporary retag workflow, since removed; published
+  release and notes preserved, no split draft). Tag-triggered
+  Release run #16 (50617992525, 11:15:37–11:51:18Z) **SUCCESS, all
+  jobs**: Stage Playground bundle, Desktop Linux (deb+AppImage),
+  Desktop Windows (NSIS), Android (signed APK), Orion-Synthexis
+  plugin package. Verified 2026-12-20 ~03:51 PST via GitHub API —
+  9 assets, all state `uploaded`, no draft release, plus
+  auto-generated source archives. No .tar.gz updater artifact
+  (Windows/Linux updater artifacts are the signed installers +
+  .sig files; latest.json lists linux-x86_64/-appimage/-deb and
+  windows-x86_64/-nsis with signatures):
+
+  | Asset | Size | SHA-256 (GitHub digest) |
+  |---|---|---|
+| `StanPress.Beyond_0.1.1_x64-setup.exe` | 83,294,786 B (79.4 MiB) | `sha256:97ad5751909b03ecf186a0d22fe1c2618a523ea21944b7ad606dec8398a312de` |
+| `StanPress.Beyond_0.1.1_x64-setup.exe.sig` | 448 B | `sha256:8b88ddb5e745565ca36059f318bc30f06722ccc57c051d40f205a069c67af560` |
+| `app-universal-release.apk` | 256,768,691 B (244.9 MiB) | `sha256:efa7ffc94bbe81fc0449043925e30841d870deee548a19075e23830f5cd804bf` |
+| `StanPress.Beyond_0.1.1_amd64.deb` | 127,323,744 B (121.4 MiB) | `sha256:8f85c141ea517da9e5ea9510071667d6e83208003f220e2f5a59440a81348d18` |
+| `StanPress.Beyond_0.1.1_amd64.deb.sig` | 444 B | `sha256:0da4cdfded7f352dd3c49e5d133ee04ff8d0328e444e4e1c42b5181ea845162e` |
+| `StanPress.Beyond_0.1.1_amd64.AppImage` | 201,984,504 B (192.6 MiB) | `sha256:20da666b13c675c7e95db672bc561f3c34a733884da87e109a06e513d31b547f` |
+| `StanPress.Beyond_0.1.1_amd64.AppImage.sig` | 448 B | `sha256:c38fb7161995f116640e9d523fca7db38f2b12cbdb4908c6c01f43c32dbc83ec` |
+| `orion-synthexis-0.6.0.zip` | 526,667 B (0.5 MiB) | `sha256:4180b1a758a4fe47ee50e1c89728ae482c69b6dee9a9fb6a3d4a3c7b8162a5a7` |
+| `latest.json` | 3,560 B | `sha256:7519ed670f374cc7e9bc1efaa4bf7f6a1873653189aa6583b0d4481fb8fc9121` |
