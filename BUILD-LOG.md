@@ -755,3 +755,5 @@
   | `StanPress.Beyond_0.1.3_amd64.AppImage.sig` | 448 B | `sha256:ac3f0614439af75a24a6fec764183c47e6d7468c8aa09c917755d325ee9ca1aa` |
   | `orion-synthexis-0.6.0.zip` | 526,667 B (0.5 MiB) | `sha256:4180b1a758a4fe47ee50e1c89728ae482c69b6dee9a9fb6a3d4a3c7b8162a5a7` |
   | `latest.json` | 3,560 B | `sha256:3e66bc6d1d90a14f56eb9c0c3eda19a3dd6a0c65b93303beb0753a4d531efcfa` |
+
+- 2026-12-20 — v0.1.4 prepared (selective persistent pull fixing Android zipball hang; Orion-Synthexis 0.6.1 settings under WP Admin Plugins, host mirror); approved by Stanley, ready to tag.
