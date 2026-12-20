@@ -154,6 +154,7 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # OTA updater signing (secrets set by Stanley; see docs/ota-updates.md)
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
@@ -166,10 +167,10 @@ jobs:
             - Windows: NSIS installer (.exe)
             - Linux: .deb + AppImage
             - Android: .apk (see signing note in the README)
-            - WordPress plugin: Orion-Synthexis plugin zip  (.zip)
+            - Orion-Synthexis plugin zip for standard WordPress
 
             Licensed under GPLv2-or-later. Draft release — review before publishing.
-          releaseDraft: false
+          releaseDraft: false # attach to the published/existing release; a draft split desktop vs APK assets in v0.1.0
           prerelease: false
           uploadPlainBinary: ${{ matrix.uploadPlainBinary }}
           args: ${{ matrix.args }}
@@ -185,8 +186,6 @@ jobs:
             src-tauri/target/release/*.exe
             src-tauri/target/release/bundle/**/*.sig
             src-tauri/target/release/bundle/**/*.tar.gz
-            src-tauri/target/release/bundle/**/latest.json
-            latest.json
           if-no-files-found: warn
           retention-days: 30
 
@@ -279,6 +278,8 @@ jobs:
           if [ ! -f src-tauri/gen/android/app/build.gradle.kts ]; then
             npm run tauri -- android init
           fi
+      - name: Allow loopback cleartext for bundled Playground server
+        run: python3 scripts/patch-android-cleartext.py
       # Signing: a distributable release APK needs a real keystore.
       # Secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
       # ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD. Without them we build a
@@ -316,6 +317,11 @@ jobs:
           else
             npm run tauri -- android build --apk --debug
           fi
+      - name: Verify APK contains bundled Playground assets
+        shell: bash
+        run: |
+          find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print0 |
+            xargs -0 node scripts/verify-apk-playground.mjs
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v7
         with:
@@ -333,22 +339,22 @@ jobs:
             xargs -0 gh release upload "${{ github.ref_name }}" --clobber
 
   plugin:
-    name: Package Orion-Synthexis plugin
+    permissions:
+      contents: write # release upload on tag pushes only
+    name: Orion-Synthexis plugin zip (standard WordPress)
+    # After desktop so the release exists on tag pushes; still runs
+    # if a desktop leg failed.
     needs: desktop
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Set up Node
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - name: Package plugin
+          node-version: 24
+      - name: Package standalone WordPress plugin zip
         run: node scripts/package-plugin.mjs
       - name: Upload plugin zip as workflow artifact
         uses: actions/upload-artifact@v7
@@ -358,8 +364,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Attach plugin zip to release (tag pushes only)
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'push'
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ github.ref_name }}" dist/orion-synthexis-*.zip --clobber
