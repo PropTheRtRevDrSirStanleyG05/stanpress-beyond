@@ -816,3 +816,5 @@
   | `StanPress.Beyond_0.1.5_amd64.AppImage.sig` | 448 B | `sha256:3622adcfa16df56d122914de2221ff51b9751801e2e7f059c02408932c4a3a2a` |
   | `orion-synthexis-0.6.1.zip` | 527,060 B (0.5 MiB) | `sha256:90a86a1eae0ed0b999e725c5b24794faab4fcafc7fce7075831a4f5b74529f5f` |
   | `latest.json` | 3,557 B | `sha256:a1b6c40ea77ef0d25e54076a8f93fd1cb96e4a5852f91a00565d690f01b687a0` |
+
+- 2026-12-20 — v0.1.6 prepared (site import fixed: Playground client.run({code}) instead of nonexistent runPHP; 205 real pages import, wp-includes placeholders/wp-json excluded; boot vs import states split, Resume retries in place); approved by Stanley, ready to tag.
