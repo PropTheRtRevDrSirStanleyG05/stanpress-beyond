@@ -867,3 +867,29 @@
   includes the profile. vitest 660/660 (14 new), tsc clean, live
   round-trip QA 8/8 (change in WP -> capture -> fresh boot restore ->
   recapture; secret option never captured). Release notes updated.
+- 2026-12-20 — **v0.1.7 PUBLISHED, all 9 assets verified.** Release
+  published 2026-12-20 18:40 PST and marked Latest (tag v0.1.7,
+  commit dafc61b),
+  https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond/releases/tag/v0.1.7
+  Verified 2026-12-20 ~19:55 PST on the release page — Assets header
+  shows 11 entries: exactly 9 uploaded assets plus the automatic
+  Source code (zip)/(tar.gz) archives; no draft/prerelease badge
+  (the "Draft release — review before publishing" line is leftover
+  release-notes template text, not the release status). Sizes below
+  are as displayed by GitHub (rounded). The release page does not
+  itself state the APK's signing status. Stanley's device test
+  (update, Pull latest once, preview/editor styled like his site,
+  publish once expecting `.stanpress/settings.json` in the diff,
+  Pages shows his 205 real pages) still his:
+
+  | Asset | Size (GitHub display) |
+  |---|---|
+  | `StanPress Beyond_0.1.7_x64-setup.exe` | 79.5 MB |
+  | `StanPress Beyond_0.1.7_x64-setup.exe.sig` | 448 Bytes |
+  | `app-universal-release.apk` | 245 MB |
+  | `StanPress Beyond_0.1.7_amd64.deb` | 121 MB |
+  | `StanPress Beyond_0.1.7_amd64.deb.sig` | 444 Bytes |
+  | `StanPress Beyond_0.1.7_amd64.AppImage` | 193 MB |
+  | `StanPress Beyond_0.1.7_amd64.AppImage.sig` | 448 Bytes |
+  | `orion-synthexis-0.6.1.zip` | 515 KB |
+  | `latest.json` | 3.47 KB |
