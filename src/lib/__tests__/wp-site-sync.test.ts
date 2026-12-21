@@ -21,6 +21,14 @@ describe("whole-site WP sync", () => {
     expect(pages.map((p) => p.path)).toEqual(["public/index.html", "public/about/index.html"]);
     expect(pages[0]!.blocks).toContain("wp:heading");
   });
+  it("excludes wp-includes/wp-json placeholders from pages (412 files -> real pages)", () => {
+    const many = [
+      { path: "public/index.html", content: "<html><head><title>H</title></head><body>x</body></html>" },
+      ...Array.from({ length: 161 }, (_, i) => ({ path: `public/wp-includes/js/x${i}/index.html`, content: "" })),
+      ...Array.from({ length: 46 }, (_, i) => ({ path: `public/wp-json/wp/v2/r${i}/index.html`, content: "" })),
+    ];
+    expect(orderedPageFiles(many).map((f) => f.path)).toEqual(["public/index.html"]);
+  });
   it("import PHP upserts by _stanpress_path and prunes stale", () => {
     const php = buildImportPhp(buildPageImports(files), "Site");
     expect(php).toContain("_stanpress_path");

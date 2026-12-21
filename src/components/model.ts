@@ -197,7 +197,10 @@ export function shortSha(sha: string | undefined): string {
 }
 
 export function isHtmlPage(path: string): boolean {
-  return /\.html?$/i.test(path);
+  // Real site pages only: static exports also carry wp-includes/
+  // wp-json placeholder index.html files (161+46 on stanbeyond) that
+  // are not pages and must not inflate the page count or import.
+  return /\.html?$/i.test(path) && !/(^|\/)wp-(admin|includes|content|json)\//.test(path);
 }
 
 /** Rough added/removed line counts for the pre-push diff summary. */

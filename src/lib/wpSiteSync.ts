@@ -10,7 +10,7 @@ export interface SiteFileLike { path: string; content: string; base64?: string }
 export interface WpPageImport { path: string; title: string; blocks: string }
 export interface WpPageExport { path: string; title: string; blocks: string; baseline: string }
 
-export const isHtmlPagePath = (p: string) => /\.html?$/i.test(p) && !/(^|\/)wp-(admin|includes|content)\//.test(p);
+export const isHtmlPagePath = (p: string) => /\.html?$/i.test(p) && !/(^|\/)wp-(admin|includes|content|json)\//.test(p);
 
 /** Editable page files of a pulled site, homepage (shallowest index) first. */
 export function orderedPageFiles(files: SiteFileLike[]): SiteFileLike[] {

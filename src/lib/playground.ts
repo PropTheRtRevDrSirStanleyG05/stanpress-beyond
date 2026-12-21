@@ -196,3 +196,31 @@ export async function bootPlayground(
   const client = await loadPlaygroundClient();
   return client.startPlaygroundWeb(buildClientOptions(iframe, opts));
 }
+
+/** Structural subset of the PlaygroundClient we call. NOTE (device bug
+ *  v0.1.5): the client has NO runPHP method — that is only a blueprint
+ *  step name. The client is a Comlink-style remote proxy that fabricates
+ *  a function for ANY property, so `typeof client.runPHP === "function"`
+ *  passes and the call dies worker-side with "Cannot read properties of
+ *  undefined (reading 'apply')". The real API is run({ code }). */
+export interface PlaygroundPhpClient {
+  run(options: { code: string; usePrimaryPhp?: boolean }): Promise<unknown>;
+}
+
+/** Run PHP on the booted Playground client, return stdout text.
+ *  Throws with stderr when PHP exits non-zero. */
+export async function runPhpOnClient(client: PlaygroundPhpClient, php: string): Promise<string> {
+  const out: any = await client.run({ code: php, usePrimaryPhp: true });
+  let text = "";
+  if (typeof out === "string") text = out;
+  else if (out && typeof out.text === "string") text = out.text;
+  else if (out?.bytes) text = new TextDecoder().decode(out.bytes as Uint8Array);
+  else if (out?.stdout) text = new TextDecoder().decode(out.stdout as ArrayBuffer);
+  const exitCode = typeof out?.exitCode === "number" ? out.exitCode : 0;
+  if (exitCode !== 0) {
+    const err = typeof out?.errors === "string" && out.errors ? out.errors
+      : Array.isArray(out?.stderr) ? out.stderr.join("\n") : text;
+    throw new Error(`WordPress PHP failed (exit ${exitCode}): ${String(err).slice(0, 500)}`);
+  }
+  return text;
+}

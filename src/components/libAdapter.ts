@@ -28,6 +28,7 @@ import { httpFetch } from '../lib/httpFetch';
 // (The lib's indirect-specifier dynamic import cannot resolve in a
 // browser build — caught by scripts/qa-webview.mjs dry run.)
 import { startPlaygroundWeb } from '@wp-playground/client';
+import { runPhpOnClient } from '../lib/playground';
 import type {
   AiConfig,
   GitHubUser,
@@ -1801,6 +1802,11 @@ export interface PlaygroundHandle {
   /** Sync edited WP pages back to draft file changes (path -> html). */
   syncToDraft?: () => Promise<Record<string, string>>;
   importedPages?: number;
+  /** Set when WordPress booted but the site import failed/paused;
+   *  the editor stays usable and resumeImport() retries in place. */
+  importError?: string;
+  importCancelled?: boolean;
+  resumeImport?: (signal?: AbortSignal) => Promise<number>;
   /** Orion-Synthexis settings from WP options (Plugins screen is
    * source of truth); null when plugin inactive/unavailable. */
   readAiSettings?: () => Promise<Record<string, unknown> | null>;
@@ -1849,6 +1855,8 @@ export async function bootPlaygroundAdapter(
     /** Identity for the import checkpoint (site id + pulled head). */
     importKey?: string;
     onImportProgress?: (p: import('../lib/wpSiteSync').ImportProgress) => void;
+    /** Fires once WordPress itself has booted, before import starts. */
+    onBooted?: () => void;
     importSignal?: AbortSignal;
   },
 ): Promise<PlaygroundHandle> {
@@ -1873,6 +1881,7 @@ export async function bootPlaygroundAdapter(
   // (3.1.71) settles when the blueprint has run and WP is navigable.
   if (typeof raw?.isReady === 'function') await raw.isReady();
   else if (raw?.onReady && typeof raw.onReady.then === 'function') await raw.onReady;
+  opts.onBooted?.();
   try {
     // Marker value = the exact remoteUrl: OPFS is keyed by that origin,
     // so a different origin must not claim a persisted site exists.
@@ -1880,25 +1889,26 @@ export async function bootPlaygroundAdapter(
   } catch {
     /* private mode — next boot reinstalls, drafts in GitHub are safe */
   }
-  // Best-effort export: Playground clients expose runPHP; read the latest
-  // page's content. If the shape differs, Import reports it honestly.
-  const exportHtml =
-    typeof raw?.runPHP === 'function'
-      ? async (): Promise<string | null> => {
-          const php =
-            `<?php require '/wordpress/wp-load.php'; ` +
-            `$p = get_posts(['post_type' => 'page', 'posts_per_page' => 1, 'orderby' => 'modified', 'order' => 'DESC']); ` +
-            `echo $p ? apply_filters('the_content', $p[0]->post_content) : '';`;
-          const out = await raw.runPHP(php);
-          const text = typeof out === 'string' ? out : str(pick(out, 'text', 'output', 'result'));
-          return text.trim() ? text : null;
-        }
-      : undefined;
+  // The Playground client API is run({ code }) — there is NO runPHP
+  // method (blueprint step name only); the remote proxy fabricates any
+  // property as a function, which is how v0.1.5 died with
+  // "Cannot read properties of undefined (reading 'apply')".
+  const runPhp = (php: string) => runPhpOnClient(raw, php);
+  const exportHtml = async (): Promise<string | null> => {
+    const text = await runPhp(
+      `<?php require '/wordpress/wp-load.php'; ` +
+      `$p = get_posts(['post_type' => 'page', 'posts_per_page' => 1, 'orderby' => 'modified', 'order' => 'DESC']); ` +
+      `echo $p ? apply_filters('the_content', $p[0]->post_content) : '';`);
+    return text.trim() ? text : null;
+  };
   let importedPages = 0;
-  if (typeof raw?.runPHP === 'function' && opts.files?.length) {
-    // Single-payload import primary (fast on device at 412 pages);
-    // chunked 25-page import is a silent fallback on failure/timeout/
-    // oversize, with progress/cancel/checkpoint only if it engages.
+  let importError: string | undefined;
+  let importCancelled = false;
+  // Import is resumable in place: WordPress has already booted, so a
+  // failed/paused import must not be reported as a boot failure and
+  // Resume must not reboot WordPress.
+  const doImport = async (signal?: AbortSignal): Promise<number> => {
+    if (!opts.files?.length) return 0;
     const sync = await import('../lib/wpSiteSync');
     const pageFiles = sync.orderedPageFiles(opts.files);
     const allPaths = pageFiles.map((f) => f.path);
@@ -1916,12 +1926,9 @@ export async function bootPlaygroundAdapter(
         pageFiles.slice(b * size, (b + 1) * size), opts.dirty ?? {}),
       startBatch: checkpoint?.nextBatch ?? 0,
       alreadyImported: checkpoint?.imported ?? 0,
-      runPhp: async (php) => {
-        const out = await raw.runPHP(php);
-        return typeof out === 'string' ? out : str(pick(out, 'text', 'output', 'result'));
-      },
+      runPhp,
       onProgress: opts.onImportProgress,
-      signal: opts.importSignal,
+      signal,
       checkpointKey: key,
       onCheckpoint: (c) => {
         try {
@@ -1931,37 +1938,42 @@ export async function bootPlaygroundAdapter(
       },
     });
     importedPages = result.imported;
+    importError = undefined;
+    importCancelled = false;
+    return importedPages;
+  };
+  try {
+    await doImport(opts.importSignal);
+  } catch (err) {
+    if (err instanceof Error && err.name === 'ImportCancelledError') importCancelled = true;
+    else importError = err instanceof Error ? err.message : String(err);
   }
-  const syncToDraft = typeof raw?.runPHP === 'function' && opts.files?.length
+  const syncToDraft = opts.files?.length
     ? async (): Promise<Record<string, string>> => {
         const sync = await import('../lib/wpSiteSync');
-        const out = await raw.runPHP(sync.EXPORT_PHP);
-        const text = typeof out === 'string' ? out : str(pick(out, 'text', 'output', 'result'));
-        const rows = JSON.parse(text);
+        const rows = JSON.parse(await runPhp(sync.EXPORT_PHP));
         return sync.mapExportsToDraft(Array.isArray(rows) ? rows : [], opts.files!, opts.dirty ?? {});
       }
     : undefined;
-  const readAiSettings =
-    typeof raw?.runPHP === 'function'
-      ? async (): Promise<Record<string, unknown> | null> => {
-          const php =
-            `<?php require '/wordpress/wp-load.php'; ` +
-            `if (!function_exists('is_plugin_active')) require_once ABSPATH . 'wp-admin/includes/plugin.php'; ` +
-            `$active = is_plugin_active('stanpress-ai/stanpress-ai.php'); ` +
-            `$s = get_option('stanpress_ai_settings', []); ` +
-            `echo json_encode(['pluginActive' => $active, 'settings' => is_array($s) ? $s : []]);`;
-          const out = await raw.runPHP(php);
-          const text = typeof out === 'string' ? out : str(pick(out, 'text', 'output', 'result'));
-          try { return JSON.parse(text); } catch { return null; }
-        }
-      : undefined;
+  const readAiSettings = async (): Promise<Record<string, unknown> | null> => {
+    const text = await runPhp(
+      `<?php require '/wordpress/wp-load.php'; ` +
+      `if (!function_exists('is_plugin_active')) require_once ABSPATH . 'wp-admin/includes/plugin.php'; ` +
+      `$active = is_plugin_active('stanpress-ai/stanpress-ai.php'); ` +
+      `$s = get_option('stanpress_ai_settings', []); ` +
+      `echo json_encode(['pluginActive' => $active, 'settings' => is_array($s) ? $s : []]);`);
+    try { return JSON.parse(text); } catch { return null; }
+  };
   return {
     remoteUrl,
     exportHtml,
     syncToDraft,
     importedPages,
+    importError,
+    importCancelled,
+    resumeImport: doImport,
     readAiSettings,
-    dispose: typeof raw?.dispose === 'function' ? () => raw.dispose() : undefined,
+    dispose: () => { /* shared runtime stays for resume/reboot; no client dispose API */ },
   };
 }
 

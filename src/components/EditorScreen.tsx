@@ -27,7 +27,7 @@ import {
 } from '../lib/fullscreen';
 import { Banner, EmptyState, Spinner } from './ui';
 
-type BootState = 'idle' | 'booting' | 'ready' | 'error' | 'cancelled';
+type BootState = 'idle' | 'booting' | 'importing' | 'ready' | 'boot-error' | 'import-error' | 'cancelled';
 interface ImportProgressUi {
   phase: string; donePages: number; totalPages: number;
   batch: number; batches: number; attempt?: number;
@@ -126,6 +126,7 @@ export function EditorScreen({
         importKey: `${site?.id ?? 'site'}:${pulled.headSha}`,
         importSignal: abort.signal,
         onImportProgress: (p) => setImportProgress(p),
+        onBooted: () => setBoot('importing'),
       });
       handleRef.current = handle;
       setImported(handle.importedPages ?? 0);
@@ -144,10 +145,30 @@ export function EditorScreen({
           });
         }
       } catch { /* mirror keeps last synced values */ }
+      if (handle.importCancelled) setBoot('cancelled');
+      else if (handle.importError) { setBoot('import-error'); setBootError(handle.importError); }
+      else setBoot('ready');
+    } catch (err) {
+      // Only reaching here means WordPress itself failed to boot;
+      // import failures return on the handle (WP stays usable).
+      setBoot('boot-error'); setBootError(errorMessage(err));
+    } finally { importAbortRef.current = null; }
+  }
+
+  /** Resume a failed/paused import in place — no WordPress reboot. */
+  async function resumeImport() {
+    const handle = handleRef.current;
+    if (!handle?.resumeImport) { void bootEditor(); return; }
+    setBoot('importing'); setBootError('');
+    const abort = new AbortController();
+    importAbortRef.current = abort;
+    try {
+      const n = await handle.resumeImport(abort.signal);
+      setImported(n);
       setBoot('ready');
     } catch (err) {
       if (err instanceof Error && err.name === 'ImportCancelledError') setBoot('cancelled');
-      else { setBoot('error'); setBootError(errorMessage(err)); }
+      else { setBoot('import-error'); setBootError(errorMessage(err)); }
     } finally { importAbortRef.current = null; }
   }
 
@@ -277,37 +298,42 @@ export function EditorScreen({
           <div className="playground-bar">
             <span role="status" aria-live="polite">
               {boot === 'idle' && 'Opening your site in WordPress…'}
-              {boot === 'booting' && (importProgress
+              {(boot === 'booting' || boot === 'importing') && (importProgress
                 ? importProgress.phase === 'finalizing'
                   ? `Finishing import of ${importProgress.totalPages} pages…`
                   : `Importing pages into WordPress: ${importProgress.donePages}/${importProgress.totalPages} (batch ${importProgress.batch}/${importProgress.batches}${importProgress.phase === 'retrying' ? `, retry ${importProgress.attempt}` : ''})…`
                 : <Spinner label={`Booting WordPress (offline, on this device), then importing ${pageCount} pages…`} />)}
               {boot === 'ready' && `WordPress ready — ${imported || pageCount} pages imported. Build everything here: Pages, Posts, Media, Appearance, Plugins. Edits sync automatically when you Review & publish or export.`}
               {boot === 'cancelled' && `Import paused at ${importProgress?.donePages ?? 0}/${importProgress?.totalPages ?? pageCount} pages — progress saved.`}
-              {boot === 'error' && 'WordPress failed to boot.'}
+              {boot === 'boot-error' && 'WordPress failed to boot.'}
+              {boot === 'import-error' && 'WordPress is open, but importing your site pages failed.'}
             </span>
-            {boot === 'booting' && importProgress ? (
+            {(boot === 'booting' || boot === 'importing') && importProgress ? (
               <button type="button" className="btn btn-small" onClick={() => importAbortRef.current?.abort()}>
                 Cancel import
               </button>
             ) : null}
-            {boot === 'cancelled' ? (
-              <button type="button" className="btn btn-primary" onClick={() => void bootEditor()}>Resume import</button>
+            {boot === 'cancelled' || boot === 'import-error' ? (
+              <button type="button" className="btn btn-primary" onClick={() => void resumeImport()}>Resume import</button>
             ) : null}
-            {boot === 'error' ? (
-              <button type="button" className="btn btn-primary" onClick={() => void bootEditor()}>
-                {importProgress && importProgress.donePages < importProgress.totalPages ? 'Resume import' : 'Try starting again'}
-              </button>
+            {boot === 'boot-error' ? (
+              <button type="button" className="btn btn-primary" onClick={() => void bootEditor()}>Try starting again</button>
             ) : null}
           </div>
-          {boot === 'booting' && importProgress ? (
+          {(boot === 'booting' || boot === 'importing') && importProgress ? (
             <progress className="queue-progress" max={importProgress.totalPages}
               value={importProgress.donePages}
               aria-label={`Importing ${importProgress.donePages} of ${importProgress.totalPages} pages`} />
           ) : null}
-          {boot === 'error' ? (
+          {boot === 'boot-error' ? (
             <Banner kind="error" title="Could not boot WordPress Playground">
               <p>{bootError}</p>
+            </Banner>
+          ) : null}
+          {boot === 'import-error' ? (
+            <Banner kind="error" title="WordPress opened, but your site pages did not import">
+              <p>{bootError}</p>
+              <p>WordPress below is running with its default content. Resume import to bring your {pageCount} pages in — progress is saved and no duplicates are created.</p>
             </Banner>
           ) : null}
           <iframe ref={iframeRef} className="playground-frame"
