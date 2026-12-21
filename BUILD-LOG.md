@@ -788,3 +788,31 @@
   | `latest.json` | 3,560 B | `sha256:7de42247737c003419eb3fab3066bde1772ce49c3248c744ad31c27a0352b5b1` |
 
 - 2026-12-20 — v0.1.5 prepared (Android Playground boot served from APK assets + loopback cleartext + CI APK asset guard; WP-first Editor, whole site inside WordPress, no host file selector; single-payload import primary with chunked silent fallback); approved by Stanley, ready to tag.
+
+- 2026-12-20 — **v0.1.5 PUBLISHED, all assets verified.** Release
+  published 2026-12-20T23:01:10Z and marked Latest,
+  https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond/releases/tag/v0.1.5
+  Verified 2026-12-20 ~15:55 PST via GitHub API — 9 assets, all state
+  `uploaded`, no draft/split release, plus auto-generated source
+  archives. `latest.json` reports version 0.1.5 with
+  linux-x86_64/-appimage/-deb and windows-x86_64/-nsis platforms and
+  signatures, so v0.1.4 installs should offer this update in-app.
+  The APK (`app-universal-release.apk`, attached 2026-12-20T23:41:31Z
+  by github-actions) is the signed release build: the tag-push
+  workflow refuses to publish a debug APK when signing secrets are
+  absent, and the "Verify APK contains bundled Playground assets"
+  guard step runs before the attach step with no continue-on-error,
+  so the attached APK passed the Playground-asset guard. Device proof
+  that the Editor boots into WordPress still Stanley's:
+
+  | Asset | Size | SHA-256 (GitHub digest) |
+  |---|---|---|
+  | `StanPress.Beyond_0.1.5_x64-setup.exe` | 83,309,145 B (79.4 MiB) | `sha256:d2cf74fd8fe24041adeefbadbde8d25fc0424101b78dce526f8b1d5fc8347e24` |
+  | `StanPress.Beyond_0.1.5_x64-setup.exe.sig` | 448 B | `sha256:c61f3443c9f669fcb752be726c7e2106a3af651117b74e19178775e93b2aaba7` |
+  | `app-universal-release.apk` | 256,834,647 B (244.9 MiB) | `sha256:4d1e7c41e52b46a004cfa7e8c9f70dd433be1e6c8f993f82424b8e6bbf044861` |
+  | `StanPress.Beyond_0.1.5_amd64.deb` | 127,342,600 B (121.4 MiB) | `sha256:f6a974e0bb981e12baa9320269971c80b9e4c0ebba35dbc53fe19659d15b55c8` |
+  | `StanPress.Beyond_0.1.5_amd64.deb.sig` | 444 B | `sha256:94b493e5182e062dec02f9c2069979b0888d430c4ccf222623299b5acf0f9db6` |
+  | `StanPress.Beyond_0.1.5_amd64.AppImage` | 201,988,600 B (192.6 MiB) | `sha256:d77cc00ae0af2244d8c572060959ff44bf3320de1fd7cdbf7ba9333267b3e460` |
+  | `StanPress.Beyond_0.1.5_amd64.AppImage.sig` | 448 B | `sha256:3622adcfa16df56d122914de2221ff51b9751801e2e7f059c02408932c4a3a2a` |
+  | `orion-synthexis-0.6.1.zip` | 527,060 B (0.5 MiB) | `sha256:90a86a1eae0ed0b999e725c5b24794faab4fcafc7fce7075831a4f5b74529f5f` |
+  | `latest.json` | 3,557 B | `sha256:a1b6c40ea77ef0d25e54076a8f93fd1cb96e4a5852f91a00565d690f01b687a0` |
