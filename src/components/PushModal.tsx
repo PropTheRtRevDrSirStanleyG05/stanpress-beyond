@@ -95,6 +95,9 @@ export function PushModal({
                 <span className="change-path">
                   {change.path}
                   <span className="tag">{change.kind}</span>
+                  {/(^|\/)\.stanpress\/settings\.json$/.test(change.path) ? (
+                    <span className="tag">settings profile — theme/plugin settings, no secrets</span>
+                  ) : null}
                 </span>
                 <span className="change-stats" aria-hidden="true">
                   <span className="stat-add">+{change.stats.added}</span>{' '}

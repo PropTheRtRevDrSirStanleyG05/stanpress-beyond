@@ -852,3 +852,18 @@
   stanpress-beyond entry only, core VERSION, UpdatesPanel; Android versionName
   0.1.7 / versionCode 1007), notes docs/release-notes-v0.1.7.md (generic
   theme/plugin/style reconstruction), README/checklist updated.
+- 2026-12-20 ~18:35 PST — settings preservation folded into v0.1.7 (Stanley:
+  "Can we do anything to preserve theme and plugin settings for the next
+  push?" + include in THIS v0.1.7 push; verified no v0.1.7 tag/release
+  existed, version stays 0.1.7): export inference (title/tagline, logo/
+  favicon, customizer CSS variables/global.css, inline config JSON,
+  body/html attrs, menus, header/footer, SEO/meta, permalink shape) +
+  live WP capture (theme mods, custom CSS, installed-plugin options,
+  menus, widgets/sidebars, reading/permalink/title, Orion-Synthexis) into
+  versioned .stanpress/settings.json on publish (deterministic, no diff
+  when unchanged, secrets scrubbed in PHP+TS, labeled in publish diff,
+  Editor toggle for device-only cache, local cache always), restored on
+  pull/boot (repo > cache > inferred, hash-gated). Selective pull always
+  includes the profile. vitest 660/660 (14 new), tsc clean, live
+  round-trip QA 8/8 (change in WP -> capture -> fresh boot restore ->
+  recapture; secret option never captured). Release notes updated.

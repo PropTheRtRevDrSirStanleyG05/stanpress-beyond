@@ -543,6 +543,9 @@ export function selectPullFiles(tree: TreeEntry[], maxFileBytes = 2_000_000): Tr
     if (/(^|\/)(wrangler\.(jsonc?|toml)|_config\.ya?ml|robots\.txt|sitemap[^/]*\.xml|[^/]*-sitemap\.xml)$/.test(p)) return true;
     if (/(^|\/)(knowledge-pack|stanpress-ai)\//.test(p) && /\.(md|txt|jsonc?|html?)$/.test(p)) return true;
     if (/(^|\/)(soul|memory|personality)\.md$/.test(p)) return true;
+    // Settings profile: theme/plugin/customizer settings preserved
+    // across pull/publish (.stanpress/settings.json, no secrets).
+    if (/(^|\/)\.stanpress\/settings\.json$/.test(p)) return true;
     // Theme CSS (incl. the remastered bundle) + non-WP custom CSS; skip
     // wp-includes/plugin asset trees — thousands of files, never edited here.
     if (p.endsWith(".css") && !p.includes("wp-includes/") && !p.includes("wp-content/plugins/")) return true;

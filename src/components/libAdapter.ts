@@ -1821,8 +1821,13 @@ export interface PlaygroundHandle {
   /** Exact remote.html URL booted (bundled loopback in shipping builds). */
   remoteUrl: string;
   exportHtml?: () => Promise<string | null>;
-  /** Sync edited WP pages back to draft file changes (path -> html). */
-  syncToDraft?: () => Promise<Record<string, string>>;
+  /** Sync edited WP pages + captured settings profile back to draft
+   *  file changes. includeSettingsProfile=false keeps settings only
+   *  in the local cache (user declined the repo file). */
+  syncToDraft?: (includeSettingsProfile?: boolean) => Promise<Record<string, string>>;
+  /** Settings preservation summary / failure for this boot. */
+  settingsSummary?: string;
+  settingsError?: string;
   importedPages?: number;
   /** Set when WordPress booted but the site import failed/paused;
    *  the editor stays usable and resumeImport() retries in place. */
@@ -2004,6 +2009,47 @@ export async function bootPlaygroundAdapter(
         ?? `Theme/plugin inventory install incomplete: ${err instanceof Error ? err.message : String(err)}`;
     }
   };
+  // Settings preservation: restore theme/plugin/customizer settings
+  // from the repo profile (.stanpress/settings.json) or local cache,
+  // merged over export-inferred settings. Hash-gated: re-booting with
+  // the same profile never clobbers changes made inside WordPress;
+  // a changed profile (new pull) applies. Non-fatal on failure.
+  let settingsSummary: string | undefined;
+  let settingsError: string | undefined;
+  const settingsCacheKey = `stanpress-beyond:settings-profile:${opts.importKey ?? opts.siteName ?? 'site'}`;
+  const doSettingsRestore = async (): Promise<void> => {
+    if (!opts.files?.length) return;
+    try {
+      const settings = await import('../lib/siteSettings');
+      const inferred = settings.inferSettingsFromExport(opts.files);
+      const inRepo = settings.findSettingsProfile(opts.files, opts.dirty ?? {});
+      let cached: import('../lib/siteSettings').SettingsProfile | null = null;
+      try { cached = settings.parseProfile(localStorage.getItem(settingsCacheKey)); } catch { /* no cache */ }
+      const captured = inRepo?.profile ?? cached;
+      const profile = settings.mergeProfiles(inferred, captured);
+      const hash = settings.profileHash(profile);
+      let appliedHash: string | null = null;
+      try { appliedHash = localStorage.getItem(`${settingsCacheKey}:applied`); } catch { /* apply */ }
+      if (appliedHash === hash) {
+        settingsSummary = `Settings already applied (${settings.summarizeProfile(profile)}); in-WordPress changes kept.`;
+        return;
+      }
+      const out = JSON.parse(await runPhp(settings.buildRestoreSettingsPhp(profile)));
+      if (out?.error) throw new Error(out.error);
+      try {
+        localStorage.setItem(`${settingsCacheKey}:applied`, hash);
+        localStorage.setItem(settingsCacheKey, settings.serializeProfile(profile));
+      } catch { /* cache is best-effort; repo profile is durable */ }
+      settingsSummary = inRepo
+        ? `Settings restored from ${inRepo.path} (${settings.summarizeProfile(profile)}).`
+        : cached
+          ? `Settings restored from this device's cache (${settings.summarizeProfile(profile)}).`
+          : `Settings inferred from your static export (${settings.summarizeProfile(profile)}); publish once to save them in .stanpress/settings.json for every future pull.`;
+      settingsError = undefined;
+    } catch (err) {
+      settingsError = err instanceof Error ? err.message : String(err);
+    }
+  };
   const doImport = async (signal?: AbortSignal): Promise<number> => {
     if (!opts.files?.length) return 0;
     try { await doStyle(); } catch (err) {
@@ -2039,6 +2085,7 @@ export async function bootPlaygroundAdapter(
     });
     importedPages = result.imported;
     await doInventory();
+    await doSettingsRestore();
     importError = undefined;
     importCancelled = false;
     return importedPages;
@@ -2050,10 +2097,39 @@ export async function bootPlaygroundAdapter(
     else importError = err instanceof Error ? err.message : String(err);
   }
   const syncToDraft = opts.files?.length
-    ? async (): Promise<Record<string, string>> => {
+    ? async (includeSettingsProfile = true): Promise<Record<string, string>> => {
         const sync = await import('../lib/wpSiteSync');
         const rows = JSON.parse(await runPhp(sync.EXPORT_PHP));
-        return sync.mapExportsToDraft(Array.isArray(rows) ? rows : [], opts.files!, opts.dirty ?? {});
+        const changes = sync.mapExportsToDraft(
+          Array.isArray(rows) ? rows : [], opts.files!, opts.dirty ?? {});
+        // Capture live theme/plugin/customizer settings into the
+        // versioned profile so the next pull/boot restores them.
+        // Local cache always; repo file unless user declined it.
+        // Unchanged settings produce no diff (deterministic profile).
+        const settings = await import('../lib/siteSettings');
+        let capturedRaw: string;
+        try {
+          capturedRaw = await runPhp(settings.buildCaptureSettingsPhp());
+        } catch (err) {
+          throw new Error(
+            `Could not capture WordPress settings for preservation: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        const captured = settings.parseProfile(capturedRaw);
+        if (!captured) throw new Error('WordPress settings capture returned an unreadable profile.');
+        const profile = settings.mergeProfiles(
+          settings.inferSettingsFromExport(opts.files!), captured);
+        try {
+          localStorage.setItem(settingsCacheKey, settings.serializeProfile(profile));
+          localStorage.setItem(`${settingsCacheKey}:applied`, settings.profileHash(profile));
+        } catch { /* repo profile below is the durable copy */ }
+        if (includeSettingsProfile) {
+          const existing = settings.findSettingsProfile(opts.files!, opts.dirty ?? {});
+          const change = settings.settingsProfileChange(existing?.content, profile);
+          if (change) changes[existing?.path ?? settings.SETTINGS_PROFILE_PATH] = change;
+        }
+        settingsSummary = `Settings captured (${settings.summarizeProfile(profile)})`
+          + (includeSettingsProfile ? ' for .stanpress/settings.json.' : ' to this device only.');
+        return changes;
       }
     : undefined;
   const readAiSettings = async (): Promise<Record<string, unknown> | null> => {
@@ -2072,6 +2148,8 @@ export async function bootPlaygroundAdapter(
     importedPages,
     styleSummary,
     styleError,
+    settingsSummary,
+    settingsError,
     inventory: inventoryItems,
     importError,
     importCancelled,

@@ -1,0 +1,42 @@
+[
+  {
+    "name": "capture: changed title/tagline/reading",
+    "ok": true,
+    "detail": "{\"title\":\"Round Trip Title\",\"tagline\":\"Changed in WordPress\",\"language\":\"en_US\",\"timezone\":null,\"dateFormat\":\"F j, Y\",\"timeFormat\":\"g:i a\",\"startOfWeek\":1,\"postsPerPage\":20,\"permalinkStructure\":\"/%year%/%monthnum%/%day%/%postname%/\",\"showOnFront\":\"posts\",\"frontPagePath\":null,\"postsPagePath\":null,\"logoUrl\":null,\"faviconUrl\":null}"
+  },
+  {
+    "name": "capture: theme mods + custom CSS",
+    "ok": true,
+    "detail": "{\"blocksy\":{\"header_placement\":\"type-2\",\"color_palette\":[\"#111111\",\"#222222\"]},\"ipsum\":{\"custom_css_post_id\":4,\"nav_menu_locations\":{\"primary\":2}}}"
+  },
+  {
+    "name": "capture: menu + widget + orion settings",
+    "ok": true,
+    "detail": "[{\"name\":\"Primary (reconstructed)\",\"location\":\"primary\",\"items\":[{\"label\":\"Round Trip Home\",\"url\":\"/\"}]}]"
+  },
+  {
+    "name": "capture: secret never lands in profile",
+    "ok": true,
+    "detail": "akismet_api_key absent"
+  },
+  {
+    "name": "publish: profile diff only when changed",
+    "ok": true,
+    "detail": ".stanpress/settings.json deterministic"
+  },
+  {
+    "name": "restore: title/reading survived fresh boot",
+    "ok": true,
+    "detail": "{\"title\":\"Round Trip Title\",\"tagline\":\"Changed in WordPress\",\"language\":\"en_US\",\"timezone\":null,\"dateFormat\":\"F j, Y\",\"timeFormat\":\"g:i a\",\"startOfWeek\":1,\"postsPerPage\":20,\"permalinkStructure\":\"/%year%/%monthnum%/%day%/%postname%/\",\"showOnFront\":\"posts\",\"frontPagePath\":null,\"postsPagePath\":null,\"logoUrl\":null,\"faviconUrl\":null}"
+  },
+  {
+    "name": "restore: theme mods + custom CSS survived",
+    "ok": true,
+    "detail": "{\"blocksy\":{\"color_palette\":[\"#111111\",\"#222222\"],\"header_placement\":\"type-2\"},\"stanpress-reconstructed\":{\"color_palette\":[\"#111111\",\"#222222\"],\"header_placement\":\"type-2\",\"custom_css_post_id\":4,\"nav_menu_locations\":{\"primary\":2}},\"ipsum\":{\"custom_css_post_id\":4,\"nav_menu_locations\":{\"primary\":2}}}"
+  },
+  {
+    "name": "restore: menu/widget/orion survived",
+    "ok": true,
+    "detail": "[{\"name\":\"Primary (reconstructed)\",\"location\":\"primary\",\"items\":[{\"label\":\"Round Trip Home\",\"url\":\"/\"}]}]"
+  }
+]

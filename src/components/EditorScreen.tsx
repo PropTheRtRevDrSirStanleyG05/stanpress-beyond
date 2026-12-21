@@ -58,6 +58,12 @@ export function EditorScreen({
   const [bootError, setBootError] = useState('');
   const [imported, setImported] = useState(0);
   const [styleNote, setStyleNote] = useState('');
+  const [settingsNote, setSettingsNote] = useState('');
+  // Settings profile in repo on publish (default) vs device-only cache.
+  const [settingsInRepo, setSettingsInRepo] = useState<boolean>(() => {
+    try { return localStorage.getItem('stanpress-beyond:settings-in-repo') !== '0'; }
+    catch { return true; }
+  });
   const [inventory, setInventory] = useState<Array<{kind:string;slug:string;status:string;note?:string;detail?:string}>>([]);
   const [importProgress, setImportProgress] = useState<ImportProgressUi | null>(null);
   const importAbortRef = useRef<AbortController | null>(null);
@@ -140,6 +146,9 @@ export function EditorScreen({
         ? `Site styling could not be reconstructed: ${handle.styleError}`
         : handle.styleSummary ?? '');
       setInventory(handle.inventory ?? []);
+      setSettingsNote(handle.settingsError
+        ? `Settings could not be restored: ${handle.settingsError}`
+        : handle.settingsSummary ?? '');
       try {
         const ai = await handle.readAiSettings?.();
         if (ai) {
@@ -197,7 +206,7 @@ export function EditorScreen({
   async function syncThen(action: () => void) {
     if (boot === 'ready' && handleRef.current?.syncToDraft) {
       try {
-        const changes = await handleRef.current.syncToDraft();
+        const changes = await handleRef.current.syncToDraft(settingsInRepo);
         const paths = Object.keys(changes);
         paths.forEach((p) => onEdit(p, changes[p]!));
         if (paths.length) notify('success', `Synced ${paths.length} edited page${paths.length === 1 ? '' : 's'} from WordPress into your draft.`);
@@ -267,6 +276,21 @@ export function EditorScreen({
           It runs locally in each visitor&apos;s browser; their personal Knowledge Packs and chats stay on
           their device — your website never harvests them.
         </p>
+      </details>
+
+      <details className="orion-details"><summary>Theme &amp; plugin settings preservation</summary>
+        <p className="field-hint">
+          {settingsNote || 'Customizer, theme, plugin, menu, widget and Orion-Synthexis settings are captured from WordPress on publish and restored automatically on the next pull/boot.'}
+        </p>
+        <label className="field-hint">
+          <input type="checkbox" checked={settingsInRepo}
+            onChange={(e) => {
+              setSettingsInRepo(e.target.checked);
+              try { localStorage.setItem('stanpress-beyond:settings-in-repo', e.target.checked ? '1' : '0'); } catch { /* session only */ }
+            }} />{' '}
+          Save settings profile to the repo (<code>.stanpress/settings.json</code>, no secrets) on publish —
+          recommended, so settings survive on any device. Unchecked keeps them only in this device&apos;s cache.
+        </label>
       </details>
 
       {conflict ? (
