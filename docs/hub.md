@@ -39,3 +39,35 @@ installed and activated it in the local instance
 (`/wp/v2/plugins` → `status:"active"`, listed in wp-admin → Plugins,
 screenshot `qa/wp-admin-plugins-hub.png`). Networking was enabled in
 the blueprint (`features.networking`), as hub installs require.
+
+## Site style reconstruction + full inventory (v0.1.7)
+
+A static export has no theme/plugin PHP or customizer data, so
+importing pages into stock WordPress rendered a plain preview.
+StanPress now reconstructs styling from the site's own exported
+assets (`src/lib/siteStyle.ts`):
+
+- Pull second pass fetches exactly the CSS/JS pages reference
+  (theme bundle incl. overrides, customizer `global.css`, plugin
+  assets; stanbeyond ~1.4 MB), never bulk asset trees.
+- A minimal `stanpress-reconstructed` theme enqueues those assets in
+  original document order (plus inline styles and inline
+  config/localization scripts such as `wp_dark_mode_json` /
+  `ct_localizations`) on the frontend and in the Gutenberg canvas,
+  restores body/html classes and `data-*` attrs, and registers the
+  header menu as a real WP menu. Original header/footer markup lives
+  in page content, so templates stay bare (no duplicates).
+- Generic inventory: every `wp-content/themes/*`, `plugins/*`, and
+  `mu-plugins/*` slug in the export tree is detected. Hub copies of
+  all themes/plugins install into the local instance; frontend
+  plugins activate; backend/migration/backup/SEO tooling installs
+  inactive (activate in Plugins if needed); plugins not on
+  WordPress.org keep reconstructed assets only; mu-plugins are
+  detected-only (no PHP in an export). Per-item status is shown in
+  the Editor banner and stored in `stanpress_inventory_status`.
+- Honest limit: switching to the hub copy of the active theme uses
+  that theme's default customizer settings (not in the export), so
+  the reconstructed theme stays active for exact styling. Plugin
+  settings stored in the original database likewise are not in an
+  export; frontend behavior is preserved via exported assets/inline
+  config, and hub plugins start with their defaults.

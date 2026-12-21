@@ -449,6 +449,11 @@ export interface DetectedSiteProfile {
   root: string;
   kind: "wordpress-static-export" | "static" | "unknown";
   theme?: string;
+  /** Every theme/plugin slug present in the export tree (generic
+   *  inventory — a site is never just its active theme). */
+  themes: string[];
+  plugins: string[];
+  muPlugins: string[];
   hasWrangler: boolean;
   htmlPages: number;
   totalFiles: number;
@@ -470,14 +475,23 @@ export function detectSiteProfile(tree: TreeEntry[]): DetectedSiteProfile {
     p.startsWith(`${pre}wp-content/themes/`) && p.endsWith("/style.css") &&
     p.slice(`${pre}wp-content/themes/`.length).split("/").length === 2);
   const theme = themePath?.match(/wp-content\/themes\/([^/]+)\//)?.[1];
+  const slugsUnder = (kind: string) => [...new Set(paths
+    .filter((p) => p.startsWith(`${pre}wp-content/${kind}/`))
+    .map((p) => p.slice(`${pre}wp-content/${kind}/`.length).split("/")[0])
+    .filter((x): x is string => Boolean(x) && x !== "index.php"))].sort();
+  const themes = slugsUnder("themes");
+  const plugins = slugsUnder("plugins");
+  const muPlugins = slugsUnder("mu-plugins");
   const wp = Boolean(themePath) || paths.some((p) => p.startsWith(`${pre}wp-includes/`));
   const hasWrangler = paths.some((p) => /(^|\/)wrangler\.(jsonc?|toml)$/.test(p));
   const htmlPages = paths.filter((p) => /\.html?$/.test(p)).length;
   const kind = wp ? "wordpress-static-export" : htmlPages ? "static" : "unknown";
   const summary = `${kind === "wordpress-static-export" ? "WordPress static export" : kind === "static" ? "Static site" : "Site"}`
     + ` at ${root ? root + "/" : "repo root"}${theme ? `, theme ${theme}` : ""}`
-    + `${hasWrangler ? ", wrangler config" : ""}, ${htmlPages} HTML pages, ${paths.length} files`;
-  return { root, kind, theme, hasWrangler, htmlPages, totalFiles: paths.length, summary };
+    + `${hasWrangler ? ", wrangler config" : ""}, ${htmlPages} HTML pages, ${paths.length} files`
+    + `${themes.length ? `; themes: ${themes.join(", ")}` : ""}`
+    + `${plugins.length ? `; ${plugins.length} plugins` : ""}`;
+  return { root, kind, theme, themes, plugins, muPlugins, hasWrangler, htmlPages, totalFiles: paths.length, summary };
 }
 
 // ------------------------------------------------------------- device flow

@@ -1212,6 +1212,28 @@ export const githubAdapter = {
     const files: UiFile[] = await client.getBlobTexts(site.owner, site.repo,
       selected.map((t: Any) => ({ path: str(t.path), sha: str(t.sha), size: typeof t.size === 'number' ? t.size : undefined })),
       { signal: opts.signal, onProgress: opts.onProgress, cache: pullBlobCache });
+    // Second pass: exactly the CSS/JS the pulled pages reference
+    // (theme bundle incl. remaster, customizer global.css, plugin
+    // assets — stanbeyond ~1.4 MB) so WordPress preview/editor can
+    // reconstruct the site's real styling. Bulk asset trees stay
+    // tree-only; this is referenced files only.
+    try {
+      const style = await import('../lib/siteStyle');
+      const have = new Set(files.map((f: Any) => str(f.path)));
+      const wanted = new Set(style.referencedAssetPaths(files));
+      const extra = blobs.filter((t: Any) => wanted.has(str(t.path)) && !have.has(str(t.path))
+        && (typeof t.size !== 'number' || t.size <= MAX_PULL_FILE_BYTES));
+      if (extra.length) {
+        await loadPersistedBlobCache(extra.map((t: Any) => str(t.sha)));
+        const extraFiles: UiFile[] = await client.getBlobTexts(site.owner, site.repo,
+          extra.map((t: Any) => ({ path: str(t.path), sha: str(t.sha), size: typeof t.size === 'number' ? t.size : undefined })),
+          { signal: opts.signal, onProgress: opts.onProgress, cache: pullBlobCache });
+        files.push(...extraFiles);
+      }
+    } catch (err) {
+      if (opts.signal?.aborted) throw err;
+      console.warn('[StanPress] referenced-asset pull failed; preview styling may be incomplete', err);
+    }
     void persistBlobCache(files);
     if (files.length === 0) {
       throw new Error(
@@ -1805,6 +1827,11 @@ export interface PlaygroundHandle {
   /** Set when WordPress booted but the site import failed/paused;
    *  the editor stays usable and resumeImport() retries in place. */
   importError?: string;
+  /** Reconstructed site styling summary / failure (preview+editor). */
+  styleSummary?: string;
+  styleError?: string;
+  /** Full theme/plugin inventory with per-item status. */
+  inventory?: Array<{ kind: string; slug: string; status: string; note?: string; detail?: string }>;
   importCancelled?: boolean;
   resumeImport?: (signal?: AbortSignal) => Promise<number>;
   /** Orion-Synthexis settings from WP options (Plugins screen is
@@ -1858,6 +1885,8 @@ export async function bootPlaygroundAdapter(
     /** Fires once WordPress itself has booted, before import starts. */
     onBooted?: () => void;
     importSignal?: AbortSignal;
+    /** Every theme/plugin slug detected in the export tree. */
+    inventory?: { themes: string[]; plugins: string[]; muPlugins: string[] };
   },
 ): Promise<PlaygroundHandle> {
   if (typeof Lib.buildClientOptions !== 'function') throw notReady('WordPress Playground boot');
@@ -1907,8 +1936,79 @@ export async function bootPlaygroundAdapter(
   // Import is resumable in place: WordPress has already booted, so a
   // failed/paused import must not be reported as a boot failure and
   // Resume must not reboot WordPress.
+  let styleSummary: string | undefined;
+  let styleError: string | undefined;
+  // Style first: install the reconstructed theme (site's own CSS/JS,
+  // body/html attrs, menu) before pages import, so preview and the
+  // Gutenberg canvas look like the real site, not stock WordPress.
+  const doStyle = async (): Promise<void> => {
+    if (!opts.files?.length) return;
+    const style = await import('../lib/siteStyle');
+    const profile = style.parseSiteStyle(opts.files);
+    if (!profile || profile.sequence.length === 0) return;
+    const out = JSON.parse(await runPhp(
+      style.buildSiteStylePhp(profile, opts.siteName ?? 'StanPress Beyond')));
+    if (out?.error) throw new Error(out.error);
+    styleSummary = profile.summary;
+    styleError = undefined;
+  };
+  let inventoryItems: PlaygroundHandle['inventory'];
+  // Install/activate/reconstruct EVERY detected theme/plugin, not
+  // just the active theme: hub copies installed, frontend plugins
+  // activated, backend tooling inactive, per-item status recorded.
+  // Failure is non-fatal — reconstructed assets carry styling offline.
+  const doInventory = async (): Promise<void> => {
+    if (!opts.files?.length) return;
+    try {
+      const style = await import('../lib/siteStyle');
+      const profile = style.parseSiteStyle(opts.files);
+      const fromFiles = (kind: string) => [...new Set(opts.files!
+        .map((f) => f.path.match(new RegExp(`wp-content/${kind}/([^/]+)/`))?.[1])
+        .filter(Boolean) as string[])].sort();
+      const plan = style.buildInventoryPlan({
+        themes: opts.inventory?.themes?.length ? opts.inventory.themes : fromFiles('themes'),
+        plugins: opts.inventory?.plugins?.length ? opts.inventory.plugins : fromFiles('plugins'),
+        muPlugins: opts.inventory?.muPlugins ?? fromFiles('mu-plugins'),
+        activeTheme: profile?.theme,
+        referencedPlugins: profile?.plugins ?? [],
+      });
+      if (!plan.length) return;
+      // Host-download missing hub zips (native HTTP) into Playground
+      // FS; PHP then installs locally. PHP-WASM download_url proved
+      // unreliable for hub zips in QA.
+      try {
+        const check = JSON.parse(await runPhp(style.buildInventoryCheckPhp(plan)));
+        const missing: Array<{ kind: string; slug: string }> = check.missing ?? [];
+        if (missing.length && typeof raw?.writeFile === 'function') {
+          try { await (raw.mkdirTree ?? raw.mkdir)?.call(raw, '/wordpress/wp-content/uploads/stanpress-hub'); } catch { /* exists */ }
+          for (const m of missing) {
+            try {
+              const res = await httpFetch(
+                `https://downloads.wordpress.org/${m.kind}/${m.slug}.zip`);
+              if (!res.ok) continue; // hub-unavailable recorded by PHP
+              const buf = new Uint8Array(await res.arrayBuffer());
+              if (buf.length > 80_000_000) continue;
+              await raw.writeFile(
+                `/wordpress/wp-content/uploads/stanpress-hub/${m.slug}.zip`, buf);
+            } catch { /* offline: PHP records status, assets carry styling */ }
+          }
+        }
+      } catch { /* check failed: PHP download fallback still runs */ }
+      const out = JSON.parse(await runPhp(style.buildInventoryPhp(plan)));
+      if (out?.error) throw new Error(out.error);
+      inventoryItems = out.items;
+      const summary = style.summarizeInventory(out.items);
+      styleSummary = styleSummary ? `${styleSummary}. ${summary}.` : `${summary}.`;
+    } catch (err) {
+      styleError = styleError
+        ?? `Theme/plugin inventory install incomplete: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  };
   const doImport = async (signal?: AbortSignal): Promise<number> => {
     if (!opts.files?.length) return 0;
+    try { await doStyle(); } catch (err) {
+      styleError = err instanceof Error ? err.message : String(err);
+    }
     const sync = await import('../lib/wpSiteSync');
     const pageFiles = sync.orderedPageFiles(opts.files);
     const allPaths = pageFiles.map((f) => f.path);
@@ -1938,6 +2038,7 @@ export async function bootPlaygroundAdapter(
       },
     });
     importedPages = result.imported;
+    await doInventory();
     importError = undefined;
     importCancelled = false;
     return importedPages;
@@ -1969,6 +2070,9 @@ export async function bootPlaygroundAdapter(
     exportHtml,
     syncToDraft,
     importedPages,
+    styleSummary,
+    styleError,
+    inventory: inventoryItems,
     importError,
     importCancelled,
     resumeImport: doImport,

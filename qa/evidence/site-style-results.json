@@ -1,0 +1,90 @@
+{
+  "profile": "blocksy theme style reconstructed: 12 stylesheets, 19 inline style blocks, 7 scripts, plugin assets (wp-dark-mode, embedpress, hls-player, table-of-contents-plus, easy-bookmark, read-meter, ewww-image-optimizer)",
+  "results": [
+    {
+      "name": "desktop-header-present",
+      "ok": true,
+      "detail": "ct-header in preview"
+    },
+    {
+      "name": "desktop-body-classes",
+      "ok": true,
+      "detail": "home wp-singular page-template-default page page-id-23 logged-in admin-bar wp-theme-stanpress-reconstructed blog wp-embed-responsive wp-theme-blocksy customize-support"
+    },
+    {
+      "name": "desktop-assets-enqueued",
+      "ok": true,
+      "detail": "12 reconstructed stylesheets"
+    },
+    {
+      "name": "desktop-dark-mode-attr",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "desktop-header-dark",
+      "ok": true,
+      "detail": "header bg rgba(0, 0, 0, 0)"
+    },
+    {
+      "name": "phone-header-present",
+      "ok": true,
+      "detail": "ct-header in preview"
+    },
+    {
+      "name": "phone-body-classes",
+      "ok": true,
+      "detail": "home wp-singular page-template-default page page-id-23 logged-in admin-bar wp-theme-stanpress-reconstructed blog wp-embed-responsive wp-theme-blocksy customize-support"
+    },
+    {
+      "name": "phone-assets-enqueued",
+      "ok": true,
+      "detail": "12 reconstructed stylesheets"
+    },
+    {
+      "name": "phone-dark-mode-attr",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "phone-header-dark",
+      "ok": true,
+      "detail": "header bg rgba(0, 0, 0, 0)"
+    },
+    {
+      "name": "pages-list",
+      "ok": true,
+      "detail": "first page edit link http://127.0.0.1:9423/wp-admin/post.php?post=24&action=edit"
+    },
+    {
+      "name": "editor-canvas-styles",
+      "ok": true,
+      "detail": "12 site stylesheets in canvas"
+    },
+    {
+      "name": "editor-canvas-body-class",
+      "ok": true,
+      "detail": "block-editor-iframe__body editor-styles-wrapper post-type-page admin-color-modern wp-embed-responsive home blog wp-theme-blocksy"
+    },
+    {
+      "name": "inventory-nisarg-installed",
+      "ok": true,
+      "detail": "ipsum,nisarg,stanpress-reconstructed,twentytwentyfive,twentytwentyfour,twentytwentythree"
+    },
+    {
+      "name": "inventory-read-meter-active",
+      "ok": true,
+      "detail": "installed-active"
+    },
+    {
+      "name": "inventory-akismet-inactive",
+      "ok": true,
+      "detail": "installed-inactive"
+    },
+    {
+      "name": "inventory-easy-bookmark-installed",
+      "ok": true,
+      "detail": "installed-active"
+    }
+  ]
+}

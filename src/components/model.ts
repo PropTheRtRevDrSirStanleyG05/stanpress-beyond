@@ -63,7 +63,7 @@ export interface PulledSite {
   /** Full remote blob tree at pull time — needed for atomic-push diffs. */
   tree?: Array<{ path: string; sha: string; type: 'blob' }>;
   pulledAt: string;
-  detection?: { root: string; kind: string; theme?: string; summary: string };
+  detection?: { root: string; kind: string; theme?: string; themes?: string[]; plugins?: string[]; muPlugins?: string[]; summary: string };
 }
 
 export interface UiAiConfig {

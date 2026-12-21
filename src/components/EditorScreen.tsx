@@ -57,6 +57,8 @@ export function EditorScreen({
   const [boot, setBoot] = useState<BootState>('idle');
   const [bootError, setBootError] = useState('');
   const [imported, setImported] = useState(0);
+  const [styleNote, setStyleNote] = useState('');
+  const [inventory, setInventory] = useState<Array<{kind:string;slug:string;status:string;note?:string;detail?:string}>>([]);
   const [importProgress, setImportProgress] = useState<ImportProgressUi | null>(null);
   const importAbortRef = useRef<AbortController | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -124,12 +126,20 @@ export function EditorScreen({
       const handle = await bootPlaygroundAdapter(iframe, {
         siteName: site?.name, files: pulled.files, dirty,
         importKey: `${site?.id ?? 'site'}:${pulled.headSha}`,
+        inventory: pulled.detection ? {
+          themes: pulled.detection.themes ?? [], plugins: pulled.detection.plugins ?? [],
+          muPlugins: pulled.detection.muPlugins ?? [],
+        } : undefined,
         importSignal: abort.signal,
         onImportProgress: (p) => setImportProgress(p),
         onBooted: () => setBoot('importing'),
       });
       handleRef.current = handle;
       setImported(handle.importedPages ?? 0);
+      setStyleNote(handle.styleError
+        ? `Site styling could not be reconstructed: ${handle.styleError}`
+        : handle.styleSummary ?? '');
+      setInventory(handle.inventory ?? []);
       try {
         const ai = await handle.readAiSettings?.();
         if (ai) {
@@ -328,6 +338,20 @@ export function EditorScreen({
           {boot === 'boot-error' ? (
             <Banner kind="error" title="Could not boot WordPress Playground">
               <p>{bootError}</p>
+            </Banner>
+          ) : null}
+          {styleNote && boot === 'ready' ? (
+            <Banner kind={styleNote.startsWith('Site styling could not') ? 'warn' : 'info'}
+              title={styleNote.startsWith('Site styling could not') ? 'Preview styling incomplete' : 'Site styling reconstructed'}>
+              <p>{styleNote}</p>
+              {inventory.length ? (
+                <details><summary>All themes &amp; plugins ({inventory.length})</summary>
+                  <ul>{inventory.map((i) => (
+                    <li key={`${i.kind}:${i.slug}`}><code>{i.slug}</code> ({i.kind}) — {i.status}
+                      {i.detail ? ` — ${i.detail}` : ''}{i.note ? ` · ${i.note}` : ''}</li>
+                  ))}</ul>
+                </details>
+              ) : null}
             </Banner>
           ) : null}
           {boot === 'import-error' ? (
