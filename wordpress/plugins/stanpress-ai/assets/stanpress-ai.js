@@ -1069,12 +1069,21 @@
 						'Could not load stanpress-ai-fluency.js (Voice) next to ' +
 						'this script; refusing to substitute a fallback.');
 				}
-				return fluency;
+					return fluency;
+				});
+		}
+		function inspectNaturalRouteAsync(query) {
+			return ensureFluencyModule().then(function (fluency) {
+				if (!fluency || typeof fluency.explainRoute !== 'function') {
+					throw seamError('module-load-failed',
+						'Could not load the natural-route inspector from stanpress-ai-fluency.js.');
+				}
+				return fluency.explainRoute(String(query || ''));
 			});
-	}
-	function ensureMlModule() {
-		return loadModule('stanpress-ai-ml.js', 'StanPressAIML')
-			.then(function () {
+		}
+		function ensureMlModule() {
+			return loadModule('stanpress-ai-ml.js', 'StanPressAIML')
+				.then(function () {
 				var ml = global.StanPressAIML;
 				if (!ml || !ml.imageStats || !ml.analyzeAudio) {
 					throw seamError('module-load-failed',
@@ -2533,14 +2542,14 @@
 			// the current page; chat declines honestly.
 			return start({ version: INDEX_VERSION, chunks: [] });
 		});
-	}
+		}
 
-	var api = {
-		version: '0.6.2',
-		INDEX_VERSION: INDEX_VERSION,
-		norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
-		splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,
-		Bm25: Bm25, Brain: Brain, Cfc: Cfc, Deq: Deq,
+		var api = {
+			version: '0.6.3',
+			INDEX_VERSION: INDEX_VERSION,
+			norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
+			splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,
+			Bm25: Bm25, Brain: Brain, Cfc: Cfc, Deq: Deq,
 		tokenHv: tokenHv, bundle: bundle, cosine: cosine,
 		editDistance: editDistance, grammarFix: grammarFix,
 		chunkText: chunkText, buildIndex: buildIndex, KnowledgeBase: KnowledgeBase,
@@ -2571,9 +2580,10 @@
 		validHttpUrl: validHttpUrl, fetchUrlText: fetchUrlText,
 		fetchAndSummarize: fetchAndSummarize, summarizeUrl: summarizeUrl,
 		summarizeAsync: summarizeAsync,
-		finalizeAnswerAsync: finalizeAnswerAsync,
-		ensureFluencyModule: ensureFluencyModule,
-		ensureMlModule: ensureMlModule,
+				finalizeAnswerAsync: finalizeAnswerAsync,
+				ensureFluencyModule: ensureFluencyModule,
+				inspectNaturalRouteAsync: inspectNaturalRouteAsync,
+				ensureMlModule: ensureMlModule,
 		createMcpFetchTransport: createMcpFetchTransport,
 		executeMcpPlanAsync: executeMcpPlanAsync,
 		postJsonToEndpoint: postJsonToEndpoint,

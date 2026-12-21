@@ -18,11 +18,11 @@
  * GPL-2.0-or-later (part of StanPress Beyond); mechanisms MIT.
  */
 (function (global) {
-	'use strict';
+'use strict';
 
-	var VERSION = '0.6.2';
-	var LAYERS = ['identity', 'identity-dev', 'visitor', 'developer', 'site'];
-	var LAYER_LABEL = {
+var VERSION = '0.6.3';
+var LAYERS = ['identity', 'identity-dev', 'visitor', 'developer', 'site'];
+var LAYER_LABEL = {
 		identity: 'Your identity file',
 		'identity-dev': 'Site identity file',
 		visitor: 'Your pack',

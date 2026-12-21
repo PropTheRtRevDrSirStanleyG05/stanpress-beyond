@@ -197,7 +197,20 @@ Sizes 0.4.0: core 94,811 B; reason 65,504; kb 142,523; fluency
 11,486. Total AI assets ~1.55 MB raw, all lazy except core, largest
 file far under Cloudflare 25 MiB / GitHub Pages limits.
 
-## Exact segment geometry (plugin 0.6.2)
+## Natural-intent mechanism inspection (plugin 0.6.3)
+
+The existing faithful 57-intent router now exposes a bounded decision report
+through `StanPressAI.inspectNaturalRouteAsync(query)` and the fluency module's
+`explainRoute(query)`. It reports ranked candidate intents, the router's actual
+rule-family reasons and confidence scores, the 0.80 acceptance floor, the 0.06
+minimum gap between different intents, and whether routing, a guard, no match,
+a low score, or ambiguity determined the result. Candidate records omit the
+user payload and are capped at eight; omitted candidates are counted. The
+selected route preserves the existing canonical shape and does not change
+answer generation. This is inspectability of deterministic software routing,
+not learned neural activation or Transformer-circuit interpretation.
+
+## Exact segment geometry (plugin 0.6.3)
 
 Ported from `src/pseudo_more_reasoning.rs` in the local Synthexis snapshot at
 `d322011` plus this task's local, unpushed feature change. The `segments:`

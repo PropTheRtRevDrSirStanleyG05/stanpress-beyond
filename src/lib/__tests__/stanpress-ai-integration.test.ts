@@ -87,6 +87,19 @@ describe("core routing with lazy modules loaded", () => {
     expect(r.answered).toBe(true);
   });
 
+  it("exposes bounded natural-route inspection through the core API", async () => {
+    const report = await api.inspectNaturalRouteAsync("could you check the spelling of teh recieve?");
+    expect(report.outcome).toBe("routed");
+    expect(report.selected.canonical).toBe("spellcheck: teh recieve?");
+    expect(report.candidates[0].reason).toBe("spelling imperative + payload");
+    expect(report.minimumConfidence).toBe(0.8);
+    expect(JSON.stringify(report.candidates)).not.toContain("teh recieve");
+
+    const ambiguous = await api.inspectNaturalRouteAsync("fix the spelling and grammar of teh cat");
+    expect(ambiguous.outcome).toBe("ambiguous");
+    expect(ambiguous.declineReason).toBe("competing-intents-within-margin");
+  });
+
   it("site retrieval still answers with citations", () => {
     const r = kb.answer("What does Stanley build?");
     expect(r.answered).toBe(true);

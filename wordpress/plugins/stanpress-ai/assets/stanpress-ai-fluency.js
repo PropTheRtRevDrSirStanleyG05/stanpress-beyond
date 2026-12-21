@@ -962,21 +962,59 @@
 		var languageInContext = namedLanguage && [' in ', ' using ', ' with ']
 			.some(function (c) { return low.indexOf(c) >= 0; });
 		return hasArtifact || languageInContext;
-	}
-	/* Best route, or null to fail upward. Ambiguity (two different
-	 * intents within ROUTE_MARGIN) declines rather than guessing. */
-	function routeIntent(q) {
-		var cands = routeCandidates(q);
-		if (!cands.length) return null;
-		cands.sort(function (a, b) {
-			return b.confidence - a.confidence || (a.intent < b.intent ? -1 : a.intent > b.intent ? 1 : 0);
-		});
-		var best = cands[0];
-		if (best.confidence < ROUTE_MIN_CONF) return null;
-		var second = cands.filter(function (c) { return c.intent !== best.intent; })[0];
-		if (second && best.confidence - second.confidence < ROUTE_MARGIN) return null;
-		return best;
-	}
+		}
+		/* Best route, or null to fail upward. Ambiguity (two different
+		 * intents within ROUTE_MARGIN) declines rather than guessing. */
+		var ROUTE_EXPLANATION_CANDIDATE_LIMIT = 8;
+		function sortRouteCandidates(cands) {
+			cands.sort(function (a, b) {
+				return b.confidence - a.confidence || (a.intent < b.intent ? -1 : a.intent > b.intent ? 1 : 0);
+			});
+		}
+		function routeDecision(cands) {
+			if (!cands.length) return { selectedIndex: null, outcome: 'no-candidate', margin: null };
+			var best = cands[0];
+			var alternative = cands.filter(function (c) { return c.intent !== best.intent; })[0];
+			var margin = alternative ? best.confidence - alternative.confidence : null;
+			if (best.confidence < ROUTE_MIN_CONF) return { selectedIndex: null, outcome: 'below-confidence', margin: margin };
+			if (margin !== null && margin < ROUTE_MARGIN) return { selectedIndex: null, outcome: 'ambiguous', margin: margin };
+			return { selectedIndex: 0, outcome: 'routed', margin: margin };
+		}
+		function routeIntent(q) {
+			var cands = routeCandidates(q);
+			sortRouteCandidates(cands);
+			var decision = routeDecision(cands);
+			return decision.selectedIndex === null ? null : cands[decision.selectedIndex];
+		}
+		function explainRoute(q) {
+			var guard = declineReason(q);
+			var ranked = routeCandidates(q);
+			sortRouteCandidates(ranked);
+			var decision = routeDecision(ranked);
+			var decline = guard;
+			if (decline === null) {
+				if (decision.outcome === 'no-candidate') decline = 'no-matching-mechanism';
+				else if (decision.outcome === 'below-confidence') decline = 'below-confidence-threshold';
+				else if (decision.outcome === 'ambiguous') decline = 'competing-intents-within-margin';
+			}
+			var candidateCount = ranked.length;
+			return {
+				outcome: guard !== null ? 'guarded' : decision.outcome,
+				selected: decision.selectedIndex === null ? null : ranked[decision.selectedIndex],
+				candidates: ranked.slice(0, ROUTE_EXPLANATION_CANDIDATE_LIMIT).map(function (candidate) {
+					return {
+						intent: candidate.intent, target: candidate.target,
+						confidence: candidate.confidence, reason: candidate.reason
+					};
+				}),
+				candidateCount: candidateCount,
+				candidatesOmitted: Math.max(0, candidateCount - ROUTE_EXPLANATION_CANDIDATE_LIMIT),
+				minimumConfidence: ROUTE_MIN_CONF,
+				requiredIntentMargin: ROUTE_MARGIN,
+				marginToAlternative: decision.margin,
+				declineReason: decline
+			};
+		}
 
 	/* ============================================================
 	 * conversational.rs — classifier, sentiment, topic, forms,
@@ -4186,10 +4224,12 @@
 		markovGenerate: markovGenerate,
 		pcfgGenerate: pcfgGenerate,
 		critique: critique,
-		answerConversational: answerConversational,
-		/* natural_intent extras */
-		INTENTS: INTENTS, ROUTE_MIN_CONF: ROUTE_MIN_CONF, ROUTE_MARGIN: ROUTE_MARGIN,
-		routeCandidates: routeCandidates, declineReason: declineReason,
+			answerConversational: answerConversational,
+			/* natural_intent extras */
+			INTENTS: INTENTS, ROUTE_MIN_CONF: ROUTE_MIN_CONF, ROUTE_MARGIN: ROUTE_MARGIN,
+			ROUTE_EXPLANATION_CANDIDATE_LIMIT: ROUTE_EXPLANATION_CANDIDATE_LIMIT,
+			explainRoute: explainRoute,
+			routeCandidates: routeCandidates, declineReason: declineReason,
 		isExplicitCodingRequest: isExplicitCodingRequest,
 		/* conversational extras */
 		detectTopic: detectTopic, crisisWording: crisisWording, ncd: ncd, lzLen: function (s) {

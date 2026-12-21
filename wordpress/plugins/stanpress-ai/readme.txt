@@ -4,7 +4,7 @@ Tags: ai, chat, knowledge base, coding, static site
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.2
+Stable tag: 0.6.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -74,6 +74,11 @@ No. Standard WordPress is fully supported. StanPress Beyond is only
 needed for the static-export workflow.
 
 == Changelog ==
+
+= 0.6.3 =
+* Adds bounded inspection of the natural-intent router's ranked candidates,
+  rule reasons, confidence floor and intent-margin decision. This describes
+  explicit software routing, not learned neural activations.
 
 = 0.6.2 =
 * Adds bounded exact integer segment-relation reasoning with an optional

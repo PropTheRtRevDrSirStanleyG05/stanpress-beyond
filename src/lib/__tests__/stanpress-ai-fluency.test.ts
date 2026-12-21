@@ -154,6 +154,41 @@ describe("natural_intent.rs: 57-intent router", () => {
     expect(F.isExplicitCodingRequest("Explain Python list comprehensions.")).toBe(false);
     expect(F.routeIntent("What is ownership in Rust?")).toBeNull();
   });
+
+  it("explains actual rule candidates and acceptance thresholds without payload copies", () => {
+    const query = "could you check the spelling of teh recieve?";
+    const routed = F.routeIntent(query);
+    const report = F.explainRoute(query);
+    expect(report.outcome).toBe("routed");
+    expect(report.selected.canonical).toBe(routed.canonical);
+    expect(report.candidates[0]).toMatchObject({
+      intent: routed.intent,
+      target: routed.target,
+      confidence: routed.confidence,
+      reason: "spelling imperative + payload",
+    });
+    expect(report.minimumConfidence).toBe(F.ROUTE_MIN_CONF);
+    expect(report.requiredIntentMargin).toBe(F.ROUTE_MARGIN);
+    expect(report.candidates.length).toBeLessThanOrEqual(F.ROUTE_EXPLANATION_CANDIDATE_LIMIT);
+    expect(JSON.stringify(report.candidates)).not.toContain("teh recieve");
+  });
+
+  it("distinguishes ambiguity, safety guards and unmatched requests", () => {
+    const ambiguous = F.explainRoute("fix the spelling and grammar of teh cat");
+    expect(ambiguous.outcome).toBe("ambiguous");
+    expect(ambiguous.declineReason).toBe("competing-intents-within-margin");
+    expect(ambiguous.marginToAlternative).toBe(0);
+    expect(ambiguous.selected).toBeNull();
+
+    const guarded = F.explainRoute("what does spellcheck mean?");
+    expect(guarded.outcome).toBe("guarded");
+    expect(guarded.declineReason).toBe("discussion-not-request");
+    expect(guarded.candidates).toEqual([]);
+
+    const unmatched = F.explainRoute("a query with no supported action");
+    expect(unmatched.outcome).toBe("no-candidate");
+    expect(unmatched.declineReason).toBe("no-matching-mechanism");
+  });
 });
 
 describe("conversational.rs: classifier / sentiment / topic", () => {
