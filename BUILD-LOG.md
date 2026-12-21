@@ -846,3 +846,9 @@
   | `StanPress.Beyond_0.1.6_amd64.AppImage.sig` | 448 B | `sha256:11656dfe5305a43e3ed85c284165051da031808c91378277ad7f93efc04ed572` |
   | `orion-synthexis-0.6.1.zip` | 527,060 B (0.5 MiB) | `sha256:90a86a1eae0ed0b999e725c5b24794faab4fcafc7fce7075831a4f5b74529f5f` |
   | `latest.json` | 3,557 B | `sha256:0c4eba00293ae3e1489561ca21fc8d75a79e8938a8fa00acb323374b108fedbd` |
+
+- 2026-12-20 ~18:25 PST — v0.1.7 prepared (Stanley: "Release v0.1.7 now"): version
+  bump 0.1.6→0.1.7 consistent (package.json/lock, tauri.conf, Cargo.toml/lock
+  stanpress-beyond entry only, core VERSION, UpdatesPanel; Android versionName
+  0.1.7 / versionCode 1007), notes docs/release-notes-v0.1.7.md (generic
+  theme/plugin/style reconstruction), README/checklist updated.
