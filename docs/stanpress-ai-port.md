@@ -81,7 +81,7 @@ are replicated where noted.
 | Exact Bayes net enumeration | pseudo_bayes.rs | ported 2026-12-19 (exact + likelihood-weighting sampling) | reason |
 | CSP AC-3 + MRV | pseudo_csp.rs | ported 2026-12-19 | reason |
 | Congruence closure, STRIPS/CTL, CYK/DFA/Petri/RREF/flow/MSF | pseudo_equality/formal/foundations.rs | ported 2026-12-19 | symbolic |
-| HMM/MDP/knapsack/assignment/QM/Dijkstra/alignment/LP/hull/Datalog | pseudo_more_reasoning.rs | ported 2026-12-19 | symbolic |
+| HMM/MDP/knapsack/assignment/QM/Dijkstra/alignment/LP/hull/inside/segments/critical/Datalog | pseudo_more_reasoning.rs | ported 2026-12-19; exact integer segments + trace added 2026-12-21 | symbolic |
 | SAT/WalkSAT/SMT/minimax/expert/SQL/music/chemistry | pseudo_more_symbolic.rs | ported 2026-12-19 | symbolic |
 | Sketches: Bloom, Count-Min, HyperLogLog, MinHash | pseudo_sweep_ml.rs | ported 2026-12-19 | reason |
 | Classical ML classifiers/clustering/kernels/HMM/Kalman/bandits/optimizers/signal FFT | pseudo_sweep_ml.rs (45 mechanisms) | ported 2026-12-19 incl. answer() dispatcher | ml |
@@ -196,3 +196,18 @@ Sizes 0.4.0: core 94,811 B; reason 65,504; kb 142,523; fluency
 218,986; symbolic 259,557; ml 529,331; extra 228,808; editor
 11,486. Total AI assets ~1.55 MB raw, all lazy except core, largest
 file far under Cloudflare 25 MiB / GitHub Pages limits.
+
+## Exact segment geometry (plugin 0.6.2)
+
+Ported from `src/pseudo_more_reasoning.rs` in the local Synthexis snapshot at
+`d322011` plus this task's local, unpushed feature change. The `segments:`
+prefix accepts integer endpoints bounded to ±1,000,000,000 and classifies
+closed segments as proper crossings, touches, positive-length collinear
+overlaps, or disjoint. Rust uses `i128` determinants; the browser port uses
+`BigInt`, preserving exact orientation signs and determinant strings beyond
+JavaScript's safe-integer range. `explain=true` returns the four determinants
+and the branch rule. This is an inspectable symbolic-algorithm trace, not
+learned-neural-activation or circuit interpretability. Tests cover Rust-vector
+classifications, point-segment degeneracy, exact large determinants, trace
+text, coordinate bounds, and strict field/value rejection. Scope remains only
+Chimera Layers + Pseudo-AI; Seed AI and GGUF are excluded.

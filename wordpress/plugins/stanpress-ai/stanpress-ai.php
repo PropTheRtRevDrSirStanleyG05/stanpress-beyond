@@ -3,7 +3,7 @@
  * Plugin Name:       Orion-Synthexis by STANBEYOND
  * Plugin URI:        https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond
  * Description:       Orion-Synthexis, optional client-side Chimera+Pseudo-AI for static sites: the whole website becomes its knowledge pack, plus an optional Knowledge Pack folder. Adds a full client-side coding harness page (ai-chat.html: three-layer Knowledge Packs, virtual workspace, sandboxed verifier, learned skills), a tiny per-page chat box (summarize/ask), and editor autocorrect/autofill/suggestions. No server, no API keys — everything runs in the visitor's browser.
- * Version:           0.6.1
+ * Version:           0.6.2
  * Author:            Stanley Garland (STANBEYOND)
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -37,7 +37,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'STANPRESS_AI_VERSION', '0.6.1' );
+define( 'STANPRESS_AI_VERSION', '0.6.2' );
 define( 'STANPRESS_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'STANPRESS_AI_URL', plugin_dir_url( __FILE__ ) );
 /** Devs drop extra knowledge files here (md/txt/json/html). */

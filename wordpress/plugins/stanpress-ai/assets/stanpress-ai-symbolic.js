@@ -4149,6 +4149,64 @@ function pointInPolygonAnswer(payload){
   if((yi>py)!==(yj>py)&&px<(xj-xi)*(py-yi)/(yj-yi)+xi)inside=!inside;}
  return ans('point is '+(inside?'inside':'outside')+' the polygon',
   'point-in-polygon',1);}
+/* Exact integer segment relations; trace is an algorithm trace, not neural activations. */
+function integerPoint(s){
+ const parts=String(s).split(',');
+ if(parts.length!==2||parts.some(p=>! /^[+-]?\d+$/.test(p.trim())))return null;
+ const x=BigInt(parts[0].trim()),y=BigInt(parts[1].trim()),limit=1000000000n;
+ if(x< -limit||x>limit||y< -limit||y>limit)return null;
+ return[x,y];}
+const orientI128=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-
+ (b[1]-a[1])*(c[0]-a[0]);
+function onSegmentI128(a,b,p){
+ return orientI128(a,b,p)===0n&&p[0]>=(a[0]<b[0]?a[0]:b[0])&&
+  p[0]<=(a[0]>b[0]?a[0]:b[0])&&
+  p[1]>=(a[1]<b[1]?a[1]:b[1])&&p[1]<=(a[1]>b[1]?a[1]:b[1]);}
+function segmentIntersectionAnswer(payload){
+ const f=Object.create(null);
+ for(const part of String(payload).split(';')){
+  const i=part.indexOf('=');if(i<=0)return null;
+  const key=part.slice(0,i).trim().toLowerCase();
+  if(!key||key in f)return null;f[key]=part.slice(i+1).trim();}
+ const keys=Object.keys(f);
+ if(keys.length<4||keys.length>5||keys.some(k=>!['a','b','c','d','explain'].includes(k))||
+  !['a','b','c','d'].every(k=>k in f))return null;
+ const a=integerPoint(f.a),b=integerPoint(f.b),c=integerPoint(f.c),d=integerPoint(f.d);
+ if(!a||!b||!c||!d)return null;
+ const explain=f.explain==null?false:f.explain==='true';
+ if(f.explain!=null&&f.explain!=='true'&&f.explain!=='false')return null;
+ const same=(p,q)=>p[0]===q[0]&&p[1]===q[1];
+ const o1=orientI128(a,b,c),o2=orientI128(a,b,d),
+  o3=orientI128(c,d,a),o4=orientI128(c,d,b);
+ let relation,rule;
+ if(same(a,b)&&same(c,d)){
+  [relation,rule]=same(a,c)?['touch','both segments are points at the same coordinate']:
+   ['disjoint','distinct point-segments'];}
+ else if(same(a,b)){
+  [relation,rule]=onSegmentI128(c,d,a)?['touch','point-segment lies on the other closed segment']:
+   ['disjoint','point-segment lies outside the other segment'];}
+ else if(same(c,d)){
+  [relation,rule]=onSegmentI128(a,b,c)?['touch','point-segment lies on the other closed segment']:
+   ['disjoint','point-segment lies outside the other segment'];}
+ else if(o1===0n&&o2===0n&&o3===0n&&o4===0n){
+  const axis=a[0]!==b[0]||c[0]!==d[0]?0:1;
+  const a0=a[axis]<b[axis]?a[axis]:b[axis],a1=a[axis]>b[axis]?a[axis]:b[axis],
+   c0=c[axis]<d[axis]?c[axis]:d[axis],c1=c[axis]>d[axis]?c[axis]:d[axis];
+  const low=a0>c0?a0:c0,high=a1<c1?a1:c1;
+  if(low<high)[relation,rule]=['overlap','collinear intervals overlap with positive length'];
+  else if(low===high)[relation,rule]=['touch','collinear intervals share one endpoint'];
+  else [relation,rule]=['disjoint','collinear intervals do not overlap'];}
+ else if(((o1>0n&&o2<0n)||(o1<0n&&o2>0n))&&
+  ((o3>0n&&o4<0n)||(o3<0n&&o4>0n))){
+  [relation,rule]=['proper-crossing','both endpoint pairs lie on opposite sides'];}
+ else if((o1===0n&&onSegmentI128(a,b,c))||(o2===0n&&onSegmentI128(a,b,d))||
+  (o3===0n&&onSegmentI128(c,d,a))||(o4===0n&&onSegmentI128(c,d,b))){
+  [relation,rule]=['touch','a collinear endpoint lies within the other closed segment'];}
+ else [relation,rule]=['disjoint',
+  'orientation tests do not straddle and no endpoint lies on the other segment'];
+ const trace=explain?'; trace: orient(a,b,c)='+o1+'; orient(a,b,d)='+o2+
+  '; orient(c,d,a)='+o3+'; orient(c,d,b)='+o4+'; rule='+rule:'';
+ return ans('segment relation: '+relation+trace,'segment-intersection-exact',0.99);}
 function criticalPathAnswer(payload){
  const f=fields(payload);
  if(!f.durations||f.deps==null)return null;
@@ -4832,7 +4890,8 @@ function answer(question){
    hmm:hmmAnswer,mdp:mdpAnswer,knapsack:knapsackAnswer,
    assign:assignmentAnswer,bool:booleanMinimizeAnswer,
    align:alignmentAnswer,lp:lpAnswer,hull:hullAnswer,
-   inside:pointInPolygonAnswer,critical:criticalPathAnswer,
+   inside:pointInPolygonAnswer,segments:segmentIntersectionAnswer,
+   critical:criticalPathAnswer,
    datalog:datalogAnswer,
    sat:p=>satSolve(p),walksat:p=>{
     const parts=p.split(';').map(s=>s.trim());
@@ -4927,7 +4986,8 @@ const api={
  /* more reasoning */
  hmmAnswer,mdpAnswer,knapsackAnswer,assignmentAnswer,
  booleanMinimizeAnswer,alignmentAnswer,lpAnswer,convexHull,hullAnswer,
- pointInPolygonAnswer,criticalPathAnswer,datalogAnswer,
+ pointInPolygonAnswer,integerPoint,orientI128,onSegmentI128,
+ segmentIntersectionAnswer,criticalPathAnswer,datalogAnswer,
  /* more symbolic */
  satSolve,walkSat,smtSolve,tttWinner,minimaxTictactoe,expertSystem,
  workflowRules,sqlTemplate,parseNote,spellNote,musicTheory,

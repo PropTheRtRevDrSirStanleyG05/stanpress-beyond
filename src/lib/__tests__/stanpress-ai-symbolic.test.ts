@@ -637,6 +637,41 @@ describe("pseudo_more_reasoning.rs pending", () => {
       text("critical: durations=A:3,B:2,C:4,D:1; deps=A>B,A>C,B>D,C>D"),
     ).toContain("critical path length: 8");
   });
+  it("exact integer segment geometry and inspectable algorithm trace (Rust vectors)", () => {
+    const crossing = S.answer(
+      "segments: a=0,0; b=4,4; c=0,4; d=4,0; explain=true",
+    );
+    expect(crossing.mechanism).toBe("segment-intersection-exact");
+    expect(crossing.confidence).toBe(0.99);
+    expect(crossing.text).toBe(
+      "segment relation: proper-crossing; trace: orient(a,b,c)=16; " +
+        "orient(a,b,d)=-16; orient(c,d,a)=-16; orient(c,d,b)=16; " +
+        "rule=both endpoint pairs lie on opposite sides",
+    );
+    expect(
+      text("segments: a=0,0; b=4,0; c=4,0; d=4,4"),
+    ).toBe("segment relation: touch");
+    expect(text("segments: a=0,0; b=5,0; c=2,0; d=7,0")).toContain(
+      "overlap",
+    );
+    expect(text("segments: a=0,0; b=1,0; c=2,0; d=3,0")).toContain(
+      "disjoint",
+    );
+    expect(text("segments: a=2,2; b=2,2; c=0,0; d=4,4")).toContain(
+      "touch",
+    );
+    expect(
+      text(
+        "segments: a=-1000000000,-1000000000; b=1000000000,1000000000; " +
+          "c=-1000000000,1000000000; d=1000000000,-1000000000; explain=true",
+      ),
+    ).toContain("orient(a,b,c)=4000000000000000000");
+    expect(S.answer("segments: a=1000000001,0; b=1,1; c=0,0; d=1,0")).toBeNull();
+    expect(S.answer("segments: a=0,0; b=1,1; c=0,1; d=1,0; explain=maybe")).toBeNull();
+    expect(S.answer("segments: a=0,0; a=1,0; b=1,1; c=0,1; d=0,0")).toBeNull();
+    expect(S.answer("segments: a=0,0; b=1,1; c=0,1; d=1,0; extra=x")).toBeNull();
+    expect(S.answer("segments: a=0,0; b=1,1; c=0,1; d=1,0; __proto__=x")).toBeNull();
+  });
 });
 
 describe("pseudo_more_symbolic.rs", () => {
