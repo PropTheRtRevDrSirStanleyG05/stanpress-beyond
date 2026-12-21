@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   IaError, IaUploadQueue, buildEmbedMarkup, checkIdentifierExists,
   checkUploadLimit, defaultMetadata, describeFileForUpload, describeIaError,
-  iaBackoffMs, iaCodeFromReason, iaCodeFromStatus, iaLogin, iaUpload,
+  iaBackoffMs, iaCodeFromReason, iaCodeFromStatus, iaUpload,
   inferMediatype, mediaKind, suggestIdentifier, validateIaKeys,
   validateMetadata, verifyHotlink,
 } from "../ia";
@@ -16,19 +16,16 @@ function jsonResponse(body: unknown, status = 200, headers?: Record<string, stri
 }
 
 describe("error taxonomy", () => {
-  it("maps statuses by context", () => {
+  it("maps S3 statuses", () => {
     expect(iaCodeFromStatus(429)).toBe("rate_limited");
     expect(iaCodeFromStatus(413)).toBe("upload_too_large");
     expect(iaCodeFromStatus(409)).toBe("identifier_taken");
     expect(iaCodeFromStatus(503)).toBe("server");
     expect(iaCodeFromStatus(403, "s3")).toBe("invalid_keys");
-    expect(iaCodeFromStatus(401, "login")).toBe("bad_credentials");
+    expect(iaCodeFromStatus(401)).toBe("invalid_keys");
     expect(iaCodeFromStatus(400)).toBe("unknown");
   });
-  it("maps reason text, two-factor first", () => {
-    expect(iaCodeFromReason("two-factor authentication required")).toBe("two_factor");
-    expect(iaCodeFromReason("Please enter your authenticator code")).toBe("two_factor");
-    expect(iaCodeFromReason("bad password")).toBe("bad_credentials");
+  it("maps S3 reason text", () => {
     expect(iaCodeFromReason("SlowDown")).toBe("rate_limited");
     expect(iaCodeFromReason("BucketAlreadyExists")).toBe("identifier_taken");
     expect(iaCodeFromReason("EntityTooLarge")).toBe("upload_too_large");
@@ -37,7 +34,7 @@ describe("error taxonomy", () => {
   });
   it("describeIaError gives plain title/message/nextStep for every code", () => {
     for (const code of [
-      "bad_credentials", "two_factor", "invalid_keys", "identifier_taken",
+      "invalid_keys", "identifier_taken",
       "upload_too_large", "rate_limited", "network", "timeout", "server", "unknown",
     ] as const) {
       const d = describeIaError(new IaError("raw detail", undefined, code));
@@ -57,41 +54,6 @@ describe("error taxonomy", () => {
     expect(iaBackoffMs({ attempt: 9, baseMs: 500, capMs: 8000, random: () => 1 })).toBe(8000);
     expect(iaBackoffMs({ attempt: 0, retryAfterMs: 3000 })).toBe(3000);
     expect(iaBackoffMs({ attempt: 0, retryAfterMs: 999_000 })).toBe(60_000);
-  });
-});
-
-describe("iaLogin failures", () => {
-  it("maps xauth reason to two_factor / bad_credentials", async () => {
-    const twoFactor = vi.fn(async () =>
-      jsonResponse({ success: false, values: { reason: "two-factor code required" } }));
-    await expect(iaLogin("s@example.com", "pw", twoFactor))
-      .rejects.toMatchObject({ code: "two_factor" });
-    const bad = vi.fn(async () =>
-      jsonResponse({ success: false, values: { reason: "bad password" } }));
-    await expect(iaLogin("s@example.com", "pw", bad))
-      .rejects.toMatchObject({ code: "bad_credentials" });
-  });
-  it("maps HTTP 429/503 and network failures", async () => {
-    await expect(iaLogin("s@example.com", "pw", async () => new Response("slow", { status: 429 })))
-      .rejects.toMatchObject({ code: "rate_limited", status: 429 });
-    await expect(iaLogin("s@example.com", "pw", async () => new Response("oops", { status: 503 })))
-      .rejects.toMatchObject({ code: "server" });
-    await expect(iaLogin("s@example.com", "pw", async () => { throw new TypeError("fetch failed"); }))
-      .rejects.toMatchObject({ code: "network" });
-  });
-  it("times out even if fetch ignores the abort signal", async () => {
-    const hanging = () => new Promise<Response>(() => {});
-    await expect(iaLogin("s@example.com", "pw", hanging, { timeoutMs: 20 }))
-      .rejects.toMatchObject({ code: "timeout" });
-  });
-  it("honours caller cancellation and rejects empty credentials offline", async () => {
-    const controller = new AbortController();
-    controller.abort();
-    await expect(iaLogin("s@example.com", "pw", async () => jsonResponse({}), { signal: controller.signal }))
-      .rejects.toMatchObject({ code: "cancelled" });
-    const fn = vi.fn(async () => jsonResponse({}));
-    await expect(iaLogin("", "", fn)).rejects.toMatchObject({ code: "bad_credentials" });
-    expect(fn).not.toHaveBeenCalled();
   });
 });
 

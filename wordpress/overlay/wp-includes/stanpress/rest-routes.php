@@ -398,6 +398,9 @@ class StanPress_REST {
 			return $page;
 		}
 		$params  = (array) $request->get_json_params();
+		if ( isset( $params['path'] ) && ! StanPress_Export::is_safe_site_path( $params['path'] ) ) {
+			return new WP_Error( 'stanpress_unsafe_path', 'The static-site path must be relative and cannot contain traversal segments.', array( 'status' => 400 ) );
+		}
 		$postarr = array( 'ID' => $page->ID );
 		if ( isset( $params['content'] ) ) {
 			$postarr['post_content'] = (string) $params['content'];
@@ -417,7 +420,7 @@ class StanPress_REST {
 			return $result;
 		}
 		if ( isset( $params['path'] ) ) {
-			update_post_meta( $page->ID, '_stanpress_path', ltrim( trim( (string) $params['path'] ), '/' ) );
+			update_post_meta( $page->ID, '_stanpress_path', trim( $params['path'] ) );
 		}
 		return rest_ensure_response( self::page_state( get_post( $page->ID ), true ) );
 	}

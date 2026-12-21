@@ -5,6 +5,7 @@ import {
   errorMessage,
   isAndroid,
   isTauri,
+  parseMcpArgs,
   uid,
   type ChatMessage,
   type McpTransport,
@@ -52,6 +53,8 @@ export function AiScreen({
     url: '',
     command: '',
     args: '',
+    cwd: '',
+    authToken: '',
     enabled: true,
   });
 
@@ -80,19 +83,23 @@ export function AiScreen({
       notify('error', 'Give the MCP server a name.');
       return;
     }
-    if ((serverForm.transport === 'http' || serverForm.transport === 'sse') && !serverForm.url.trim()) {
-      notify('error', 'HTTP/SSE MCP servers need a URL.');
+    if (serverForm.transport === 'http' && !serverForm.url.trim()) {
+      notify('error', 'Streamable HTTP MCP servers need a URL.');
       return;
     }
     if (serverForm.transport === 'stdio' && !serverForm.command.trim()) {
       notify('error', 'stdio MCP servers need a command to run.');
       return;
     }
+    if (serverForm.transport === 'stdio') {
+      try { parseMcpArgs(serverForm.args); }
+      catch (err) { notify('error', errorMessage(err)); return; }
+    }
     const server: UiMcpServer = { ...serverForm, id: serverForm.id || uid('mcp'), name: serverForm.name.trim() };
     onServersChange(
       serverForm.id ? servers.map((s) => (s.id === server.id ? server : s)) : [...servers, server],
     );
-    setServerForm({ id: '', name: '', transport: 'http', url: '', command: '', args: '', enabled: true });
+    setServerForm({ id: '', name: '', transport: 'http', url: '', command: '', args: '', cwd: '', authToken: '', enabled: true });
     notify('success', `Saved MCP server ${server.name}. Refresh tools to see what it offers.`);
   }
 
@@ -212,7 +219,7 @@ export function AiScreen({
         <div className="card">
           <h2>Advanced: extra tools for the AI (MCP)</h2>
           <p className="field-hint">
-            HTTP and SSE servers work everywhere. stdio servers run a local command, so they are desktop-only
+            Streamable HTTP servers work everywhere. SSE-only endpoints are not supported. stdio servers run a local command, so they are desktop-only
             {isTauri() && !android ? ' (available in this desktop app)' : ''}.
           </p>
           {servers.length > 0 ? (
@@ -280,49 +287,74 @@ export function AiScreen({
                     setServerForm({ ...serverForm, transport: e.target.value as McpTransport })
                   }
                 >
-                  <option value="http">HTTP (streamable)</option>
-                  <option value="sse">SSE</option>
+                  <option value="http">Streamable HTTP</option>
                   {!android ? <option value="stdio">stdio (desktop only)</option> : null}
                 </select>
               </Field>
             </div>
             {serverForm.transport === 'stdio' && !android ? (
-              <div className="form-row">
-                <Field label="Command" htmlFor="mcp-command">
+              <>
+                <div className="form-row">
+                  <Field label="Command" htmlFor="mcp-command">
+                    <input
+                      id="mcp-command"
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={serverForm.command}
+                      onChange={(e) => setServerForm({ ...serverForm, command: e.target.value })}
+                      placeholder="node"
+                    />
+                  </Field>
+                  <Field label="Arguments" htmlFor="mcp-args">
+                    <input
+                      id="mcp-args"
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={serverForm.args}
+                      onChange={(e) => setServerForm({ ...serverForm, args: e.target.value })}
+                      placeholder="/path/to/mcp-server.mjs"
+                    />
+                  </Field>
+                </div>
+                <Field label="Working directory (optional)" htmlFor="mcp-cwd" hint="Use a project folder to scope local MCP tools to that website.">
                   <input
-                    id="mcp-command"
+                    id="mcp-cwd"
                     type="text"
                     autoComplete="off"
                     spellCheck={false}
-                    value={serverForm.command}
-                    onChange={(e) => setServerForm({ ...serverForm, command: e.target.value })}
-                    placeholder="npx"
+                    value={serverForm.cwd ?? ''}
+                    onChange={(e) => setServerForm({ ...serverForm, cwd: e.target.value })}
+                    placeholder="/path/to/website"
                   />
                 </Field>
-                <Field label="Arguments" htmlFor="mcp-args">
-                  <input
-                    id="mcp-args"
-                    type="text"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={serverForm.args}
-                    onChange={(e) => setServerForm({ ...serverForm, args: e.target.value })}
-                    placeholder="-y @modelcontextprotocol/server-filesystem ."
-                  />
-                </Field>
-              </div>
+              </>
             ) : (
-              <Field label="Server URL" htmlFor="mcp-url">
-                <input
-                  id="mcp-url"
-                  type="url"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={serverForm.url}
-                  onChange={(e) => setServerForm({ ...serverForm, url: e.target.value })}
-                  placeholder="http://localhost:3000/mcp"
-                />
-              </Field>
+              <>
+                <Field label="Server URL" htmlFor="mcp-url" hint="Use the server’s Streamable HTTP endpoint, not an SSE-only URL.">
+                  <input
+                    id="mcp-url"
+                    type="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={serverForm.url}
+                    onChange={(e) => setServerForm({ ...serverForm, url: e.target.value })}
+                    placeholder="http://localhost:3000/mcp"
+                  />
+                </Field>
+                <Field label="Bearer token (optional)" htmlFor="mcp-token" hint="Stored in this device’s secure storage and sent only to this MCP server.">
+                  <input
+                    id="mcp-token"
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={serverForm.authToken}
+                    onChange={(e) => setServerForm({ ...serverForm, authToken: e.target.value })}
+                    placeholder="Bearer token"
+                  />
+                </Field>
+              </>
             )}
             <div className="row-actions">
               <button type="submit" className="btn">

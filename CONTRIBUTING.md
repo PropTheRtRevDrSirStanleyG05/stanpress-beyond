@@ -12,9 +12,13 @@ are licensed under the same terms.
   in `wordpress/patches/` and is applied to pristine upstream core by
   `wordpress/scripts/assemble.mjs`. Don't add a WordPress plugin to
   work around something that belongs in the patchset — patch core.
-- **Latest stable everything.** Use the latest stable release of every
-  dependency, toolchain, and GitHub Action. Dependabot proposes weekly
-  updates for npm, Cargo (`/src-tauri`), and GitHub Actions.
+- **Latest stable dependencies and Actions.** Use their latest stable
+  releases. Dependabot proposes weekly updates for npm, Cargo
+  (`/src-tauri`), and GitHub Actions. CI also checks Rust 1.94; release
+  builds use the latest stable Rust toolchain.
+- **Rust MSRV: 1.94.** Keep `src-tauri/Cargo.toml`'s `rust-version` in
+  sync with the supported minimum. CI checks Rust on 1.94; release builds
+  use the latest stable toolchain.
 - **No secrets in git.** No tokens, keys, keystores, or `.env` files.
   The GitHub OAuth Client ID is public and fine; a client secret is
   not (Device Flow doesn't need one). See `docs/setup.md`.
@@ -23,8 +27,8 @@ are licensed under the same terms.
 
 ## Development setup
 
-Prerequisites (latest stable): Node 24+, Rust stable via rustup, and
-the Tauri platform dependencies (<https://tauri.app/start/prerequisites/>).
+Prerequisites: Node 24+, Rust 1.94 or newer via rustup, and the Tauri
+platform dependencies (<https://tauri.app/start/prerequisites/>).
 
 ```bash
 npm install

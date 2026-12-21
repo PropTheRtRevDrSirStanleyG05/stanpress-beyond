@@ -4,6 +4,12 @@ GPL-2.0-or-later. Bundle id `com.stanbeyond.stanpressbeyond`, product name
 "StanPress Beyond", version 0.1.0. Frontend dist `../dist`, devUrl
 `http://localhost:1420`.
 
+## Rust support
+
+The minimum supported Rust version (MSRV) is 1.94, declared by
+`Cargo.toml`. CI runs the locked Rust check and test suite on Rust 1.94.0;
+release builds use the latest stable toolchain.
+
 ## Pinned versions (exact, verified 2026-12-18)
 
 Latest *stable* everything. Note: crates.io also lists `tauri 3.0.0-alpha.*`
@@ -21,6 +27,11 @@ Latest *stable* everything. Note: crates.io also lists `tauri 3.0.0-alpha.*`
 | tauri-plugin-os | 2.4.0 | | keyring (desktop only) | 4.2.0 |
 | tauri-plugin-shell | 2.6.0 | | base64 | 0.23.1 |
 | tauri-plugin-process | 2.4.0 | | | |
+
+Tokio 1.55.0 is an evaluated compatible candidate, not an adopted
+dependency in this checkout (the manifest currently pins 1.54.2).
+Tokio 1.55.0 has MSRV 1.85 unless `parking_lot` 0.13 is enabled;
+that feature is not enabled here. The project's MSRV remains Rust 1.94.
 
 Plugin versions match the `@tauri-apps/plugin-*` JS dependencies. Shell and
 process plugins are registered because the frontend depends on their JS
@@ -84,20 +95,14 @@ from JS (`filePath`, `remoteFilename`, `accessKey`, …).
 
 ## Secret storage
 
-- Desktop: OS keyring via the `keyring` crate (Windows Credential Manager /
-  macOS Keychain / Linux Secret Service), service
-  `com.stanbeyond.stanpressbeyond`. If the keyring is unreachable (e.g.
-  headless Linux without a Secret Service daemon), it transparently falls
-  back to the file store below instead of losing the secret; reads check
-  the keyring first, then the file.
-- Android: the `keyring` crate has no Android backend, so it is cfg-gated
-  out and secrets live in `<appDataDir>/secrets.json` — app-private
-  internal storage (unreadable by other apps on a non-rooted device), file
-  mode 0600 / dir 0700 where Unix modes apply. Values are base64-encoded in
-  the JSON: that is obfuscation against casual plaintext greps, **not**
-  encryption. If stronger Android storage is wanted later, swap
-  `FileSecretStore` for an Android Keystore-backed plugin — the command
-  contract stays the same.
+- Desktop: OS credential store via the keyring backend (Windows Credential
+  Manager / macOS Keychain / Linux Secret Service), service
+  `com.stanbeyond.stanpressbeyond`. There is no insecure file fallback.
+- Android: Android Keystore-backed keyring via
+  `android-native-keyring-store` 2.0.0 using `keyring-core` 1.x. There is
+  no insecure file fallback. One-time legacy file migration is permitted
+  only after secure save/read verification, and the old file is removed
+  after migration succeeds.
 
 ## Bundling / resources
 

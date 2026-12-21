@@ -326,6 +326,24 @@ async function handleGithubMock(route, url) {
     // validatePat / getMe. No avatar_url/html_url: an avatar <img> would
     // be an external request and pollute the offline proof.
     await json(200, { id: 424242, login: "qa-stanpress", name: "QA StanPress", email: null });
+  } else if (path === "/graphql") {
+    let payload;
+    try {
+      payload = JSON.parse(req.postData() ?? "{}");
+    } catch {
+      await json(400, { errors: [{ message: "Invalid QA GraphQL request" }] });
+      return;
+    }
+    const aliases = [...String(payload.query ?? "").matchAll(/\b(f\d+)\s*:\s*object\s*\(oid:\s*"([0-9a-f]+)"\)/gi)]
+      .map((match) => match[1]);
+    if (aliases.length === 0) {
+      await json(400, { errors: [{ message: "No blob fields in QA GraphQL request" }] });
+      return;
+    }
+    const repository = Object.fromEntries(
+      aliases.map((alias) => [alias, { text: QA_INDEX_HTML, isBinary: false }]),
+    );
+    await json(200, { data: { repository } });
   } else if (/^\/repos\/[^/]+\/[^/]+\/git\/ref\/heads\/.+$/.test(path)) {
     await json(200, {
       ref: `refs/heads/${QA_SITE.branch}`,
@@ -372,6 +390,8 @@ async function inspectFrame(frame) {
     editorDom: false,
     stanpressText: false,
     staticSiteText: false,
+    stanpressSidebarOpen: false,
+    welcomeGuide: false,
     crossOriginIsolated: null,
     serviceWorkers: [],
     bodyTextSample: "",
@@ -386,6 +406,21 @@ async function inspectFrame(frame) {
         'iframe[name="editor-canvas"]',
       ];
       const text = document.body?.innerText ?? "";
+      const stanpressSidebarOpen = [...document.querySelectorAll(".interface-complementary-area")].some((panel) => {
+        const style = getComputedStyle(panel);
+        const rect = panel.getBoundingClientRect();
+        const panelText = panel.innerText ?? "";
+        return (
+          style.display !== "none" &&
+          style.visibility !== "hidden" &&
+          panel.getAttribute("aria-hidden") !== "true" &&
+          rect.width > 0 &&
+          rect.height > 0 &&
+          panelText.includes("Static site") &&
+          panelText.includes("Save path") &&
+          panelText.includes("Export HTML")
+        );
+      });
       let sw = [];
       try {
         const regs = (await navigator.serviceWorker?.getRegistrations?.()) ?? [];
@@ -400,7 +435,9 @@ async function inspectFrame(frame) {
         editorDom: editorSelectors.some((s) => document.querySelector(s)),
         stanpressText: text.includes("StanPress"),
         staticSiteText: text.includes("Static site"),
+        stanpressSidebarOpen,
         choosePattern: text.includes("Choose a pattern"),
+        welcomeGuide: text.includes("Welcome to the editor"),
         crossOriginIsolated:
           typeof window.crossOriginIsolated === "boolean" ? window.crossOriginIsolated : null,
         serviceWorkers: sw,
@@ -600,34 +637,31 @@ async function main() {
   evidence.checks.githubConnected = true;
   log("GitHub PAT connect OK (mocked api.github.com/user)");
 
-  // Editor screen (Sidebar label "Editor"; empty-state button
-  // "Pull site now", header button "Pull site").
+  // Editor screen (pull starts Playground automatically; WordPress opens
+  // on its Pages list, where Add Page launches Gutenberg).
   await navButton("Editor").click();
   const pullNow = page.getByRole("button", { name: "Pull site now", exact: true });
   const pullSite = page.getByRole("button", { name: "Pull site", exact: true });
   await pullNow.or(pullSite).first().waitFor({ state: "visible", timeout: 15_000 });
   const pullStart = Date.now();
+  const bootStart = pullStart;
   if (await pullNow.isVisible().catch(() => false)) await pullNow.click();
   else await pullSite.click();
-  // Gutenberg tab is the default tab; its start button only renders
-  // once the pull landed and the editor layout replaced the empty state.
-  const startButton = page.getByRole("button", { name: "Start Gutenberg editor", exact: true });
-  await startButton.waitFor({ state: "visible", timeout: 30_000 });
+  await page.getByText(/WordPress ready —/).first().waitFor({ state: "visible", timeout: 120_000 });
   evidence.checks.pulled = true;
   evidence.timingsMs.pull = Date.now() - pullStart;
-  log(`pull OK in ${evidence.timingsMs.pull}ms (mocked ref/tree/contents); page list + Gutenberg tab visible`);
+  log(`pull + WordPress import OK in ${evidence.timingsMs.pull}ms; Pages admin is ready`);
   await screenshot("editor-host.png");
 
   evidence.checks.playgroundFramePresent =
     (await page.locator("iframe.playground-frame").count()) > 0;
 
   /* ---- boot Playground, poll nested frames ---- */
-  const bootStart = Date.now();
-  await startButton.click();
-  log("clicked 'Start Gutenberg editor'; polling for remote/scope frames + editor DOM…");
+  log("Playground auto-started after pull; polling for remote/scope frames + editor DOM…");
 
   let sidebarToggleClicked = false;
   let patternDismissed = false;
+  let gutenbergLaunchRequested = false;
   const deadline = bootStart + opts.timeoutMs;
   let lastProgressLog = 0;
   while (Date.now() < deadline) {
@@ -652,24 +686,34 @@ async function main() {
       log(`nested WP scope frame present: ${scope.url}`);
     }
 
+    const wpFrame = frames.find((f) => isScopeUrl(f.url()));
+    if (wpFrame && !gutenbergLaunchRequested) {
+      const addPage = wpFrame.getByRole("link", { name: "Add Page", exact: true }).first();
+      if ((await addPage.count().catch(() => 0)) > 0) {
+        gutenbergLaunchRequested = true;
+        await addPage.click({ timeout: 10_000 }).catch((err) =>
+          evidence.warnings.push(`Could not open Gutenberg from Add Page: ${err.message}`),
+        );
+        log("opened Add Page from WordPress Pages admin to exercise Gutenberg");
+      }
+    }
+
     if (infos.some((i) => i.editorDom) && !evidence.checks.gutenbergEditor) {
       evidence.checks.gutenbergEditor = true;
       evidence.timingsMs.bootToGutenberg = Date.now() - bootStart;
       log("Gutenberg editor DOM detected in a frame");
     }
     if (
-      infos.some((i) => i.stanpressText || i.staticSiteText) &&
-      // The host UI itself contains "StanPress" — only count WP-side frames.
       infos.some(
         (i) =>
           (i.url.startsWith(BUNDLE_ORIGIN) || isScopeUrl(i.url)) &&
-          (i.stanpressText || i.staticSiteText),
+          i.stanpressSidebarOpen,
       ) &&
       !evidence.checks.stanpressSidebar
     ) {
       evidence.checks.stanpressSidebar = true;
       evidence.timingsMs.bootToStanPress = Date.now() - bootStart;
-      log("StanPress / Static site text detected in a Playground frame");
+      log("StanPress editor sidebar open with Static site controls visible");
     }
 
     // Service-worker registrations across all frames (dedupe by scope).
@@ -684,7 +728,8 @@ async function main() {
       .locator("body")
       .innerText()
       .catch(() => "");
-    if (hostText.includes("Gutenberg ready.")) evidence.checks.hostReportsReady = true;
+    if (hostText.includes("Gutenberg ready.") || hostText.includes("WordPress ready —"))
+      evidence.checks.hostReportsReady = true;
     if (hostText.includes("Could not boot WordPress Playground") && !evidence.bootErrorText) {
       const banner = await page
         .locator(".banner, [role='alert']")
@@ -698,17 +743,25 @@ async function main() {
     if (evidence.checks.gutenbergEditor && evidence.checks.stanpressSidebar) break;
 
     // One-shot helpers once the editor is up: dismiss the starter
-    // pattern modal, open the StanPress sidebar toggle if the panel
-    // text is not already in the DOM.
-    const wpFrame = frames.find((f) => isScopeUrl(f.url()));
-    if (wpFrame && evidence.checks.gutenbergEditor) {
-      const wpInfo = infos.find((i) => i.url === wpFrame.url());
-      if (wpInfo?.choosePattern && !patternDismissed) {
+    // pattern or welcome-tour modal, then open the StanPress sidebar.
+    const editorFrame = frames.find((f) => isScopeUrl(f.url()));
+    if (editorFrame && evidence.checks.gutenbergEditor) {
+      const wpInfo = infos.find((i) => i.url === editorFrame.url());
+      if ((wpInfo?.choosePattern || wpInfo?.welcomeGuide) && !patternDismissed) {
         patternDismissed = true;
-        await wpFrame.locator("body").press("Escape").catch(() => {});
-        log("dismissed 'Choose a pattern' modal (Escape)");
+        const guide = editorFrame
+          .locator('[role="dialog"]')
+          .filter({ hasText: /Choose a pattern|Welcome to the editor/i })
+          .first();
+        const close = guide.getByRole("button", { name: /close/i }).first();
+        if ((await close.count().catch(() => 0)) > 0) {
+          await close.click({ timeout: 5_000 }).catch(() => {});
+        } else {
+          await editorFrame.locator("body").press("Escape").catch(() => {});
+        }
+        log("dismissed Gutenberg onboarding modal");
       } else if (!evidence.checks.stanpressSidebar && !sidebarToggleClicked) {
-        const toggle = wpFrame.getByRole("button", { name: /StanPress/i }).first();
+        const toggle = editorFrame.getByRole("button", { name: /StanPress Beyond/i }).first();
         if ((await toggle.count().catch(() => 0)) > 0) {
           sidebarToggleClicked = true;
           await toggle.click({ timeout: 5_000 }).catch(() => {});

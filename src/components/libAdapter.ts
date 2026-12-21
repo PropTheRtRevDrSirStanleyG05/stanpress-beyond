@@ -10,7 +10,7 @@
  *     validatePat, getMe, listRepos, listBranches, getHeadSha, getTree,
  *     getFileContent, atomicPush(plan)
  *     + buildPushPlan()          (no pullSite — pull is composed here)
- *   iaLogin / iaUpload / buildEmbedMarkup   (functions, no IaClient)
+ *   validateIaKeys / iaUpload / buildEmbedMarkup   (functions, no IaClient)
  *   AiClient({baseUrl, model, apiKey}).runWithTools(prompt, PageEditor, …)
  *   McpClient.forServer(config, {isDesktop, invoke}) + initialize/listTools
  *   AppStorage: getSettings/saveSettings, listSiteProfiles/
@@ -23,6 +23,9 @@
  * stripped), so the UI renders even if a lib piece is missing.
  */
 import * as LibModule from '../lib';
+import * as SiteStyle from '../lib/siteStyle';
+import * as WpSiteSync from '../lib/wpSiteSync';
+import type { ImportCheckpoint, ImportProgress } from '../lib/wpSiteSync';
 import { httpFetch } from '../lib/httpFetch';
 // Static import so Vite bundles the Playground client into dist/.
 // (The lib's indirect-specifier dynamic import cannot resolve in a
@@ -43,6 +46,8 @@ import {
   isAndroid,
   isHtmlPage,
   isTauri,
+  formatMcpArgs,
+  parseMcpArgs,
   uid,
   type ChatMessage,
   type DeviceFlowStart,
@@ -62,7 +67,7 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 
-const Lib: Any = { ...(LibModule as Any), ...((LibModule as Any)?.default ?? {}) };
+const Lib: Any = LibModule as Any;
 
 function pick(obj: Any, ...keys: string[]): Any {
   if (!obj || typeof obj !== 'object') return undefined;
@@ -98,6 +103,12 @@ function secretStore(): Any {
     cachedSecretStore = null;
   }
   return cachedSecretStore;
+}
+
+function githubSessionVault(): Any {
+  const SessionStore = Lib.GitHubSessionStore;
+  const secrets = secretStore();
+  return typeof SessionStore === 'function' && secrets ? new SessionStore(secrets) : null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -178,6 +189,7 @@ function normaliseSettings(raw: Any): UiSettings {
   return {
     // Blank/absent saved value means the built-in default OAuth App.
     githubClientId: str(pick(raw, 'githubClientId', 'clientId')) || DEFAULT_SETTINGS.githubClientId,
+    youtubeClientId: str(pick(raw, 'youtubeClientId')),
     iaEmail: str(pick(raw, 'iaEmail')),
     ai: {
       provider: str(pick(aiRaw, 'provider') ?? pick(raw, 'aiProvider'), base.ai.provider),
@@ -188,12 +200,14 @@ function normaliseSettings(raw: Any): UiSettings {
     mcpServers: serversRaw.map((s) => ({
       id: str(pick(s, 'id'), uid('mcp')),
       name: str(pick(s, 'name'), 'MCP server'),
-      transport: (['http', 'sse', 'stdio'].includes(str(pick(s, 'transport')))
-        ? str(pick(s, 'transport'))
-        : 'http') as UiMcpServer['transport'],
+      // Older builds advertised SSE-only servers although the transport
+      // actually sends Streamable-HTTP POSTs. Migrate that setting to HTTP.
+      transport: str(pick(s, 'transport')) === 'stdio' ? 'stdio' : 'http',
       url: str(pick(s, 'url', 'endpoint')),
       command: str(pick(s, 'command')),
-      args: Array.isArray(s?.args) ? s.args.join(' ') : str(pick(s, 'args')),
+      args: Array.isArray(s?.args) ? formatMcpArgs(s.args.map(String)) : str(pick(s, 'args')),
+      cwd: str(pick(s, 'cwd')),
+      authToken: '',
       enabled: s?.enabled !== false,
     })),
   };
@@ -204,15 +218,28 @@ function toAiConfig(ai: UiAiConfig): AiConfig {
 }
 
 function toMcpConfig(server: UiMcpServer): McpServerConfig {
+  const token = server.authToken?.trim();
   return {
     id: server.id,
     name: server.name,
     transport: server.transport,
     url: server.url || undefined,
     command: server.command || undefined,
-    args: server.args ? server.args.split(/\s+/).filter(Boolean) : undefined,
+    args: server.args ? parseMcpArgs(server.args) : undefined,
+    cwd: server.cwd?.trim() || undefined,
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     enabled: server.enabled,
   } as McpServerConfig;
+}
+
+function mcpSecretKey(id: string): string {
+  // Stable 64-bit FNV-1a key; the token itself never enters settings JSON.
+  let hash = 14695981039346656037n;
+  for (const byte of new TextEncoder().encode(id)) {
+    hash ^= BigInt(byte);
+    hash = BigInt.asUintN(64, hash * 1099511628211n);
+  }
+  return `mcp_auth_${hash.toString(36)}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -259,6 +286,7 @@ function storage(): Any {
 
 /** Site ids the lib store knows about, so removals can be propagated. */
 let knownSiteIds = new Set<string>();
+let knownMcpServerIds = new Set<string>();
 
 export const storageAdapter = {
   async loadSettings(): Promise<UiSettings> {
@@ -283,6 +311,13 @@ export const storageAdapter = {
         /* browser build: key is session-only */
       }
     }
+    knownMcpServerIds = new Set(settings.mcpServers.map((server) => server.id));
+    for (const server of settings.mcpServers) {
+      try {
+        const token = await secretStore()?.get?.(mcpSecretKey(server.id));
+        if (typeof token === 'string') server.authToken = token;
+      } catch { /* browser build: token is session-only */ }
+    }
     return settings;
   },
 
@@ -290,10 +325,11 @@ export const storageAdapter = {
     try {
       await storage()?.saveSettings?.({
         githubClientId: settings.githubClientId || undefined,
+        youtubeClientId: settings.youtubeClientId || undefined,
         iaEmail: settings.iaEmail,
         aiProvider: settings.ai.provider,
         ai: toAiConfig(settings.ai),
-        mcpServers: settings.mcpServers.map(toMcpConfig),
+        mcpServers: settings.mcpServers.map((server) => toMcpConfig({ ...server, authToken: '' })),
       });
     } catch {
       /* settings are re-enterable; never block the UI on persistence */
@@ -303,6 +339,16 @@ export const storageAdapter = {
       const keyName = Lib.SECRET_KEYS?.aiApiKey ?? 'ai_api_key';
       if (settings.ai.apiKey) await store?.set?.(keyName, settings.ai.apiKey);
       else await store?.delete?.(keyName);
+      const currentIds = new Set(settings.mcpServers.map((server) => server.id));
+      for (const oldId of knownMcpServerIds) {
+        if (!currentIds.has(oldId)) await store?.delete?.(mcpSecretKey(oldId));
+      }
+      for (const server of settings.mcpServers) {
+        const key = mcpSecretKey(server.id);
+        if (server.authToken) await store?.set?.(key, server.authToken);
+        else await store?.delete?.(key);
+      }
+      knownMcpServerIds = currentIds;
     } catch {
       /* session-only in browser */
     }
@@ -979,6 +1025,29 @@ export const githubAdapter = {
     return describeGitHubErrorLocal(err);
   },
 
+  async loadSavedSession(): Promise<{ token: string; user: UiUser | null } | null> {
+    const saved = await githubSessionVault()?.load?.();
+    if (!saved || typeof saved.token !== 'string' || !saved.token.trim()) return null;
+    return { token: saved.token, user: normaliseUser(saved.user) };
+  },
+
+  /** Returns true only when the active backend survives an app restart. */
+  async saveSession(token: string, user: UiUser): Promise<boolean> {
+    const vault = githubSessionVault();
+    if (!vault?.save) throw notReady('Secure GitHub session storage');
+    await vault.save(token, user);
+    return !String(secretStore()?.backend ?? '').startsWith('memory (browser QA only');
+  },
+
+  async clearSavedSession(): Promise<void> {
+    await githubSessionVault()?.clear?.();
+  },
+
+  isAuthError(err: unknown): boolean {
+    const candidate = err as Any;
+    return candidate?.status === 401 || candidate?.code === 'auth_expired';
+  },
+
   /**
    * Rate-limit / session state, only when the lib exposes it (module
    * getter or client property). Returns null when unknown — the UI
@@ -1218,7 +1287,7 @@ export const githubAdapter = {
     // reconstruct the site's real styling. Bulk asset trees stay
     // tree-only; this is referenced files only.
     try {
-      const style = await import('../lib/siteStyle');
+      const style = SiteStyle;
       const have = new Set(files.map((f: Any) => str(f.path)));
       const wanted = new Set(style.referencedAssetPaths(files));
       const extra = blobs.filter((t: Any) => wanted.has(str(t.path)) && !have.has(str(t.path))
@@ -1294,6 +1363,7 @@ export const githubAdapter = {
 export interface IaSession {
   keys: IaKeys;
   email: string;
+  validation?: 'pending' | 'verified' | 'unverified';
 }
 
 export interface IaUploadOptions {
@@ -1319,10 +1389,8 @@ function describeIaErrorLocal(err: unknown): string {
   } catch {
     /* fall through to local mapping */
   }
-  if (/two-factor|2fa|totp/i.test(raw))
-    return 'This account needs two-factor authentication, which password sign-in cannot complete. Use Advanced manual keys below instead.';
   if (/invalid credentials|login failed|401|403|unauthorized|forbidden/i.test(raw))
-    return 'Internet Archive did not accept that. Check the email and password (or the manual keys), then try again.';
+    return 'Internet Archive did not accept those S3 keys. Re-copy the access and secret keys from archive.org, then retry.';
   if (/identifier.*(taken|exists|in use)|already exists|409/i.test(raw))
     return 'That item name is already taken on archive.org. Pick a different identifier and upload again.';
   if (/too short|identifier/i.test(raw))
@@ -1338,25 +1406,104 @@ export const iaAdapter = {
     return describeIaErrorLocal(err);
   },
 
-  /** xauth login: password used once for S3 keys, discarded by the caller. */
-  async xauthLogin(email: string, password: string): Promise<IaSession> {
-    if (typeof Lib.iaLogin !== 'function') throw notReady('Internet Archive sign-in');
-    const raw = await Lib.iaLogin(email, password);
-    const access = str(pick(raw, 'access', 'accessKey'));
-    const secret = str(pick(raw, 'secret', 'secretKey'));
-    if (!access || !secret) {
-      throw new Error('Internet Archive sign-in did not return S3 keys. If the account uses two-factor authentication, use Advanced manual S3 keys instead.');
+  /** Validate before saving; raw keys never enter settings JSON or localStorage. */
+  async connectSession(candidate: IaSession): Promise<IaSession> {
+    const access = candidate.keys?.access?.trim() ?? '';
+    const secret = candidate.keys?.secret?.trim() ?? '';
+    if (!access || !secret) throw new Error('Both Internet Archive S3 keys are required.');
+    const store = secretStore();
+    if (
+      !store ||
+      store.backend !== 'tauri-secret-commands' ||
+      typeof store.get !== 'function' ||
+      typeof store.set !== 'function' ||
+      typeof store.delete !== 'function'
+    ) {
+      throw new Error('Secure app credential storage is unavailable in this environment.');
+    }
+    const check = await this.validateIaKeys(access, secret);
+    if (!check.ok) {
+      throw new Error(check.message || 'Internet Archive rejected these S3 keys. Copy both keys again and retry.');
+    }
+    if (!check.verified) {
+      throw new Error(`StanPress could not verify these keys with Internet Archive. Check your connection and retry before saving them.${check.message ? ` ${check.message}` : ''}`);
+    }
+    const accessName = Lib.SECRET_KEYS?.iaAccess ?? 'ia_access';
+    const secretName = Lib.SECRET_KEYS?.iaSecret ?? 'ia_secret';
+    const previousAccess = await store.get(accessName);
+    const previousSecret = await store.get(secretName);
+    try {
+      await store.set(accessName, access);
+      await store.set(secretName, secret);
+    } catch (err) {
+      // Restore the previous, still-valid pair if replacing either key failed.
+      try {
+        if (previousAccess) await store.set(accessName, previousAccess);
+        else await store.delete(accessName);
+        if (previousSecret) await store.set(secretName, previousSecret);
+        else await store.delete(secretName);
+      } catch { /* surface the original storage failure */ }
+      throw new Error(`Internet Archive keys could not be saved in secure app storage: ${errorMessage(err)}`);
     }
     return {
-      keys: { access, secret, screenname: pick(raw, 'screenname'), email } as IaKeys,
-      email: str(pick(raw, 'email'), email), // screenname is NOT the email (advancedsearch uploader needs email)
+      keys: { access, secret, email: candidate.keys.email },
+      email: check.email || candidate.email,
+      validation: 'verified',
     };
   },
 
+  /** Read only the key pair from the app secret store; caller validates it asynchronously. */
+  async restoreSavedSession(email = ''): Promise<IaSession | null> {
+    const store = secretStore();
+    if (!store || typeof store.get !== 'function') {
+      throw new Error('Secure app credential storage is unavailable in this environment.');
+    }
+    const accessName = Lib.SECRET_KEYS?.iaAccess ?? 'ia_access';
+    const secretName = Lib.SECRET_KEYS?.iaSecret ?? 'ia_secret';
+    const [accessValue, secretValue] = await Promise.all([store.get(accessName), store.get(secretName)]);
+    const access = typeof accessValue === 'string' ? accessValue.trim() : '';
+    const secret = typeof secretValue === 'string' ? secretValue.trim() : '';
+    if (!access && !secret) return null;
+    if (!access || !secret) {
+      await this.disconnect();
+      return null;
+    }
+    return { keys: { access, secret }, email, validation: 'pending' };
+  },
+
+  /** Re-check a saved pair; invalid keys are removed, offline checks stay retryable. */
+  async verifySession(session: IaSession): Promise<IaSession | null> {
+    const check = await this.validateIaKeys(session.keys.access, session.keys.secret);
+    if (check.ok && check.verified) {
+      return {
+        ...session,
+        email: check.email || session.email,
+        validation: 'verified',
+      };
+    }
+    if (check.verified) {
+      await this.disconnect();
+      return null;
+    }
+    return { ...session, validation: 'unverified' };
+  },
+
+  /** Remove both IA keys from the OS keyring/app-private secret store. */
+  async disconnect(): Promise<void> {
+    const store = secretStore();
+    if (!store || typeof store.delete !== 'function') {
+      throw new Error('Secure app credential storage is unavailable in this environment.');
+    }
+    await Promise.all([
+      store.delete(Lib.SECRET_KEYS?.iaAccess ?? 'ia_access'),
+      store.delete(Lib.SECRET_KEYS?.iaSecret ?? 'ia_secret'),
+    ]);
+  },
+
   /**
-   * Check manual S3 keys when the lib can. `verified: false` means no
-   * checker is available yet — the UI connects anyway and says the
-   * first upload will confirm the keys, rather than blocking on a guess.
+   * Check S3 keys before saving or enabling uploads. `verified: false`
+   * means the request could not confirm them, so callers must let the user
+   * retry rather than treating the pair as valid.
    */
   async validateIaKeys(
     access: string,
@@ -1378,9 +1525,8 @@ export const iaAdapter = {
           const ok = raw.ok ?? raw.valid ?? raw.success;
           if (typeof ok === 'boolean') {
             const detail = str(pick(raw, 'message', 'detail', 'error', 'reason')) || undefined;
-            // Only a clear key rejection blocks connecting; a check that
-            // merely could not confirm (network/5xx) lets the first
-            // upload be the judge, per the lib's own contract.
+            // Distinguish a clear key rejection from an inconclusive
+            // network/server response; callers reject both until verified.
             if (!ok && raw.code && raw.code !== 'invalid_keys') {
               return { ok: true, verified: false, message: detail };
             }
@@ -1643,19 +1789,122 @@ export const transformAdapter = {
 /* MCP (clients cached so AI chat can dispatch to the same servers)    */
 /* ------------------------------------------------------------------ */
 
-const mcpClients = new Map<string, Any>();
+const mcpClients = new Map<string, { signature: string; client: Any }>();
 
 function mcpClientFor(server: UiMcpServer): Any {
+  const config = toMcpConfig(server);
+  const signature = JSON.stringify(config);
   const cached = mcpClients.get(server.id);
-  if (cached) return cached;
+  if (cached?.signature === signature) return cached.client;
+  if (cached) {
+    try { void cached.client.close?.(); } catch { /* stale transport is discarded */ }
+  }
   if (typeof Lib.McpClient?.forServer !== 'function') return null;
-  const client = Lib.McpClient.forServer(toMcpConfig(server), {
+  const client = Lib.McpClient.forServer(config, {
     isDesktop: isTauri() && !isAndroid(),
     invoke: tauriInvoke(),
   });
-  mcpClients.set(server.id, client);
+  mcpClients.set(server.id, { signature, client });
   return client;
 }
+
+const YOUTUBE_REFRESH_SECRET = 'youtube_refresh_token';
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function requireDesktopInvoke() {
+  const invoke = tauriInvoke();
+  if (!invoke || isAndroid()) throw new Error('YouTube Google authorization currently requires the desktop app.');
+  return invoke;
+}
+
+function requireAndroidInvoke() {
+  const invoke = tauriInvoke();
+  if (!invoke || !isAndroid()) throw new Error('Android YouTube authorization is only available in the Android app.');
+  return invoke;
+}
+
+export interface YouTubeAuthorizationSession {
+  state: string;
+  codeVerifier: string;
+  redirectUri: string;
+  authorizationUrl: string;
+}
+
+/** Native desktop Google OAuth using an ephemeral loopback callback + PKCE. */
+export const youtubeAdapter = {
+  /** Android Google AuthorizationClient; returns a short-lived token to memory only. */
+  async authorizeAndroid(): Promise<string> {
+    const invoke = requireAndroidInvoke();
+    const result = await invoke('plugin:stanpress-youtube-auth|authorize') as Any;
+    const token = str(pick(result, 'accessToken'));
+    if (!token) throw new Error('Google did not return a YouTube access token.');
+    return token;
+  },
+
+  async startAuthorization(clientId: string): Promise<YouTubeAuthorizationSession> {
+    if (!clientId.trim()) throw new Error('Add a Google OAuth desktop client ID before connecting YouTube.');
+    const invoke = requireDesktopInvoke();
+    const state = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const codeVerifier = base64Url(crypto.getRandomValues(new Uint8Array(48)));
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier));
+    const codeChallenge = base64Url(new Uint8Array(digest));
+    const port = Number(await invoke('youtube_oauth_start', { oauthState: state }));
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Could not start the local Google sign-in callback.');
+    const redirectUri = `http://127.0.0.1:${port}/`;
+    const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    url.search = new URLSearchParams({
+      client_id: clientId.trim(),
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'https://www.googleapis.com/auth/youtube.readonly',
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
+      state,
+      access_type: 'offline',
+      prompt: 'consent',
+    }).toString();
+    return { state, codeVerifier, redirectUri, authorizationUrl: url.toString() };
+  },
+
+  async finishAuthorization(clientId: string, session: YouTubeAuthorizationSession): Promise<string> {
+    const invoke = requireDesktopInvoke();
+    const query = String(await invoke('youtube_oauth_wait', { oauthState: session.state }));
+    const params = new URLSearchParams(query);
+    if (params.get('state') !== session.state) throw new Error('Google sign-in state did not match. Please try again.');
+    if (params.get('error')) throw new Error(`Google sign-in was not completed: ${params.get('error_description') || params.get('error')}`);
+    const code = params.get('code');
+    if (!code) throw new Error('Google did not return an authorization code.');
+    const result = await invoke('youtube_oauth_exchange', {
+      clientId: clientId.trim(), code, codeVerifier: session.codeVerifier, redirectUri: session.redirectUri,
+    }) as Any;
+    if (!result || typeof result.access_token !== 'string') throw new Error('Google did not return an access token.');
+    if (typeof result.refresh_token === 'string' && result.refresh_token) {
+      await secretStore()?.set?.(YOUTUBE_REFRESH_SECRET, result.refresh_token);
+    }
+    return result.access_token;
+  },
+
+  async refreshAccessToken(clientId: string): Promise<string | null> {
+    if (!clientId.trim()) return null;
+    const refreshToken = await secretStore()?.get?.(YOUTUBE_REFRESH_SECRET);
+    if (typeof refreshToken !== 'string' || !refreshToken) return null;
+    const invoke = requireDesktopInvoke();
+    const result = await invoke('youtube_refresh_access_token', {
+      clientId: clientId.trim(), refreshToken,
+    }) as Any;
+    if (!result || typeof result.access_token !== 'string') throw new Error('Google did not return a refreshed access token.');
+    return result.access_token;
+  },
+
+  async disconnect(): Promise<void> {
+    if (!isAndroid()) await secretStore()?.delete?.(YOUTUBE_REFRESH_SECRET);
+  },
+};
 
 export const mcpAdapter = {
   async listTools(servers: UiMcpServer[]): Promise<UiMcpTool[]> {
@@ -1886,7 +2135,7 @@ export async function bootPlaygroundAdapter(
     dirty?: Record<string,string>;
     /** Identity for the import checkpoint (site id + pulled head). */
     importKey?: string;
-    onImportProgress?: (p: import('../lib/wpSiteSync').ImportProgress) => void;
+    onImportProgress?: (p: ImportProgress) => void;
     /** Fires once WordPress itself has booted, before import starts. */
     onBooted?: () => void;
     importSignal?: AbortSignal;
@@ -1948,7 +2197,7 @@ export async function bootPlaygroundAdapter(
   // Gutenberg canvas look like the real site, not stock WordPress.
   const doStyle = async (): Promise<void> => {
     if (!opts.files?.length) return;
-    const style = await import('../lib/siteStyle');
+    const style = SiteStyle;
     const profile = style.parseSiteStyle(opts.files);
     if (!profile || profile.sequence.length === 0) return;
     const out = JSON.parse(await runPhp(
@@ -1965,7 +2214,7 @@ export async function bootPlaygroundAdapter(
   const doInventory = async (): Promise<void> => {
     if (!opts.files?.length) return;
     try {
-      const style = await import('../lib/siteStyle');
+      const style = SiteStyle;
       const profile = style.parseSiteStyle(opts.files);
       const fromFiles = (kind: string) => [...new Set(opts.files!
         .map((f) => f.path.match(new RegExp(`wp-content/${kind}/([^/]+)/`))?.[1])
@@ -2055,12 +2304,12 @@ export async function bootPlaygroundAdapter(
     try { await doStyle(); } catch (err) {
       styleError = err instanceof Error ? err.message : String(err);
     }
-    const sync = await import('../lib/wpSiteSync');
+    const sync = WpSiteSync;
     const pageFiles = sync.orderedPageFiles(opts.files);
     const allPaths = pageFiles.map((f) => f.path);
     const key = sync.importCheckpointKey(opts.importKey ?? opts.siteName ?? 'site', allPaths);
     const LS_CHECKPOINT = 'stanpress-beyond:wp-import-checkpoint-v1';
-    let checkpoint: import('../lib/wpSiteSync').ImportCheckpoint | null = null;
+    let checkpoint: ImportCheckpoint | null = null;
     try { checkpoint = sync.parseImportCheckpoint(localStorage.getItem(LS_CHECKPOINT), key); } catch { /* fresh */ }
     const size = sync.IMPORT_BATCH_SIZE;
     const result = await sync.runSiteImport({
@@ -2098,7 +2347,7 @@ export async function bootPlaygroundAdapter(
   }
   const syncToDraft = opts.files?.length
     ? async (includeSettingsProfile = true): Promise<Record<string, string>> => {
-        const sync = await import('../lib/wpSiteSync');
+        const sync = WpSiteSync;
         const rows = JSON.parse(await runPhp(sync.EXPORT_PHP));
         const changes = sync.mapExportsToDraft(
           Array.isArray(rows) ? rows : [], opts.files!, opts.dirty ?? {});

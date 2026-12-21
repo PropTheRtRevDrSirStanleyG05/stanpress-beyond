@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // QA IA media browser: proves the WordPress media modal gains an
 // additive "Internet Archive" tab (Upload files / Media Library local
-// tabs still present), signed-out state, signed-in browse of the
+// tabs still present), disconnected state, connected browse of the
 // account's uploads via the host bridge (mocked archive.org), hotlink
 // insert into Gutenberg without a media-library attachment, and
 // upload-new-to-IA with automatic hotlink insert.
@@ -51,7 +51,9 @@ const evidence = {
     localTabsPresent: false,
     iaTabPresent: false,
     signedOutState: false,
-    iaSignedInHost: false,
+    iaKeysValidated: false,
+    iaConnectedWithS3Keys: false,
+    iaPasswordNotRequested: false,
     itemsListed: false,
     uploadNewSection: false,
     filesListed: false,
@@ -313,6 +315,14 @@ async function handleGithub(route, url) {
   });
   const path = url.pathname;
   if (path === "/user") return json(200, { id: 424242, login: "qa-stanpress", name: "QA StanPress", email: null });
+  if (path === "/graphql" && req.method() === "POST") {
+    const body = req.postDataJSON();
+    const aliases = [...String(body.query ?? "").matchAll(/\b(f\d+):\s*object\(oid:\s*"[0-9a-f]+"\)/g)]
+      .map((match) => match[1]);
+    return json(200, { data: { repository: Object.fromEntries(
+      aliases.map((alias) => [alias, { text: QA_HTML, isBinary: false }]),
+    ) } });
+  }
   if (/^\/repos\/[^/]+\/[^/]+\/git\/ref\/heads\/.+$/.test(path))
     return json(200, { ref: "refs/heads/main", object: { sha: QA_HEAD, type: "commit" } });
   if (/^\/repos\/[^/]+\/[^/]+\/git\/trees\/.+$/.test(path))
@@ -332,12 +342,6 @@ async function handleIa(route, url) {
   const json = (status, body) => route.fulfill({
     status, headers: { ...CORS, "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
-  if (url.pathname.startsWith("/services/xauthn")) {
-    return json(200, { success: true, values: {
-      screenname: "qa-stanley", email: "qa@example.com",
-      s3: { access: "QAACCESS", secret: "QASECRET" },
-    } });
-  }
   if (url.pathname === "/advancedsearch.php") {
     return json(200, { response: { numFound: 2, docs: [
       { identifier: "qa-beach-day", title: "QA Beach Day", mediatype: "image",
@@ -368,6 +372,9 @@ async function handleS3(route, url) {
   const req = route.request();
   evidence.iaRequests.push(`${req.method()} ${url.href}`);
   if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS, body: "" });
+  if (req.method() === "GET" && url.pathname === "/") {
+    evidence.checks.iaKeysValidated = req.headers().authorization === "LOW QAACCESS:QASECRET";
+  }
   if (req.method() === "PUT") {
     evidence.checks.s3PutSeen = true;
     return route.fulfill({ status: 200, headers: CORS, body: "" });
@@ -384,20 +391,46 @@ async function screenshot(name) {
   try { await page.screenshot({ path: join(OUT, name), fullPage: false }); log(`screenshot ${name}`); }
   catch (e) { log(`screenshot ${name} failed: ${e.message}`); }
 }
-const isScopeUrl = (u) => { try { return decodeURIComponent(u).includes("scope:stanpress-beyond"); } catch { return false; } };
-async function wpFrame() {
-  for (let i = 0; i < 90; i++) {
-    const f = page.frames().find((fr) => isScopeUrl(fr.url()));
-    if (f) {
-      const ready = await f.evaluate(() =>
-        Boolean(window.wp?.data?.select("core/block-editor")) &&
-        Boolean(document.querySelector(".block-editor, .edit-post-layout, .editor-header")),
-      ).catch(() => false);
-      if (ready) return f;
-    }
-    await sleep(2000);
+const isWordPressAdminUrl = (u) => {
+  try {
+    return decodeURIComponent(u).includes("scope:stanpress-beyond/wp-admin/");
+  } catch {
+    return false;
   }
-  throw new Error("Gutenberg WP frame never became ready");
+};
+async function wpFrame() {
+  let lastFrames = [];
+  let lastState = null;
+  let openedSamplePage = false;
+  for (let i = 0; i < 90; i++) {
+    const frames = page.frames();
+    lastFrames = frames.map((fr) => fr.url());
+    const f = frames.find((fr) => isWordPressAdminUrl(fr.url()));
+    if (f) {
+      lastState = await f.evaluate(() => ({
+        title: document.title,
+        url: location.href,
+        readyState: document.readyState,
+        bodyText: (document.body?.innerText ?? "").slice(0, 1200),
+        hasWp: Boolean(window.wp),
+        hasBlockEditorStore: Boolean(window.wp?.data?.select?.("core/block-editor")),
+        hasEditorDom: Boolean(document.querySelector(".block-editor, .edit-post-layout, .editor-header")),
+      })).catch((error) => ({ evaluateError: String(error) }));
+      if (lastState.hasBlockEditorStore && lastState.hasEditorDom) return f;
+      if (!openedSamplePage && lastState.url?.includes("/wp-admin/edit.php?post_type=page")) {
+        const samplePage = f.locator("#the-list a.row-title", { hasText: "Sample Page" }).first();
+        if (await samplePage.isVisible().catch(() => false)) {
+          await samplePage.click();
+          openedSamplePage = true;
+          log("opened the bundled Sample Page in Gutenberg");
+        }
+      }
+      if (i % 10 === 0) log(`Playground frame state: ${JSON.stringify(lastState)}`);
+    }
+    await sleep(1000);
+  }
+  try { await page.screenshot({ path: join(OUT, "playground-boot-timeout.png"), fullPage: false }); } catch { /* diagnostics only */ }
+  throw new Error(`Gutenberg WP frame never became ready; frames=${JSON.stringify(lastFrames)}; state=${JSON.stringify(lastState)}`);
 }
 
 async function openMediaModal(frame) {
@@ -443,7 +476,7 @@ async function main() {
     ...(existsSync(shellExe) ? { executablePath: shellExe } : {}),
     args: ["--no-sandbox"],
   });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "allow" });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1300 }, serviceWorkers: "allow" });
   await context.route("**/*", async (route) => {
     const url = route.request().url();
     let parsed;
@@ -460,14 +493,31 @@ async function main() {
   page = await context.newPage();
   page.on("pageerror", (e) => evidence.pageErrors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error") evidence.consoleErrors.push(m.text()); });
-  await context.addInitScript(({ remoteUrl, site }) => {
+  await context.addInitScript(({ remoteUrl, site, hostOrigin }) => {
     window.__STANPRESS_PLAYGROUND_REMOTE_URL__ = remoteUrl;
     try { localStorage.setItem("stanpress-beyond:sites", JSON.stringify([site])); } catch {}
-  }, { remoteUrl: `${BUNDLE_ORIGIN}/remote.html`, site: QA_SITE });
+    if (location.origin === hostOrigin) {
+      const secureQaSecrets = new Map();
+      Object.defineProperty(window, "__TAURI_INTERNALS__", {
+        configurable: true,
+        value: {
+          invoke: async (command, args = {}) => {
+            window.__STANPRESS_QA_SECRET_BRIDGE_USED__ = true;
+            if (command === "secret_get") return secureQaSecrets.get(args.key) ?? null;
+            if (command === "secret_set") { secureQaSecrets.set(args.key, args.value); return null; }
+            if (command === "secret_delete") return secureQaSecrets.delete(args.key);
+            throw new Error(`Unhandled Tauri command in IA QA: ${command}`);
+          },
+        },
+      });
+    }
+  }, { remoteUrl: `${BUNDLE_ORIGIN}/remote.html`, site: QA_SITE, hostOrigin: HOST_ORIGIN });
 
   const nav = (label) => page.locator("nav.sidebar button.nav-item").filter({ hasText: label }).first();
   await page.goto(`${HOST_ORIGIN}/`, { waitUntil: "domcontentloaded", timeout: 60_000 });
   await nav("GitHub").waitFor({ state: "visible", timeout: 30_000 });
+  await page.waitForFunction(() => window.__STANPRESS_QA_SECRET_BRIDGE_USED__ === true);
+  await page.evaluate(() => { delete window.__TAURI_INTERNALS__; });
 
   // GitHub connect + pull (mocked).
   await nav("GitHub").click();
@@ -480,9 +530,7 @@ async function main() {
   const pull = page.getByRole("button", { name: /Pull site( now)?/ }).first();
   await pull.waitFor({ state: "visible", timeout: 15_000 });
   await pull.click();
-  const start = page.getByRole("button", { name: "Start Gutenberg editor", exact: true });
-  await start.waitFor({ state: "visible", timeout: 30_000 });
-  await start.click();
+  await page.locator("iframe.playground-frame").waitFor({ state: "visible", timeout: 30_000 });
   log("booting Playground (phase A: IA signed out)…");
   let frame = await wpFrame();
   evidence.checks.gutenbergBooted = true;
@@ -498,26 +546,29 @@ async function main() {
   log(`modal tabs: local=${evidence.checks.localTabsPresent} ia=${evidence.checks.iaTabPresent}`);
   await screenshot("media-modal-tabs.png");
   await frame.locator(".media-router .media-menu-item", { hasText: "Internet Archive" }).first().click();
-  await frame.getByText("Sign in to Internet Archive in StanPress").first()
-    .waitFor({ state: "visible", timeout: 30_000 });
-  evidence.checks.signedOutState = true;
+  const signedOutNote = frame.locator(".stanpress-ia-note").first();
+  await signedOutNote.waitFor({ state: "visible", timeout: 30_000 });
+  const signedOutText = await signedOutNote.innerText();
+  log(`signed-out IA note: ${signedOutText}`);
+  evidence.checks.signedOutState = signedOutText.includes("Connect Internet Archive") && signedOutText.includes("S3 keys");
   await screenshot("ia-tab-signed-out.png");
+  if (!evidence.checks.signedOutState) throw new Error(`Unexpected signed-out IA note: ${signedOutText}`);
   await frame.locator(".media-modal-close").first().click();
   await sleep(500);
 
-  /* Phase B: sign in to IA host-side (mocked xauth), reboot editor */
+  /* Phase B: verify and save S3 keys through mocked secure commands, reboot editor */
   await nav("Media").click();
+  evidence.checks.iaPasswordNotRequested = await page.locator("#ia-password").count() === 0;
   await page.locator("#ia-email").fill("qa@example.com");
-  await page.locator("#ia-password").fill("qa-password");
-  await page.getByRole("button", { name: "Sign in to Internet Archive", exact: true }).click();
-  await page.getByText("Connected — ready to upload").first()
+  await page.locator("#ia-access-key").fill("QAACCESS");
+  await page.locator("#ia-secret-key").fill("QASECRET");
+  await page.getByRole("button", { name: "Verify and save keys", exact: true }).click();
+  await page.getByText("Connected — keys verified").first()
     .waitFor({ state: "visible", timeout: 30_000 });
-  evidence.checks.iaSignedInHost = true;
-  log("IA signed in host-side (mocked xauth)");
+  evidence.checks.iaConnectedWithS3Keys = true;
+  log("IA S3 keys verified and stored through the secure-command mock");
   await nav("Editor").click();
-  const start2 = page.getByRole("button", { name: "Start Gutenberg editor", exact: true });
-  await start2.waitFor({ state: "visible", timeout: 30_000 });
-  await start2.click();
+  await page.locator("iframe.playground-frame").waitFor({ state: "visible", timeout: 30_000 });
   log("booting Playground (phase B: IA signed in)…");
   frame = await wpFrame();
   await sleep(3000);
@@ -626,8 +677,10 @@ async function main() {
     await sleep(1000);
     await frame.getByRole("button", { name: /Featured image \(hotlink\)/ }).first().click();
     await sleep(500);
+    // The app's Media panel has the same label earlier in the sidebar; this
+    // second control belongs to the explicitly opened Featured image panel.
     await frame.getByRole("button", { name: "Browse Internet Archive", exact: true })
-      .first().click();
+      .last().click();
     await frame.locator(".media-modal:visible").last().waitFor({ state: "visible", timeout: 15_000 });
   } else {
     await frame.locator(".media-modal:visible").last()

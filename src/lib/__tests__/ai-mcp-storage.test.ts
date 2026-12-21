@@ -37,6 +37,15 @@ describe("AI tool dispatch", () => {
     expect(ed.page.css).toBe("p{}");
     expect(ed.page.js).toBe("x()");
   });
+  it("rejects the legacy block_index contract without changing the page", () => {
+    const ed = fakeEditor();
+    const original = ed.page.blocks;
+    const result = JSON.parse(dispatchToolCall(
+      call("update_block_markup", { markup: "<p>only one block</p>", block_index: 0 }), ed,
+    ));
+    expect(result.error).toMatch(/complete page block markup/);
+    expect(ed.page.blocks).toBe(original);
+  });
   it("returns errors (not throws) for bad args / unknown tools", () => {
     const ed = fakeEditor();
     expect(JSON.parse(dispatchToolCall(call("update_block_markup", {}), ed)).error).toMatch(/markup/);

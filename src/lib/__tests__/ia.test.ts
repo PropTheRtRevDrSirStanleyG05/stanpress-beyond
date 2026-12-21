@@ -1,30 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildEmbedMarkup, buildUploadRequest, generateIdentifier, hotlinkUrl,
-  iaLogin, isValidIdentifier, mediaKind, parseIaKeys, sanitizeIdentifier,
+  IA_S3_KEYS_URL, isValidIdentifier, mediaKind, sanitizeIdentifier, validateIaKeys,
 } from "../ia";
 
 const keys = { access: "ACCESS", secret: "SECRET" };
 
-describe("xauth login", () => {
-  it("posts email/password to xauthn and returns only S3 keys", async () => {
-    const fn = vi.fn(async () => new Response(JSON.stringify({
-      success: true,
-      values: { screenname: "stanley", email: "s@example.com",
-                s3: { access: "A1", secret: "S1" } },
-    }), { status: 200 }));
-    const result = await iaLogin("s@example.com", "hunter2", fn);
-    expect(result).toEqual({ access: "A1", secret: "S1", screenname: "stanley", email: "s@example.com" });
-    expect(JSON.stringify(result)).not.toContain("hunter2");
+describe("Internet Archive S3 key setup", () => {
+  it("uses the official key settings page and validates keys against IA S3", async () => {
+    expect(IA_S3_KEYS_URL).toBe("https://archive.org/account/s3.php");
+    const fn = vi.fn(async () => new Response("<ListAllMyBucketsResult/>", { status: 200 }));
+    await expect(validateIaKeys(keys, fn)).resolves.toMatchObject({ ok: true, status: 200 });
     const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://archive.org/services/xauthn/?op=login");
-    expect(init.body as string).toContain("email=s%40example.com");
-  });
-  it("parseIaKeys handles alternate nestings and failure", () => {
-    expect(parseIaKeys({ s3: { access: "a", secret: "b" } }).access).toBe("a");
-    expect(() => parseIaKeys({ success: false, values: { reason: "bad password" } }))
-      .toThrow(/bad password/);
-    expect(() => parseIaKeys({ success: true, values: {} })).toThrow(/no S3 keys/);
+    expect(url).toBe("https://s3.us.archive.org/");
+    expect((init.headers as Record<string, string>).Authorization).toBe("LOW ACCESS:SECRET");
   });
 });
 

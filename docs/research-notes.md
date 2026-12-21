@@ -5,6 +5,13 @@ developer.wordpress.org Playground Handbook, archive.org IA-S3 docs, docs.github
 Versions are pinned in [`../VERSIONS.md`](../VERSIONS.md). Anything not directly
 confirmed is marked **UNVERIFIED**.
 
+## Rust compatibility note
+
+Tokio 1.55.0 was evaluated as a compatible candidate, not adopted in this
+checkout (the manifest currently pins 1.54.2). Tokio 1.55.0 has MSRV 1.85
+unless `parking_lot` 0.13 is enabled; that feature is not enabled here.
+The project MSRV remains Rust 1.94.
+
 ## 1. WordPress Playground — custom / patched core, offline in Tauri
 
 ### How the client works
@@ -129,29 +136,23 @@ confirmed is marked **UNVERIFIED**.
    Sources: https://tauri.app/security/http-headers/ , host-your-own-playground
    browser table.
 
-## 2. Internet Archive — xauth login + IA-S3 upload
+## 2. Internet Archive — S3 credentials + IA-S3 upload
 
-### Login (email/password → S3 keys)
+### Credentials and storage
 
-- Endpoint: `POST https://archive.org/services/xauthn/?op=login`
-  (the official `internetarchive` Python library's `configure()` / `ia configure`
-  uses the xauthn endpoint; account module base is `/services/xauthn/`).
-  Sources: https://archive.org/developers/internetarchive/updates.html
-  ("Authorization (i.e. `ia configure`) now uses the archive.org xauthn endpoint"),
-  https://archive.org/developers/internetarchive/modules.html
-- Request: form/JSON fields `email` + `password` (**UNVERIFIED** exact encoding
-  preference — implementations in the wild send both form-encoded and JSON;
-  send form-encoded first, parse defensively). Response JSON:
-  `{ "success": true, "values": { "s3": {"access": "…", "secret": "…"},
-  "cookies": {"logged-in-user": "…", "logged-in-sig": "…"}, "screenname": "…" } }`
-  shape per the `internetarchive` library's config output (`[s3] access/secret`,
-  `[cookies] logged-in-user/logged-in-sig`, `[general] screenname`).
-  **UNVERIFIED** field-by-field against a live account — code must tolerate
-  missing/renamed fields and surface the raw error (`success:false` + message).
-- Fallback that always works: user pastes S3 keys from
-  https://archive.org/account/s3.php (documented retrieval point).
-  Source: https://ia600403.us.archive.org/19/items/ia-docs/internetarchive/docs/source/api.html
-- Store only the S3 key pair (OS keyring), never the password.
+- The supported setup is user-created S3 credentials: while signed in,
+  create/view the access and secret keys at
+  https://archive.org/account/s3.php, then enter both manually in the app.
+  Do not describe email/password xauth as the primary supported flow.
+  Official guides: https://archive.org/developers/tutorial-get-ia-credentials.html
+  and https://archive.org/developers/ias3.html.
+- Desktop secrets use the OS credential store. Android uses an Android
+  Keystore-backed keyring (`android-native-keyring-store` 2.0.0 using
+  `keyring-core` 1.x). There is no insecure file fallback. One-time
+  migration from a legacy file is allowed only after secure save/read
+  verification; remove the legacy file after successful migration.
+- IA upload authentication uses the entered access/secret pair directly;
+  no account password is needed by this setup.
 
 ### Upload (IA-S3)
 

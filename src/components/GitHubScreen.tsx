@@ -47,8 +47,8 @@ export function GitHubScreen({
   clientId: string;
   onClientIdChange: (clientId: string) => void;
   user: UiUser | null;
-  onConnected: (token: string, user: UiUser) => void;
-  onDisconnect: () => void;
+  onConnected: (token: string, user: UiUser) => boolean | Promise<boolean>;
+  onDisconnect: () => void | Promise<void>;
   notify: (kind: 'success' | 'error' | 'info', message: string) => void;
 }) {
   const [flow, setFlow] = useState<DeviceFlowStart | null>(null);
@@ -151,14 +151,19 @@ export function GitHubScreen({
 
   async function finishWithToken(token: string, grantedScope?: string) {
     const profile = await githubAdapter.getMe(token);
-    onConnected(token, profile);
+    const saved = await onConnected(token, profile);
     const scopes = grantedScope
       ? grantedScope.split(/[,\s]+/).filter(Boolean)
       : await githubAdapter.tokenScopes(token).catch(() => null);
     if (scopes && !scopes.includes('repo')) {
       notify('error', 'Connected, but without private-repository access — private repos will be hidden. Disconnect and sign in again, approving private-repository access on GitHub.');
     }
-    notify('success', `Connected to GitHub as ${profile.login} — ready to pull and push.`);
+    notify(
+      saved ? 'success' : 'info',
+      saved
+        ? `Connected to GitHub as ${profile.login} — sign-in saved securely on this device.`
+        : `Connected to GitHub as ${profile.login} for this session, but secure storage could not save the sign-in for next time.`,
+    );
   }
 
   function schedulePoll(pending: PendingDeviceFlow, delaySeconds: number) {
@@ -300,10 +305,15 @@ export function GitHubScreen({
       const detailed = gh.validatePatDetailed
         ? await gh.validatePatDetailed(pat.trim())
         : { user: await githubAdapter.patLogin(pat.trim()), warnings: [] as string[] };
-      onConnected(pat.trim(), detailed.user);
+      const saved = await onConnected(pat.trim(), detailed.user);
       setPat('');
       setPatWarnings(detailed.warnings);
-      notify('success', `Connected to GitHub as ${detailed.user.login} — ready to pull and push.`);
+      notify(
+        saved ? 'success' : 'info',
+        saved
+          ? `Connected to GitHub as ${detailed.user.login} — sign-in saved securely on this device.`
+          : `Connected to GitHub as ${detailed.user.login} for this session, but secure storage could not save the sign-in for next time.`,
+      );
     } catch (err) {
       setPatError(plainError(err));
     } finally {
@@ -382,9 +392,15 @@ export function GitHubScreen({
                 type="button"
                 className="btn btn-danger"
                 onClick={() => {
-                  setConfirmDisconnect(false);
-                  onDisconnect();
-                  notify('info', 'Disconnected from GitHub. Sign in again any time to pull or push.');
+                  void (async () => {
+                    try {
+                      await onDisconnect();
+                      setConfirmDisconnect(false);
+                      notify('info', 'GitHub disconnected and the saved sign-in was removed. Sites and local drafts are kept.');
+                    } catch (err) {
+                      notify('error', `Could not remove the saved GitHub sign-in: ${plainError(err)}`);
+                    }
+                  })();
                 }}
               >
                 Yes, disconnect
@@ -527,7 +543,8 @@ export function GitHubScreen({
           <p>
             A token is like a spare key for just your site repos. Only use this if the code sign-in above does not
             work for you. Make a fine-grained token on GitHub that can read and write <em>Contents</em> for your
-            site repos only; it is kept for this session and never written into a repo.
+            site repos only; the app saves it in secure credential storage on this device and removes it when you
+            disconnect. It is never written into a repo.
           </p>
           {patError ? (
             <Banner kind="error" title="That token did not work">

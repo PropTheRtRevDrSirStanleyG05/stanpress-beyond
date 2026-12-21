@@ -98,6 +98,17 @@ describe("local site import/export (no GitHub)", () => {
     expect(fileBytes(out.find((f) => f.path === "img/logo.png")!)).toEqual(PNG);
   });
 
+  it("filters credential-shaped draft paths as well as imported files", () => {
+    const out = exportFiles([{ path: "index.html", content: "<p>ok</p>" }], {
+      ".env": "SECRET=1",
+      "config/credentials.json": "{}",
+      "keys/site.pem": "private key",
+      "index.html": "<p>edited</p>",
+    });
+    expect(out.map((f) => f.path)).toEqual(["index.html"]);
+    expect(out[0]!.content).toBe("<p>edited</p>");
+  });
+
   it("blank local site is editable and exportable", () => {
     const files = blankLocalSiteFiles("Tregan <Films>");
     expect(files.map((f) => f.path)).toEqual(["index.html", "style.css"]);

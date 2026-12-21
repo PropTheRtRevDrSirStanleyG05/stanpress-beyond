@@ -137,19 +137,22 @@ class StanPress_Import {
 	 *     @type string $html   Raw HTML (full document or fragment). Required.
 	 *     @type string $title  Page title; derived from the document if empty.
 	 *     @type string $status Post status. Default 'publish'.
-	 *     @type string $sha    Source blob SHA from GitHub, stored for sync.
-	 * }
-	 * @return array{post_id:int,created:bool,path:string,title:string,css:string,js_head:string,head_assets:array}|WP_Error
-	 */
-	public static function import_page( $args ) {
-		$path = isset( $args['path'] ) ? ltrim( trim( (string) $args['path'] ), '/' ) : '';
-		$html = isset( $args['html'] ) ? (string) $args['html'] : '';
-		if ( '' === $path || '' === trim( $html ) ) {
-			return new WP_Error( 'stanpress_import_args', 'path and html are required.', array( 'status' => 400 ) );
-		}
+		 *     @type string $sha    Source blob SHA from GitHub, stored for sync.
+		 * }
+		 * @return array{post_id:int,created:bool,path:string,title:string,css:string,js_head:string,head_assets:array}|WP_Error
+		 */
+		public static function import_page( $args ) {
+			$path = isset( $args['path'] ) ? trim( (string) $args['path'] ) : '';
+			$html = isset( $args['html'] ) ? (string) $args['html'] : '';
+			if ( '' === $path || '' === trim( $html ) ) {
+				return new WP_Error( 'stanpress_import_args', 'path and html are required.', array( 'status' => 400 ) );
+			}
+			if ( ! StanPress_Export::is_safe_site_path( $path ) ) {
+				return new WP_Error( 'stanpress_unsafe_path', 'The static-site path must be relative and cannot contain traversal segments.', array( 'status' => 400 ) );
+			}
 
-		$doc     = self::extract_document( $html );
-		$title   = ! empty( $args['title'] ) ? (string) $args['title'] : $doc['title'];
+			$doc     = self::extract_document( $html );
+			$title   = ! empty( $args['title'] ) ? (string) $args['title'] : $doc['title'];
 		if ( '' === $title ) {
 			$title = ucwords( str_replace( array( '-', '_' ), ' ', basename( $path, '.html' ) ) );
 		}

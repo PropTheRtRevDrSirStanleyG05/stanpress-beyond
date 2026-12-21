@@ -2,8 +2,7 @@
 
 These two end-to-end checks need Stanley's own accounts. Nothing here
 asks for a password or token in chat: GitHub uses the in-app Device
-Flow, Internet Archive uses the in-app xauth login (password is sent
-only to archive.org and discarded; only S3 keys are stored locally).
+Flow, and Internet Archive uses manually created S3 access/secret keys.
 
 ## GitHub round-trip
 
@@ -26,8 +25,10 @@ only to archive.org and discarded; only S3 keys are stored locally).
 
 ## Internet Archive round-trip
 
-1. Media screen → sign in with IA email/password (xauth) — or paste
-   S3 keys under Advanced if the account has 2FA.
+1. Create/view S3 access and secret keys at
+   <https://archive.org/account/s3.php>, then enter them manually in
+   **Settings → Internet Archive**. The upload uses HTTPS with
+   `Authorization: LOW <access>:<secret>`.
 2. Upload a small test image/video. Verify the item appears on
    archive.org under the account and the app inserts the hotlink
    (`https://archive.org/download/<identifier>/<file>`) with

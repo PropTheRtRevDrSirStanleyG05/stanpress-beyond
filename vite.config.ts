@@ -11,6 +11,9 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     host: "127.0.0.1",
+    watch: {
+      ignored: ["**/node_modules/**", "**/.git/**", "**/src-tauri/**"],
+    },
   },
   preview: { port: 1420, strictPort: true },
   build: {

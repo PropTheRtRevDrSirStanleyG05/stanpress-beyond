@@ -12,6 +12,7 @@ pnpm-debug.log*
 src-tauri/target/
 target/
 src-tauri/gen/
+src-tauri/plugins/youtube-auth/android/build/
 # Generated Android signing material must never be committed
 keystore.properties
 *.jks
@@ -55,6 +56,7 @@ coverage/
 # Built from pinned Playground source + patched core; never committed
 # (binaries/WASM). The placeholder README.txt files stay tracked.
 .cache/
+qa/tools/
 src-tauri/resources/playground/*
 !src-tauri/resources/playground/README.txt
 src-tauri/resources/wordpress/*

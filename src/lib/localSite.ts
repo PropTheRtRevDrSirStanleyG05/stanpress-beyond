@@ -395,7 +395,7 @@ export function exportFiles(
   for (const f of base) { const clean = sanitizeSitePath(f.path); if (clean && !isSecretFilename(clean)) byPath.set(clean, { ...f, path: clean }); }
   for (const [path, content] of Object.entries(drafts)) {
     const clean = sanitizeSitePath(path);
-    if (!clean) continue;
+    if (!clean || isSecretFilename(clean)) continue;
     byPath.set(clean, { path: clean, content });
   }
   const out = [...byPath.values()].map((file) => {

@@ -72,6 +72,28 @@ class StanPress_Export {
 	}
 
 	/**
+	 * Check that a stored static-site path is relative and traversal-free.
+	 *
+	 * @param mixed $path Candidate path from post meta or a REST request.
+	 * @return bool
+	 */
+	public static function is_safe_site_path( $path ) {
+		if ( ! is_string( $path ) || '' === trim( $path ) || preg_match( '/[\x00-\x1F\x7F]/', $path ) ) {
+			return false;
+		}
+		$path = trim( $path );
+		if ( '\\' === substr( $path, 0, 1 ) || '/' === substr( $path, 0, 1 ) || preg_match( '/^[a-zA-Z]:/', $path ) ) {
+			return false;
+		}
+		foreach ( explode( '/', $path ) as $segment ) {
+			if ( '' === $segment || '.' === $segment || '..' === $segment ) {
+				return false;
+			}
+		}
+		return false === strpos( $path, '\\' );
+	}
+
+	/**
 	 * The static-site path a page should be published to.
 	 *
 	 * The host app stores the original repo path in the _stanpress_path
@@ -84,8 +106,8 @@ class StanPress_Export {
 	 */
 	public static function path_for_page( $post ) {
 		$stored = get_post_meta( $post->ID, '_stanpress_path', true );
-		if ( is_string( $stored ) && '' !== trim( $stored ) ) {
-			return ltrim( trim( $stored ), '/' );
+		if ( self::is_safe_site_path( $stored ) ) {
+			return trim( $stored );
 		}
 		$front_page_id = (int) get_option( 'page_on_front' );
 		if ( $front_page_id > 0 && $front_page_id === (int) $post->ID ) {

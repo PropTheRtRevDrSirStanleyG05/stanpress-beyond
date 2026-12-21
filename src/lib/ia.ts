@@ -1,14 +1,7 @@
-// Internet Archive: xauth login -> S3 keys, S3-like PUT uploads, hotlinks,
-// embed markup. GPLv2+.
-//
-// Endpoint verification (2026-12-18, web search): the official
-// `internetarchive` Python library authenticates via the xauthn endpoint
-// (API_BASE_URL = '/services/xauthn/', "Authorization (i.e. `ia configure`)
-// now uses the archive.org xauthn endpoint"), and IA's S3 docs specify
-// `Authorization: LOW <access>:<secret>`, `x-amz-auto-make-bucket:1`, and
-// `x-amz-meta-<name>` metadata headers against https://s3.us.archive.org/.
-// The xauth login response shape is parsed defensively (several known
-// nestings) because IA does not publish a stable schema for it.
+// Internet Archive: documented S3-key authorization, S3-like PUT uploads,
+// hotlinks, and embed markup. GPLv2+. Credentials are created at
+// https://archive.org/account/s3.php and sent only over HTTPS with
+// `Authorization: LOW <access>:<secret>`.
 //
 // Robustness notes:
 // - Every failure is an IaError with a stable `code`; describeIaError()
@@ -28,8 +21,7 @@ import { escapeHtml } from "./transform";
 
 // ------------------------------------------------------------------- errors
 export type IaErrorCode =
-  | "bad_credentials"   // xauth rejected the email/password
-  | "two_factor"        // account needs a 2FA code xauth cannot supply
+  | "missing_keys"      // no Internet Archive S3 key pair connected
   | "invalid_keys"      // S3 access/secret rejected (401/403 from S3)
   | "identifier_taken"  // item identifier already exists / collision
   | "invalid_identifier"
@@ -57,10 +49,10 @@ export function isRetryableIaCode(code: IaErrorCode): boolean {
 }
 
 /** Map an HTTP status to a code. `context` disambiguates 401/403:
- *  on xauth they mean bad credentials, on S3 they mean bad keys. */
+ *  on the S3 endpoint they mean bad keys. */
 export function iaCodeFromStatus(
   status: number | undefined,
-  context: "login" | "s3" | "generic" = "generic",
+  context: "s3" | "generic" = "generic",
 ): IaErrorCode {
   if (status === undefined) return "unknown";
   if (status === 429) return "rate_limited";
@@ -68,17 +60,14 @@ export function iaCodeFromStatus(
   if (status === 409) return "identifier_taken";
   if (status === 408 || status === 504) return "timeout";
   if (status >= 500) return "server";
-  if (status === 401 || status === 403)
-    return context === "login" ? "bad_credentials" : "invalid_keys";
+  if (status === 401 || status === 403) return "invalid_keys";
   return "unknown";
 }
 
-/** Map free-text reasons (xauth `reason`, S3 XML <Code>/<Message>) to a code.
+/** Map free-text reasons (S3 XML <Code>/<Message>) to a code.
  *  Returns undefined when the text carries no recognisable signal. */
 export function iaCodeFromReason(text: string): IaErrorCode | undefined {
   const t = text.toLowerCase();
-  if (/two[- ]?factor|2fa|totp|authenticator|one[- ]?time (code|password)|verification code/.test(t))
-    return "two_factor";
   if (/slowdown|slow down|rate.?limit|too many (requests|attempts|logins)|throttl|over.?limit|bucket.?limit/.test(t))
     return "rate_limited";
   if (/bucketalreadyexists|already exists|identifier.*(taken|in use)|item.*already/.test(t))
@@ -87,8 +76,6 @@ export function iaCodeFromReason(text: string): IaErrorCode | undefined {
     return "upload_too_large";
   if (/invalidaccesskey|signaturedoesnotmatch|invalid.*(access|secret) key|accessdenied|access denied/.test(t))
     return "invalid_keys";
-  if (/bad password|incorrect|invalid (password|credentials|login|email)|credentials|authentication failed|login failed|no such (user|account)|account.*not found/.test(t))
-    return "bad_credentials";
   if (/timed? ?out|deadline/.test(t)) return "timeout";
   if (/network|fetch failed|econn|enotfound|offline/.test(t)) return "network";
   return undefined;
@@ -115,17 +102,13 @@ export class IaError extends Error {
 }
 
 const ERROR_COPY: Record<IaErrorCode, { title: string; nextStep: string }> = {
-  bad_credentials: {
-    title: "Internet Archive sign-in was not accepted",
-    nextStep: "Check the email and password and try again. If you sign in with Google or another provider on archive.org, use manual S3 keys instead.",
-  },
-  two_factor: {
-    title: "This account needs two-factor sign-in",
-    nextStep: "Password sign-in cannot complete two-factor authentication. Copy your S3 keys from https://archive.org/account/s3.php and paste them under manual S3 keys.",
+  missing_keys: {
+    title: "Internet Archive is not connected",
+    nextStep: "Connect in StanPress Media with the S3 access key and secret from https://archive.org/account/s3.php.",
   },
   invalid_keys: {
     title: "Internet Archive rejected the S3 keys",
-    nextStep: "Re-copy both keys from https://archive.org/account/s3.php (access key and secret key), or sign in again to fetch fresh keys.",
+    nextStep: "Re-copy both keys from https://archive.org/account/s3.php (access key and secret key), or generate a fresh pair there.",
   },
   identifier_taken: {
     title: "That item identifier is already taken",
@@ -323,88 +306,10 @@ function scrubSecrets(text: string, keys?: IaKeys): string {
   return out;
 }
 
-// --------------------------------------------------------------------- login
-export const IA_XAUTH_LOGIN_URL = "https://archive.org/services/xauthn/?op=login";
+// --------------------------------------------------------------------- S3 auth
 export const IA_S3_BASE = "https://s3.us.archive.org";
 export const IA_METADATA_BASE = "https://archive.org/metadata";
 export const IA_S3_KEYS_URL = "https://archive.org/account/s3.php";
-
-/** Extract S3 keys from any of the known xauth response nestings. */
-export function parseIaKeys(json: unknown): IaKeys {
-  const root = (json ?? {}) as Record<string, unknown>;
-  if (root.success === false) {
-    const v = root.values as { reason?: string } | undefined;
-    const reason = v?.reason ?? "invalid credentials";
-    throw new IaError(
-      `Internet Archive login failed: ${reason}`,
-      undefined,
-      iaCodeFromReason(reason) ?? "bad_credentials",
-    );
-  }
-  const values = (root.values ?? root) as Record<string, unknown>;
-  const s3 = (values.s3 ?? root.s3 ?? {}) as Record<string, unknown>;
-  const access = (s3.access ?? values.access ?? values.access_key) as string | undefined;
-  const secret = (s3.secret ?? values.secret ?? values.secret_key) as string | undefined;
-  if (!access || !secret)
-    throw new IaError(
-      `Internet Archive login succeeded but no S3 keys were returned; fetch keys manually from ${IA_S3_KEYS_URL}`,
-      undefined, "unknown",
-    );
-  return {
-    access, secret,
-    screenname: (values.screenname ?? values.itemname) as string | undefined,
-    email: values.email as string | undefined,
-  };
-}
-
-/**
- * Log in with email/password and return ONLY the S3 keys.
- * The password is used for this single request and never stored, logged,
- * or returned; callers must persist only the returned keys (secret store).
- * Times out after 30s by default; failures carry a describeIaError code
- * (bad_credentials / two_factor / rate_limited / network / timeout / ...).
- */
-export async function iaLogin(
-  email: string, password: string,
-  fetchFn?: FetchFn | IaRequestOptions, options?: IaRequestOptions,
-): Promise<IaKeys> {
-  const opts = resolveOpts(fetchFn, options);
-  if (!email.trim() || !password)
-    throw new IaError("Enter your Internet Archive email and password.", undefined, "bad_credentials");
-  let res: Response;
-  try {
-    res = await fetchWithTimeout("Internet Archive sign-in", opts.fetchFn, IA_XAUTH_LOGIN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: new URLSearchParams({ email, password }).toString(),
-    }, opts.timeoutMs ?? 30_000, opts.signal);
-  } finally {
-    password = ""; // drop our reference immediately after the request
-  }
-  const text = await res.text().catch(() => "");
-  let json: unknown;
-  try { json = JSON.parse(text); }
-  catch {
-    throw new IaError(
-      `Internet Archive login returned non-JSON (HTTP ${res.status}).`,
-      res.status, iaCodeFromStatus(res.status, "login"),
-      { retryAfterMs: parseRetryAfterMs(res) },
-    );
-  }
-  // success:false carries the human reason (incl. two-factor) — let
-  // parseIaKeys map it; other HTTP failures map by status.
-  if ((json as { success?: boolean }).success === false) return parseIaKeys(json);
-  if (!res.ok) {
-    const reason = ((json as { values?: { reason?: string } }).values?.reason) ?? "";
-    throw new IaError(
-      `Internet Archive login failed (HTTP ${res.status})${reason ? `: ${reason}` : "."}`,
-      res.status,
-      iaCodeFromReason(reason) ?? iaCodeFromStatus(res.status, "login"),
-      { retryAfterMs: parseRetryAfterMs(res) },
-    );
-  }
-  return parseIaKeys(json);
-}
 
 // ------------------------------------------------------------- key validation
 export interface IaKeyValidation {

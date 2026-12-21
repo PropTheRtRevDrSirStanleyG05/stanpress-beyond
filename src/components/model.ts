@@ -82,7 +82,86 @@ export interface UiMcpServer {
   url: string;
   command: string;
   args: string;
+  cwd?: string;
+  /** Bearer token is kept in the OS secret store, not settings JSON. */
+  authToken: string;
   enabled: boolean;
+}
+
+/** Parse a shell-like argument string without invoking a shell. */
+export function parseMcpArgs(source: string): string[] {
+  const args: string[] = [];
+  let current = '';
+  let quote = '';
+  let escaped = false;
+  let started = false;
+  for (const ch of source) {
+    if (escaped) { current += ch; escaped = false; started = true; continue; }
+    if (ch === '\\') { escaped = true; started = true; continue; }
+    if (quote) {
+      if (ch === quote) quote = '';
+      else current += ch;
+      started = true;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; started = true; continue; }
+    if (/\s/.test(ch)) {
+      if (started) args.push(current);
+      current = '';
+      started = false;
+      continue;
+    }
+    current += ch;
+    started = true;
+  }
+  if (escaped) current += '\\';
+  if (quote) throw new Error('MCP arguments contain an unmatched quote.');
+  if (started) args.push(current);
+  return args;
+}
+
+/** Convert native argv arrays to a form that parseMcpArgs can round-trip. */
+export function formatMcpArgs(args: string[]): string {
+  return args.map((arg) => /[\s"'\\]/.test(arg)
+    ? `"${arg.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+    : arg).join(' ');
+}
+
+export type SafeMcpServerExport = Pick<UiMcpServer, 'id' | 'name' | 'transport' | 'enabled'> & {
+  url?: string;
+  command?: string;
+  cwd?: string;
+  args?: never;
+  authToken?: never;
+  headers?: never;
+};
+
+/** Export only non-secret server metadata; args and auth tokens stay local. */
+export function safeMcpServerForExport(server: UiMcpServer): SafeMcpServerExport {
+  let url: string | undefined;
+  if (server.url) {
+    try {
+      const parsed = new URL(server.url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        parsed.username = '';
+        parsed.password = '';
+        parsed.hash = '';
+        for (const key of [...parsed.searchParams.keys()]) {
+          if (/(token|secret|key|auth|password|credential|signature)/i.test(key)) parsed.searchParams.delete(key);
+        }
+        url = parsed.toString();
+      }
+    } catch { /* omit malformed endpoint rather than exporting raw text */ }
+  }
+  return {
+    id: server.id,
+    name: server.name,
+    transport: server.transport,
+    enabled: server.enabled,
+    ...(url ? { url } : {}),
+    ...(server.command ? { command: server.command } : {}),
+    ...(server.cwd ? { cwd: server.cwd } : {}),
+  };
 }
 
 export interface UiMcpTool {
@@ -93,6 +172,7 @@ export interface UiMcpTool {
 
 export interface UiSettings {
   githubClientId: string;
+  youtubeClientId: string;
   ai: UiAiConfig;
   mcpServers: UiMcpServer[];
   iaEmail: string;
@@ -164,6 +244,7 @@ export const AI_PRESETS: ReadonlyArray<{ id: string; label: string; endpoint: st
 
 export const DEFAULT_SETTINGS: UiSettings = {
   githubClientId: DEFAULT_GITHUB_CLIENT_ID,
+  youtubeClientId: '',
   ai: { provider: 'lmstudio', endpoint: 'http://localhost:1234/v1', model: '', apiKey: '' },
   mcpServers: [],
   iaEmail: '',

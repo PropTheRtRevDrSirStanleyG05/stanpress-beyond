@@ -65,11 +65,13 @@ How it stays maintainable:
   any patch that no longer applies (re-apply), ship. The assembled tree
   itself is build output and is never committed.
 
-### Every component at the latest stable version
+### Component versions and Rust support
 
-Tauri, WordPress, Gutenberg, Playground, Node, Rust, and every GitHub
-Action are kept at their latest stable releases; Dependabot checks npm,
-Cargo, and GitHub Actions weekly.
+Tauri, WordPress, Gutenberg, Playground, Node, and every GitHub Action
+are kept at their latest stable releases; Dependabot checks npm, Cargo,
+and GitHub Actions weekly. The minimum supported Rust version (MSRV) is
+1.94: CI checks that baseline, while release builds use the latest stable
+Rust toolchain.
 
 ## Features
 
@@ -94,8 +96,9 @@ Cargo, and GitHub Actions weekly.
   repo half-written.
 - **Gutenberg editing** — the real block editor, running locally in
   WordPress Playground, on the patched core described above.
-- **Internet Archive media** — log in with IA **xauth** (your
-  archive.org account), upload media to your own IA item, and hotlink
+- **Internet Archive media** — enter S3 access/secret keys created at
+  <https://archive.org/account/s3.php>, upload media to your own IA item,
+  and hotlink
   it into posts/pages instead of bloating the git repo. The WordPress
   media browser gains an additive **Internet Archive** tab next to the
   local Upload files / Media Library tabs: browse/search your already
@@ -104,6 +107,11 @@ Cargo, and GitHub Actions weekly.
   hotlink inserted automatically (optional local-copy toggle). The
   host app holds the IA keys and makes the archive.org requests; keys
   never enter the WordPress page.
+- **YouTube Media (desktop)** — connect a Google account to browse and
+  search your uploads, then insert privacy-enhanced embeds without
+  uploading them. Requires a Desktop OAuth client ID and YouTube Data
+  API v3. Android's separate authorization route is documented but not
+  implemented yet; see [docs/youtube-mcp-plan.md](docs/youtube-mcp-plan.md).
 - **Orion-Synthexis (optional bundled plugin, slug `stanpress-ai`)** — client-side
   Chimera+Pseudo-AI for your free static site, ported from Synthexis
   KeimKern Studio: the entire website becomes its knowledge pack,
@@ -125,6 +133,10 @@ Cargo, and GitHub Actions weekly.
 - **MCP tools** — connect Model Context Protocol servers over
   **HTTP/SSE on every platform**, plus **stdio** servers on desktop
   (Windows/Linux) only, where spawning a local process is possible.
+- **External site MCP (desktop)** — an optional local stdio server gives
+  external harnesses scoped text-file tools for a selected site directory;
+  remote/cloud harnesses need a separate authenticated HTTPS bridge.
+  Setup and security boundaries are in [docs/youtube-mcp-plan.md](docs/youtube-mcp-plan.md).
 
 ## Platform targets
 
@@ -151,9 +163,10 @@ Cargo, and GitHub Actions weekly.
 
 ## Build from source
 
-Prerequisites (latest stable): Node 24+, Rust (stable, via rustup), and
-the Tauri system dependencies for your platform
-(<https://tauri.app/start/prerequisites/>).
+Prerequisites: Node 24+, Rust 1.94 or newer (via rustup), and the Tauri
+system dependencies for your platform
+<https://tauri.app/start/prerequisites/>. CI checks the Rust build on the
+minimum version; release builds use the latest stable Rust.
 
 ```bash
 git clone https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond

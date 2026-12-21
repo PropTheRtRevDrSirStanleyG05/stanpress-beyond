@@ -10,6 +10,7 @@ import { Sidebar } from './components/Sidebar';
 import { SitesScreen } from './components/SitesScreen';
 import {
   githubAdapter,
+  iaAdapter,
   localAdapter,
   pullTaskManager,
   mcpAdapter,
@@ -64,7 +65,9 @@ export default function App() {
   const [toolsLoading, setToolsLoading] = useState(false);
 
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [aiUndo, setAiUndo] = useState<{ path: string; before: string } | null>(null);
+  const [aiUndo, setAiUndo] = useState<{ siteId: string; path: string; before: string | undefined; after: string } | null>(null);
+  const activeSiteIdRef = useRef(activeSiteId);
+  activeSiteIdRef.current = activeSiteId;
   const toastTimers = useRef<Map<string, number>>(new Map());
 
   const activeSite = useMemo(
@@ -97,8 +100,25 @@ export default function App() {
         storageAdapter.loadSites(),
       ]);
       if (!alive) return;
+      let restoredGitHubSession: { token: string; user: UiUser | null } | null = null;
+      try {
+        restoredGitHubSession = await githubAdapter.loadSavedSession();
+      } catch (err) {
+        notify('error', `Could not read saved GitHub sign-in: ${errorMessage(err)}`);
+      }
+      if (!alive) return;
+      let restoredIaSession: IaSession | null = null;
+      try {
+        restoredIaSession = await iaAdapter.restoreSavedSession(loadedSettings.iaEmail);
+      } catch (err) {
+        notify('error', `Could not read saved Internet Archive credentials: ${errorMessage(err)}`);
+      }
+      if (!alive) return;
       setSettings(loadedSettings);
       setSites(loadedSites);
+      setIaSession(restoredIaSession);
+      setGithubToken(restoredGitHubSession?.token ?? '');
+      setGithubUser(restoredGitHubSession?.user ?? null);
       for (const site of loadedSites.filter((x) => x.kind === 'local')) {
         const files = await storageAdapter.loadLocalSite(site.id);
         if (files && alive) {
@@ -111,11 +131,49 @@ export default function App() {
       setActiveSiteId(loadedSites[0]?.id ?? '');
       setLoaded(true);
       if (loadedSites.length === 0) setScreen('sites');
+      if (restoredGitHubSession) {
+        const savedToken = restoredGitHubSession.token;
+        void githubAdapter.getMe(savedToken).then((user) => {
+          if (!alive) return;
+          setGithubUser(user);
+          void githubAdapter.saveSession(savedToken, user).catch(() => false);
+        }).catch(async (err) => {
+          if (!alive || !githubAdapter.isAuthError(err)) return;
+          try {
+            await githubAdapter.clearSavedSession();
+          } catch {
+            // Keep the invalid token out of the current session even if storage cleanup fails.
+          }
+          if (!alive) return;
+          setGithubToken('');
+          setGithubUser(null);
+          notify('error', 'The saved GitHub sign-in has expired or was revoked. Reconnect from the GitHub tab.');
+        });
+      }
     })();
     return () => {
       alive = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!loaded || iaSession?.validation !== 'pending') return;
+    let alive = true;
+    void iaAdapter.verifySession(iaSession).then((verified) => {
+      if (!alive) return;
+      if (verified) {
+        setIaSession(verified);
+      } else {
+        setIaSession(null);
+        notify('error', 'Internet Archive rejected the saved keys. Reconnect from Media to save a valid key pair.');
+      }
+    }).catch((err) => {
+      if (!alive) return;
+      setIaSession({ ...iaSession, validation: 'unverified' });
+      notify('error', `Could not verify the saved Internet Archive keys: ${errorMessage(err)}. Retry from Media when online.`);
+    });
+    return () => { alive = false; };
+  }, [loaded, iaSession, notify]);
 
   useEffect(() => {
     if (loaded) void storageAdapter.saveSettings(settings);
@@ -344,18 +402,23 @@ export default function App() {
     [githubToken],
   );
 
-  function handleGitHubConnected(token: string, user: UiUser) {
+  async function handleGitHubConnected(token: string, user: UiUser): Promise<boolean> {
     setGithubToken(token);
     setGithubUser(user);
     setRepos([]);
+    try {
+      return await githubAdapter.saveSession(token, user);
+    } catch {
+      return false;
+    }
   }
 
-  function handleGitHubDisconnect() {
+  async function handleGitHubDisconnect() {
+    await githubAdapter.clearSavedSession();
     setGithubToken('');
     setGithubUser(null);
     setRepos([]);
     setRepoScopeWarning('');
-    notify('info', 'GitHub disconnected. Sites and local drafts are kept.');
   }
 
   /* ---------------- pull / edit / push ---------------- */
@@ -383,11 +446,13 @@ export default function App() {
         (signal: AbortSignal, onProgress: typeof setPullProgress) =>
           githubAdapter.pullSite(githubToken, activeSite, { signal, onProgress })) as PulledSite;
       setPulledBySite((prev) => ({ ...prev, [activeSite.id]: result }));
-      const first = sortFiles(result.files).find((f) => isHtmlPage(f.path)) ?? result.files[0];
-      setSelectedPath((prev) =>
-        result.files.some((f) => f.path === prev) ? prev : (first?.path ?? ''),
-      );
-      setConflict(null);
+      if (activeSiteIdRef.current === activeSite.id) {
+        const first = sortFiles(result.files).find((f) => isHtmlPage(f.path)) ?? result.files[0];
+        setSelectedPath((prev) =>
+          result.files.some((f) => f.path === prev) ? prev : (first?.path ?? ''),
+        );
+        setConflict(null);
+      }
       const draftCount = Object.keys(dirtyBySite[activeSite.id] ?? {}).length;
       notify(
         'success',
@@ -511,14 +576,36 @@ export default function App() {
   }
 
   function applyAiHtml(html: string) {
-    if (!selectedPath) {
+    if (!activeSite || !selectedPath) {
       notify('info', 'Select a page in the Editor first.');
       return;
     }
-    setAiUndo({ path: selectedPath, before: dirty[selectedPath] ?? pulled?.files.find((f) => f.path === selectedPath)?.content ?? '' });
+    const original = pulled?.files.find((f) => f.path === selectedPath)?.content;
+    const before = Object.prototype.hasOwnProperty.call(dirty, selectedPath) ? dirty[selectedPath] : original;
+    setAiUndo({ siteId: activeSite.id, path: selectedPath, before, after: html });
     editFile(selectedPath, html);
     setScreen('editor');
     notify('success', `AI HTML applied to ${selectedPath} draft — check it in the WordPress Editor before pushing.`);
+  }
+
+  function undoAiChange() {
+    if (!aiUndo || activeSite?.id !== aiUndo.siteId) return;
+    const base = pulled?.files.find((f) => f.path === aiUndo.path)?.content;
+    const current = Object.prototype.hasOwnProperty.call(dirty, aiUndo.path) ? dirty[aiUndo.path] : base;
+    if (current !== aiUndo.after) {
+      setAiUndo(null);
+      notify('info', 'The page changed after the AI edit, so the old undo was cleared.');
+      return;
+    }
+    setDirtyBySite((prev) => {
+      const siteDirty = { ...(prev[aiUndo.siteId] ?? {}) };
+      if (aiUndo.before === undefined || aiUndo.before === base) delete siteDirty[aiUndo.path];
+      else siteDirty[aiUndo.path] = aiUndo.before;
+      void storageAdapter.saveDraft(aiUndo.siteId, siteDirty);
+      return { ...prev, [aiUndo.siteId]: siteDirty };
+    });
+    setAiUndo(null);
+    notify('success', `Undid the AI change to ${aiUndo.path}.`);
   }
 
   async function refreshTools() {
@@ -565,7 +652,7 @@ export default function App() {
         onSelectSite={setActiveSiteId}
         connections={{
           github: githubUser ? 'ok' : pulling ? 'busy' : 'off',
-          ia: iaSession ? 'ok' : 'off',
+          ia: iaSession?.validation === 'verified' ? 'ok' : 'off',
           ai: settings.ai.endpoint && settings.ai.model ? 'ok' : settings.ai.endpoint ? 'warn' : 'off',
         }}
         dirtyCount={dirtyCount}
@@ -582,11 +669,12 @@ export default function App() {
           {!loaded ? (
             <p className="loading-note" role="status">Loading StanPress Beyond…</p>
           ) : null}
-          {loaded && aiUndo ? (
+          {loaded && aiUndo && activeSite?.id === aiUndo.siteId &&
+            (Object.prototype.hasOwnProperty.call(dirty, aiUndo.path) ? dirty[aiUndo.path] : pulled?.files.find((f) => f.path === aiUndo.path)?.content) === aiUndo.after ? (
             <div className="banner banner-warn" role="alert">
               <div className="banner-body"><strong>AI changed {aiUndo.path}</strong>
                 <div>Your local draft was updated — nothing is published until you export or push.</div></div>
-              <button type="button" className="btn btn-small" onClick={() => { editFile(aiUndo.path, aiUndo.before); setAiUndo(null); notify('success', `Undid the AI change to ${aiUndo.path}.`); }}>Undo AI change</button>
+              <button type="button" className="btn btn-small" onClick={undoAiChange}>Undo AI change</button>
               <button type="button" className="btn btn-small btn-ghost" onClick={() => setAiUndo(null)}>Keep it</button>
             </div>
           ) : null}
@@ -622,7 +710,7 @@ export default function App() {
               pulling={pulling}
               conflict={conflict}
               githubConnected={Boolean(githubUser)}
-              iaSession={iaSession}
+              iaSession={iaSession?.validation === 'verified' ? iaSession : null}
               iaEmail={settings.iaEmail}
               onOpenPush={() => void openPush()}
               onExportZip={() => void exportActiveZip()}
@@ -673,9 +761,14 @@ export default function App() {
             <MediaScreen
               session={iaSession}
               onConnected={setIaSession}
-              onDisconnect={() => setIaSession(null)}
+              onDisconnect={async () => {
+                await iaAdapter.disconnect();
+                setIaSession(null);
+              }}
               email={settings.iaEmail}
               onEmailChange={(iaEmail) => setSettings((s) => ({ ...s, iaEmail }))}
+              youtubeClientId={settings.youtubeClientId}
+              onYouTubeClientIdChange={(youtubeClientId) => setSettings((s) => ({ ...s, youtubeClientId }))}
               selectedPath={selectedPath}
               canInsert={Boolean(activeSite && pulled && selectedPath)}
               onInsertEmbed={insertEmbed}

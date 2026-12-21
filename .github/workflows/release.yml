@@ -317,6 +317,53 @@ jobs:
           else
             npm run tauri -- android build --apk --debug
           fi
+      - name: Name arm64-only APKs from their native ABI
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk_root="src-tauri/gen/android/app/build/outputs/apk"
+          mapfile -d '' apks < <(find "$apk_root" -type f -name '*.apk' -print0)
+          for apk in "${apks[@]}"; do
+            mapfile -t abis < <(
+              unzip -Z1 "$apk" |
+                sed -nE 's#^lib/([^/]+)/[^/]+\.so$#\1#p' |
+                sort -u
+            )
+            if [[ ${#abis[@]} -ne 1 || "${abis[0]}" != "arm64-v8a" ]]; then
+              continue
+            fi
+            base="$(basename "$apk")"
+            if [[ "$base" == *universal* ]]; then
+              out_base="${base//universal/arm64}"
+            elif [[ "$base" == *arm64* ]]; then
+              out_base="$base"
+            else
+              out_base="${base%.apk}-arm64.apk"
+            fi
+            out_dir="$apk_root/arm64/$(basename "$(dirname "$apk")")"
+            out="$out_dir/$out_base"
+            if [[ "$out" == "$apk" ]]; then
+              continue
+            fi
+            if [[ -e "$out" ]]; then
+              echo "::error::Refusing to overwrite existing arm64 APK: $out"
+              exit 1
+            fi
+            mkdir -p "$out_dir"
+            mv -- "$apk" "$out"
+            echo "Renamed arm64-only APK: $base -> $out"
+          done
+          while IFS= read -r -d '' apk; do
+            mapfile -t abis < <(
+              unzip -Z1 "$apk" |
+                sed -nE 's#^lib/([^/]+)/[^/]+\.so$#\1#p' |
+                sort -u
+            )
+            if [[ ${#abis[@]} -eq 1 && "${abis[0]}" == "arm64-v8a" && ( "$apk" == *universal* ) ]]; then
+              echo "::error::Arm64-only APK still has a universal label: $apk"
+              exit 1
+            fi
+          done < <(find "$apk_root" -type f -name '*.apk' -print0)
       - name: Verify APK contains bundled Playground assets
         shell: bash
         run: |

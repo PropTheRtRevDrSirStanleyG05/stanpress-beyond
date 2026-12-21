@@ -79,11 +79,11 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
   );
 }
 
-export function Spinner({ label }: { label: string }) {
+export function Spinner({ label }: { label?: string } = {}) {
   return (
-    <span className="spinner-wrap" role="status" aria-label={label}>
+    <span className="spinner-wrap" role="status" aria-label={label ?? 'Loading'}>
       <span className="spinner" aria-hidden="true" />
-      <span>{label}</span>
+      {label ? <span>{label}</span> : null}
     </span>
   );
 }

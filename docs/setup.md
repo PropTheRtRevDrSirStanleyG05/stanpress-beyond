@@ -95,24 +95,26 @@ git.
 
 1. Create a free account at <https://archive.org/account/signup> if you
    don't have one, and verify your email.
-2. In StanPress Beyond, open **Settings → Internet Archive** and sign
-   in with your archive.org email and password. The app exchanges them
-   via IA's **xauth** login for API keys (S3-style access/secret keys)
-   and stores only the keys in OS secure storage — your password is
-   not kept.
-3. Uploads create/update an item under your account; the app inserts
+2. While signed in to archive.org, manually create/view your S3 keys at
+   <https://archive.org/account/s3.php>.
+3. In StanPress Beyond, open **Settings → Internet Archive**, choose
+   **Enter keys manually**, and enter the access key and secret key.
+   The app stores them using the platform's secure credential store,
+   never in a project file. Desktop uses the OS credential store;
+   Android uses an Android Keystore-backed keyring. There is no
+   insecure file fallback. If an older installation has legacy file
+   credentials, migration occurs only after secure storage is verified
+   by saving and reading the credentials; the old file is then removed.
+4. Uploads use the IA S3 HTTPS API with
+   `Authorization: LOW <access>:<secret>`.
+5. Uploads create/update an item under your account; the app inserts
    the item's `https://archive.org/download/<item>/<file>` URL into
    your content.
 
-**If your account has two-factor authentication (2FA) or xauth login
-is rejected**, enter keys manually instead:
-
-1. While logged in to archive.org, go to
-   <https://archive.org/account/s3.php> to view your S3 access key and
-   secret key.
-2. In the app, choose **Enter keys manually** and paste both keys.
-3. Treat the secret key like a password: anyone with it can upload as
-   you. Revoke/rotate it from the same archive.org page if it leaks.
+Treat the secret key like a password: anyone with it can upload as you.
+Revoke/rotate it from the same archive.org page if it leaks. IA's
+official guides: [get IA credentials](https://archive.org/developers/tutorial-get-ia-credentials.html)
+and [IA-S3 API](https://archive.org/developers/ias3.html).
 
 Note: items on the Internet Archive are public by default, and IA's
 terms apply to what you upload. Don't upload anything you don't have

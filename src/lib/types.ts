@@ -103,8 +103,7 @@ export interface BlockState {
 export interface IaKeys {
   access: string;
   secret: string;
-  /** Screen name / itemname returned by xauth, when present. */
-  screenname?: string;
+  /** Optional account email supplied locally for upload listings. */
   email?: string;
 }
 
@@ -132,6 +131,7 @@ export interface McpServerConfig {
   command?: string;
   args?: string[];
   env?: Record<string, string>;
+  cwd?: string;
   enabled?: boolean;
 }
 

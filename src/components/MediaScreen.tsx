@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { openExternalUrl } from '../lib/externalLink';
 import { iaAdapter, type IaSession } from './libAdapter';
+import { YouTubeMediaPanel } from './YouTubeMediaPanel';
 import {
   errorMessage,
   formatBytes,
@@ -71,6 +72,8 @@ export function MediaScreen({
   onDisconnect,
   email,
   onEmailChange,
+  youtubeClientId,
+  onYouTubeClientIdChange,
   selectedPath,
   canInsert,
   onInsertEmbed,
@@ -78,23 +81,25 @@ export function MediaScreen({
 }: {
   session: IaSession | null;
   onConnected: (session: IaSession) => void;
-  onDisconnect: () => void;
+  onDisconnect: () => void | Promise<void>;
   email: string;
   onEmailChange: (email: string) => void;
+  youtubeClientId: string;
+  onYouTubeClientIdChange: (clientId: string) => void;
   selectedPath: string;
   canInsert: boolean;
   onInsertEmbed: (markup: string) => void;
   notify: (kind: 'success' | 'error' | 'info', message: string) => void;
 }) {
-  const [password, setPassword] = useState('');
-  const [loginBusy, setLoginBusy] = useState(false);
-  const [loginError, setLoginError] = useState('');
   const [accessKey, setAccessKey] = useState('');
   const [secretKey, setSecretKey] = useState('');
   const [keysBusy, setKeysBusy] = useState(false);
   const [keysError, setKeysError] = useState('');
-  const [keysNote, setKeysNote] = useState('');
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [reconnectOpen, setReconnectOpen] = useState(false);
+  const [disconnectBusy, setDisconnectBusy] = useState(false);
+  const [disconnectError, setDisconnectError] = useState('');
+  const [verificationBusy, setVerificationBusy] = useState(false);
 
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [library, setLibrary] = useState<LibraryItem[]>([]);
@@ -136,6 +141,7 @@ export function MediaScreen({
         ? 'Use lowercase letters, numbers, dashes, dots, or underscores, starting and ending with a letter or number.'
         : '';
   const queuedCount = queue.filter((item) => item.status === 'queued' || item.status === 'error' || item.status === 'cancelled').length;
+  const connectionBusy = keysBusy;
 
   async function copyText(key: string, text: string, message: string) {
     try {
@@ -147,54 +153,68 @@ export function MediaScreen({
     }
   }
 
-  async function submitLogin(event: React.FormEvent) {
-    event.preventDefault();
-    setLoginBusy(true);
-    setLoginError('');
-    try {
-      const connected = await iaAdapter.xauthLogin(email.trim(), password);
-      // Password is discarded immediately — only the returned keys live on.
-      setPassword('');
-      onConnected(connected);
-      notify('success', `Connected to Internet Archive as ${connected.email} — ready to upload.`);
-    } catch (err) {
-      setLoginError(plainError(err));
-    } finally {
-      setPassword('');
-      setLoginBusy(false);
-    }
-  }
-
   async function submitManualKeys(event: React.FormEvent) {
     event.preventDefault();
     setKeysError('');
-    setKeysNote('');
     if (!accessKey.trim() || !secretKey.trim()) {
       setKeysError('Both keys are needed — the access key and the secret key from archive.org.');
       return;
     }
     setKeysBusy(true);
     try {
-      const check = ia.validateIaKeys
-        ? await ia.validateIaKeys(accessKey.trim(), secretKey.trim())
-        : { ok: true, verified: false };
-      if (!check.ok) {
-        setKeysError(check.message || 'Internet Archive did not accept those keys. Copy them again and check for missing characters.');
-        return;
-      }
-      onConnected({
-        email: check.email || email.trim() || 'manual keys',
-        keys: { access: accessKey.trim(), secret: secretKey.trim() } as IaSession['keys'],
+      const connected = await iaAdapter.connectSession({
+        email: email.trim(),
+        keys: { access: accessKey.trim(), secret: secretKey.trim() },
       });
-      setSecretKey('');
-      if (!check.verified) {
-        setKeysNote('Keys saved for this session. They could not be checked just now, so your first upload will confirm them.');
-      }
-      notify('success', 'Internet Archive keys saved for this session — ready to upload.');
+      onConnected(connected);
+      setReconnectOpen(false);
+      notify('success', `Internet Archive keys verified and saved securely for ${connected.email || 'your account'}.`);
     } catch (err) {
       setKeysError(plainError(err));
     } finally {
+      setAccessKey('');
+      setSecretKey('');
       setKeysBusy(false);
+    }
+  }
+
+  async function verifySavedSession() {
+    if (!session) return;
+    setVerificationBusy(true);
+    setDisconnectError('');
+    try {
+      const verified = await iaAdapter.verifySession(session);
+      if (verified) {
+        onConnected(verified);
+        if (verified.validation === 'verified') {
+          notify('success', 'Internet Archive accepted the saved keys. Uploads are ready.');
+        } else {
+          setDisconnectError('Internet Archive could not confirm the keys right now. Check your connection and retry.');
+        }
+      } else {
+        await onDisconnect();
+        setReconnectOpen(true);
+        setKeysError('Internet Archive rejected the saved keys. Copy a fresh S3 key pair from your account settings.');
+      }
+    } catch (err) {
+      setDisconnectError(plainError(err));
+    } finally {
+      setVerificationBusy(false);
+    }
+  }
+
+  async function disconnectNow() {
+    setDisconnectBusy(true);
+    setDisconnectError('');
+    try {
+      await onDisconnect();
+      setConfirmDisconnect(false);
+      setReconnectOpen(false);
+      notify('info', 'Disconnected from Internet Archive. Saved keys were removed; uploaded files and links are unaffected.');
+    } catch (err) {
+      setDisconnectError(`Could not remove the saved keys: ${plainError(err)}`);
+    } finally {
+      setDisconnectBusy(false);
     }
   }
 
@@ -260,6 +280,10 @@ export function MediaScreen({
   async function runUploads(onlyId?: string) {
     if (!session) {
       setUploadError('Connect Internet Archive above first, then upload.');
+      return;
+    }
+    if (session.validation !== 'verified') {
+      setUploadError('Verify the saved Internet Archive keys before uploading, or reconnect to replace them.');
       return;
     }
     if (!effectiveId || idProblem) {
@@ -367,175 +391,167 @@ export function MediaScreen({
     <section className="screen" aria-labelledby="media-heading">
       <div className="screen-head">
         <div>
-          <h1 id="media-heading">Media — Internet Archive</h1>
+          <h1 id="media-heading">Media</h1>
           <p className="screen-sub">
-            Big files live free on archive.org and your pages link to them (hotlinking), so your site stays small.
-            Steps: 1 Sign in → 2 Add files → 3 Upload → 4 Insert into a page.
+            Browse your YouTube uploads to embed videos, or use Internet Archive for direct uploads and durable hotlinks.
           </p>
         </div>
       </div>
 
-      {session ? (
+      <YouTubeMediaPanel
+        clientId={youtubeClientId}
+        onClientIdChange={onYouTubeClientIdChange}
+        canInsert={canInsert}
+        onInsertEmbed={onInsertEmbed}
+        notify={notify}
+      />
+
+      {disconnectError ? (
+        <Banner kind="error" title="Internet Archive connection needs attention">
+          <p>{disconnectError}</p>
+        </Banner>
+      ) : null}
+
+      {session && !reconnectOpen ? (
         <div className="card profile-card">
           <div className="profile-main">
             <strong>
-              <IconCheck size={16} /> Connected — ready to upload
+              {session.validation === 'verified' ? <IconCheck size={16} /> : null}
+              {session.validation === 'verified'
+                ? 'Connected — keys verified'
+                : session.validation === 'pending'
+                  ? 'Checking saved Internet Archive keys…'
+                  : 'Saved connection needs verification'}
             </strong>
-            <span>{session.email} · keys are held in memory for this session only.</span>
-            {keysNote ? <span role="status">{keysNote}</span> : null}
+            <span>{session.email || 'Internet Archive account'} · keys are in the app credential store, separate from settings and site files.</span>
+            {session.validation === 'unverified' ? (
+              <span role="status">Could not confirm the saved keys. Uploads stay disabled until the check succeeds.</span>
+            ) : null}
             {confirmDisconnect ? (
               <span role="alert">
-                Disconnect Internet Archive? Files already uploaded stay on archive.org and links in your pages keep
-                working — you will just need to sign in again to upload more.
+                Disconnect Internet Archive and remove the saved keys? Files already uploaded and links in your pages
+                stay on archive.org and are unaffected.
               </span>
             ) : null}
           </div>
           {confirmDisconnect ? (
             <div className="row-actions">
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={() => {
-                  setConfirmDisconnect(false);
-                  onDisconnect();
-                  notify('info', 'Disconnected from Internet Archive. Uploaded files and links are unaffected.');
-                }}
-              >
-                Yes, disconnect
+              <button type="button" className="btn btn-danger" disabled={disconnectBusy} onClick={() => void disconnectNow()}>
+                {disconnectBusy ? 'Removing keys…' : 'Yes, disconnect'}
               </button>
-              <button type="button" className="btn btn-ghost" onClick={() => setConfirmDisconnect(false)}>
+              <button type="button" className="btn btn-ghost" disabled={disconnectBusy} onClick={() => setConfirmDisconnect(false)}>
                 Stay connected
               </button>
             </div>
           ) : (
-            <button type="button" className="btn btn-ghost" onClick={() => setConfirmDisconnect(true)}>
-              Disconnect
-            </button>
+            <div className="row-actions">
+              {session.validation === 'unverified' ? (
+                <button type="button" className="btn btn-small" disabled={verificationBusy} onClick={() => void verifySavedSession()}>
+                  {verificationBusy ? 'Checking keys…' : 'Retry key check'}
+                </button>
+              ) : null}
+              <button type="button" className="btn btn-ghost" onClick={() => { setReconnectOpen(true); setKeysError(''); }}>
+                Reconnect / replace keys
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => setConfirmDisconnect(true)}>
+                Disconnect
+              </button>
+            </div>
           )}
         </div>
       ) : (
         <div className="card">
-          <h2>Sign in to Internet Archive</h2>
-          <ol className="steps" aria-label="Internet Archive sign-in steps">
+          {session ? (
+            <div className="row-actions">
+              <p className="field-hint">The current connection stays active until a new key pair passes validation.</p>
+              <button type="button" className="btn btn-ghost" onClick={() => setReconnectOpen(false)}>Cancel reconnect</button>
+            </div>
+          ) : null}
+          <h2>{session ? 'Reconnect to Internet Archive' : 'Connect to Internet Archive'}</h2>
+          <p className="field-hint">
+            Create or copy an S3 access-key pair in your archive.org account, then paste it below. StanPress never asks
+            for your archive.org password. Keys are checked before saving to the device’s secure credential store
+            (OS keyring on desktop; Android Keystore on Android); there is no file-based fallback.
+          </p>
+          <ol className="steps" aria-label="Internet Archive connection steps">
             <li className="step step-current">
               <span className="step-num" aria-hidden="true">1</span>
               <span>
-                <strong>Enter your archive.org email and password</strong>
-                <small>The same ones you use on archive.org.</small>
+                <strong>Create or copy your S3 keys</strong>
+                <small>Use the official archive.org S3 key settings page; do not enter your account password here.</small>
               </span>
             </li>
             <li className="step">
               <span className="step-num" aria-hidden="true">2</span>
               <span>
-                <strong>We fetch your upload keys, then forget the password</strong>
-                <small>Your password is used once for that fetch and is never stored.</small>
+                <strong>Verify the keys with Internet Archive</strong>
+                <small>Keys are not saved if they are rejected or cannot be checked.</small>
               </span>
             </li>
             <li className="step">
               <span className="step-num" aria-hidden="true">3</span>
               <span>
-                <strong>Upload below</strong>
-                <small>Files go straight to archive.org; you get links to put in your pages.</small>
+                <strong>Upload with the saved key pair</strong>
+                <small>Credentials stay in the app's secret store, not settings, WordPress, or site files.</small>
               </span>
             </li>
           </ol>
-          {loginError ? (
-            <Banner kind="error" title="Sign-in did not work">
-              <p>{loginError}</p>
-              <p>
-                Next step: check the email and password. If your account uses two-factor authentication, password
-                sign-in cannot finish — open Advanced below and paste your keys instead.
-              </p>
+          {keysError ? (
+            <Banner kind="error" title="Keys were not saved">
+              <p>{keysError}</p>
+              <p>Check your connection or copy both keys again from archive.org.</p>
             </Banner>
           ) : null}
-          <form onSubmit={submitLogin} className="form-stack">
+          <form onSubmit={submitManualKeys} className="form-stack">
+            <p>
+              <a href="https://archive.org/account/s3.php" onClick={(e) => { e.preventDefault(); void openExternalUrl(e.currentTarget.href); }}>
+                Open archive.org S3 key settings <IconExternal size={13} />
+              </a>
+              {' · '}
+              <a href="https://archive.org/account/signup" onClick={(e) => { e.preventDefault(); void openExternalUrl(e.currentTarget.href); }}>
+                Create an archive.org account <IconExternal size={13} />
+              </a>
+            </p>
             <div className="form-row">
-              <Field label="Internet Archive email" htmlFor="ia-email">
+              <Field label="Access key" htmlFor="ia-access-key">
                 <input
-                  id="ia-email"
-                  type="email"
-                  autoComplete="username"
-                  value={email}
-                  onChange={(e) => onEmailChange(e.target.value)}
-                  placeholder="you@example.com"
+                  id="ia-access-key"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={accessKey}
+                  onChange={(e) => setAccessKey(e.target.value)}
                   required
                 />
               </Field>
-              <Field
-                label="Password"
-                htmlFor="ia-password"
-                hint="Used once to fetch your upload keys, then discarded — never stored."
-              >
+              <Field label="Secret key" htmlFor="ia-secret-key" hint="Cleared from the form after checking.">
                 <input
-                  id="ia-password"
+                  id="ia-secret-key"
                   type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={secretKey}
+                  onChange={(e) => setSecretKey(e.target.value)}
                   required
                 />
               </Field>
             </div>
+            <Field label="Account email (optional)" htmlFor="ia-email" hint="Used only as a local account label.">
+              <input
+                id="ia-email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => onEmailChange(e.target.value)}
+                placeholder="you@example.com"
+              />
+            </Field>
             <div className="row-actions">
-              <button type="submit" className="btn btn-primary btn-big" disabled={loginBusy}>
-                {loginBusy ? 'Signing in…' : 'Sign in to Internet Archive'}
+              <button type="submit" className="btn btn-primary btn-big" disabled={connectionBusy}>
+                {keysBusy ? 'Verifying and saving…' : 'Verify and save keys'}
               </button>
-              <a href="https://archive.org/account/signup" onClick={(e) => { e.preventDefault(); void openExternalUrl(e.currentTarget.href); }}>
-                No account yet? Create one free <IconExternal size={13} />
-              </a>
             </div>
           </form>
-
-          <details className="advanced advanced-inline">
-            <summary>Advanced — two-factor accounts: paste your keys instead</summary>
-            <div className="advanced-body">
-              <p>
-                If archive.org asks you for a two-factor code, password sign-in above cannot complete. Instead,
-                copy your two upload keys (called S3 keys) from archive.org and paste them here — they work like a
-                spare key that can only upload to your account, and they are kept in memory for this session only.
-              </p>
-              <p>
-                <a href="https://archive.org/account/s3.php" onClick={(e) => { e.preventDefault(); void openExternalUrl(e.currentTarget.href); }}>
-                  Get my keys at archive.org/account/s3.php <IconExternal size={13} />
-                </a>
-              </p>
-              {keysError ? (
-                <Banner kind="error" title="Those keys did not work">
-                  <p>{keysError}</p>
-                  <p>Next step: copy both keys again from archive.org, making sure nothing is cut off.</p>
-                </Banner>
-              ) : null}
-              <form onSubmit={submitManualKeys} className="form-stack">
-                <div className="form-row">
-                  <Field label="Access key" htmlFor="ia-access-key">
-                    <input
-                      id="ia-access-key"
-                      type="text"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={accessKey}
-                      onChange={(e) => setAccessKey(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Secret key" htmlFor="ia-secret-key" hint="Kept in memory for this session only.">
-                    <input
-                      id="ia-secret-key"
-                      type="password"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={secretKey}
-                      onChange={(e) => setSecretKey(e.target.value)}
-                    />
-                  </Field>
-                </div>
-                <div className="row-actions">
-                  <button type="submit" className="btn" disabled={keysBusy}>
-                    {keysBusy ? 'Checking keys…' : 'Use these keys'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </details>
         </div>
       )}
 
@@ -545,7 +561,8 @@ export function MediaScreen({
           <p>Files uploaded to archive.org are <strong>public</strong>, and the item name becomes a permanent web
           address. Only upload files you have the right to share — never private documents or passwords.</p>
         </Banner>
-        {!session ? <p className="field-hint"><strong>Sign in above first</strong> — you can look around here, but uploading needs your archive.org account.</p> : null}
+        {!session ? <p className="field-hint"><strong>Connect above first</strong> — you can look around here, but uploading needs your archive.org account.</p> : null}
+        {session && session.validation !== 'verified' ? <p className="field-hint">Uploads are paused until Internet Archive verifies the saved keys.</p> : null}
         <p>
           Add one file or many. They all go into one archive.org item (one page on archive.org), and each file gets
           its own direct link for your pages.
@@ -666,7 +683,7 @@ export function MediaScreen({
                       type="button"
                       className="btn btn-small"
                       aria-label={`Retry upload of ${item.file.name}`}
-                      disabled={uploading || !session}
+                      disabled={uploading || !session || session.validation !== 'verified'}
                       onClick={() => void runUploads(item.id)}
                     >
                       Retry
@@ -797,14 +814,15 @@ export function MediaScreen({
           <button
             type="button"
             className="btn btn-primary btn-big"
-            disabled={uploading || !session || queuedCount === 0}
+            disabled={uploading || !session || session.validation !== 'verified' || queuedCount === 0}
             onClick={() => void runUploads()}
           >
             {uploading
               ? 'Uploading…'
               : `Upload ${queuedCount || ''} file${queuedCount === 1 ? '' : 's'} to Internet Archive`.replace('  ', ' ')}
           </button>
-          {!session ? <span className="field-hint">Sign in above to enable uploads.</span> : null}
+          {!session ? <span className="field-hint">Connect above to enable uploads.</span> : null}
+          {session && session.validation !== 'verified' ? <span className="field-hint">Verify your keys above to enable uploads.</span> : null}
           {queue.some((item) => item.status === 'done') && !uploading ? (
             <button
               type="button"
@@ -877,7 +895,9 @@ export function MediaScreen({
                         aria-label={`Insert ${item.filename} into ${selectedPath || 'current page'}`}
                         onClick={() => onInsertEmbed(embed)}
                       >
-                        <IconPlus size={14} /> Insert into {selectedPath || 'page'}
+                        <IconPlus size={14} />
+                        <span className="library-insert-full">Insert into {selectedPath || 'page'}</span>
+                        <span className="library-insert-short">Insert</span>
                       </button>
                       <a
                         className="btn btn-small btn-ghost"

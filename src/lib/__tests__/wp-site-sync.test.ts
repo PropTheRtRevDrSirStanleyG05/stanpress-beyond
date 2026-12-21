@@ -46,6 +46,14 @@ describe("whole-site WP sync", () => {
     expect(changes["public/about/index.html"]).toContain("New");
     expect(changes["public/about/index.html"]).toContain('class="page"');
   });
+  it("exports title-only WordPress edits", () => {
+    const [page] = buildPageImports(files);
+    const unchangedBlocks = { ...page!, baseline: page!.blocks, title: "Updated Home" };
+    const changes = mapExportsToDraft([unchangedBlocks], files);
+    expect(Object.keys(changes)).toEqual(["public/index.html"]);
+    expect(changes["public/index.html"]).toContain("<title>Updated Home</title>");
+    expect(changes["public/index.html"]).toContain('<meta property="og:title" content="Home">');
+  });
   it("chunked import: simulated 412 pages, homepage first, 17 batches + finalize", async () => {
     const many = [
       ...Array.from({ length: 411 }, (_, i) => ({

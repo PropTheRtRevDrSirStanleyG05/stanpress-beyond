@@ -6,7 +6,9 @@
     "localTabsPresent": true,
     "iaTabPresent": true,
     "signedOutState": true,
-    "iaSignedInHost": true,
+    "iaKeysValidated": true,
+    "iaConnectedWithS3Keys": true,
+    "iaPasswordNotRequested": true,
     "itemsListed": true,
     "uploadNewSection": true,
     "filesListed": true,
@@ -29,7 +31,7 @@
     "afterFeaturedGallery": 0
   },
   "iaRequests": [
-    "POST https://archive.org/services/xauthn/?op=login",
+    "GET https://s3.us.archive.org/",
     "GET https://archive.org/advancedsearch.php?q=uploader%3A%22qa%40example.com%22&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=mediatype&fl%5B%5D=publicdate&fl%5B%5D=creator&sort%5B%5D=publicdate+desc&rows=24&page=1&output=json",
     "GET https://archive.org/advancedsearch.php?q=uploader%3A%22qa%40example.com%22&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=mediatype&fl%5B%5D=publicdate&fl%5B%5D=creator&sort%5B%5D=publicdate+desc&rows=24&page=1&output=json",
     "GET https://archive.org/services/img/qa-beach-day",
@@ -40,8 +42,6 @@
     "GET https://archive.org/download/qa-beach-day/beach%20photo.jpg",
     "GET https://archive.org/download/qa-beach-day/beach%20photo.jpg",
     "GET https://archive.org/advancedsearch.php?q=uploader%3A%22qa%40example.com%22&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=mediatype&fl%5B%5D=publicdate&fl%5B%5D=creator&sort%5B%5D=publicdate+desc&rows=24&page=1&output=json",
-    "GET https://archive.org/services/img/qa-beach-day",
-    "GET https://archive.org/services/img/qa-clip",
     "GET https://archive.org/advancedsearch.php?q=uploader%3A%22qa%40example.com%22&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=mediatype&fl%5B%5D=publicdate&fl%5B%5D=creator&sort%5B%5D=publicdate+desc&rows=24&page=1&output=json",
     "GET https://archive.org/services/img/qa-beach-day",
     "GET https://archive.org/services/img/qa-clip",
@@ -63,8 +63,6 @@
     "GET https://archive.org/download/qa-beach-day/beach%20sunset.jpg",
     "GET https://archive.org/download/qa-beach-day/beach%20photo.jpg",
     "GET https://archive.org/advancedsearch.php?q=uploader%3A%22qa%40example.com%22&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=mediatype&fl%5B%5D=publicdate&fl%5B%5D=creator&sort%5B%5D=publicdate+desc&rows=24&page=1&output=json",
-    "GET https://archive.org/services/img/qa-beach-day",
-    "GET https://archive.org/services/img/qa-clip",
     "GET https://archive.org/advancedsearch.php?q=uploader%3A%22qa%40example.com%22&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=mediatype&fl%5B%5D=publicdate&fl%5B%5D=creator&sort%5B%5D=publicdate+desc&rows=24&page=1&output=json",
     "GET https://archive.org/services/img/qa-beach-day",
     "GET https://archive.org/services/img/qa-clip",
@@ -83,7 +81,10 @@
   "pageErrors": [],
   "consoleErrors": [
     "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector",
+    "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector",
     "Permissions policy violation: unload is not allowed in this document.",
+    "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector",
+    "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector",
     "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector",
     "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector",
     "Permissions policy violation: unload is not allowed in this document.",
@@ -94,11 +95,11 @@
   "error": null,
   "featuredDebug": {
     "buttons": [
-      "No title· Page",
+      "Sample Page· Page",
       "Settings",
       "Page"
     ],
     "complementary": null
   },
-  "finishedAt": "2026-12-19T15:03:07.292Z"
+  "finishedAt": "2026-12-21T11:18:01.025Z"
 }

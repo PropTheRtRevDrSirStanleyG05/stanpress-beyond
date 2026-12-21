@@ -17,8 +17,8 @@
  *   bindHandlers (subclasses call the Select implementations, so one
  *   hook covers every frame).
  *
- * Account hookup: the StanPress host app owns the IA session (xauth S3
- * keys on-device). This script asks the host over postMessage
+ * Account hookup: the StanPress host app owns the IA session (S3 keys
+ * stored in the device's secure credential store). This script asks the host over postMessage
  * ({source:'stanpress-ia-media'}) to list the account's uploads/files;
  * the host makes the archive.org requests and replies with metadata +
  * public https://archive.org/download/<id>/<file> hotlink URLs only.
@@ -624,7 +624,7 @@
 
 			if ( s.phase === 'signed-out' || s.phase === 'host-missing' ) {
 				root.appendChild( el( 'p', 'stanpress-ia-note',
-					__( 'Sign in to Internet Archive in StanPress → Media first, then reopen this tab. Your already-uploaded media will appear here, ready to hotlink without reuploading.', 'stanpress' ) ) );
+						__( 'Connect Internet Archive in StanPress → Media with your S3 keys first, then reopen this tab. Your already-uploaded media will appear here, ready to hotlink without reuploading.', 'stanpress' ) ) );
 				if ( s.phase === 'signed-out' ) {
 					root.appendChild( button(
 						__( 'Open StanPress Media screen', 'stanpress' ),

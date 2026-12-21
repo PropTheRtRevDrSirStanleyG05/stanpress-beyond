@@ -17,12 +17,12 @@
 //
 // Own-uploads listing, two routes:
 //  1. advancedsearch `uploader:"<email>"` — titles, mediatype, dates,
-//     server-side search + pagination. Needs the account email (xauth
-//     login returns it; settings remember it).
+//     server-side search + pagination. The optional email is a local
+//     account label supplied alongside the S3 keys.
 //  2. S3 root bucket list with the stored keys (GET s3.us.archive.org/
 //     with LOW auth lists the account's items as buckets) — works with
-//     manual keys alone, no email known. Titles/search are client-side
-//     over identifiers; opening an item fetches its metadata anyway.
+//     S3 keys alone, no email known. Titles/search are client-side over
+//     identifiers; opening an item fetches its metadata anyway.
 //
 // GPL-2.0-or-later.
 import type { FetchFn, IaKeys } from "./types";
@@ -97,6 +97,7 @@ export interface IaItemFiles {
 export interface IaBrowseAccount {
   keys?: IaKeys | null;
   email?: string;
+  /** Legacy display-only value; never used as an authentication mechanism. */
   screenname?: string;
 }
 
@@ -484,9 +485,9 @@ export async function listOwnIaItems(
   const keys = account.keys;
   if (!keys?.access || !keys?.secret) {
     throw new IaError(
-      "Sign in to Internet Archive in StanPress first.",
+      "Connect Internet Archive in StanPress with your S3 key pair first.",
       undefined,
-      "bad_credentials",
+      "missing_keys",
     );
   }
   const res = await iaGet(
@@ -563,9 +564,9 @@ export async function uploadNewIaFile(
   const keys = account.keys;
   if (!keys?.access || !keys?.secret) {
     throw new IaError(
-      "Sign in to Internet Archive in StanPress first.",
+      "Connect Internet Archive in StanPress with your S3 key pair first.",
       undefined,
-      "bad_credentials",
+      "missing_keys",
     );
   }
   const filename = args.filename.split(/[\\/]/).pop()?.trim() ?? "";
@@ -662,7 +663,7 @@ export function isIaBridgeRequest(data: unknown): data is IaBridgeRequest {
 
 /**
  * Handle one bridge request host-side. `onOpenMediaScreen` lets the
- * host navigate to its Media screen for sign-in. Never throws; errors
+ * host navigate to its Media screen to connect S3 keys. Never throws; errors
  * come back as plain language for the tab to show with a Retry button.
  */
 export async function handleIaBridgeRequest(
@@ -678,7 +679,7 @@ export async function handleIaBridgeRequest(
         return {
           ...base,
           signedIn: iaAccountSignedIn(account),
-          accountLabel: account?.screenname || email || undefined,
+          accountLabel: email || undefined,
         };
       }
       case "open-media-screen":

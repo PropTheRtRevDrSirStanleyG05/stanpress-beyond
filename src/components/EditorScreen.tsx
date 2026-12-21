@@ -103,7 +103,7 @@ export function EditorScreen({
       if (!isAllowedIaBridgeOrigin(event.origin, extra)) return;
       const { iaSession: session, iaEmail: email } = iaAccountRef.current;
       void handleIaBridgeRequest(event.data,
-        session ? { keys: session.keys, email: email || session.email, screenname: session.keys.screenname } : null,
+        session ? { keys: session.keys, email: email || session.email } : null,
         { onOpenMediaScreen: () => onNavigate('media') },
       ).then((r) => (event.source as Window | null)?.postMessage(r, event.origin));
     }

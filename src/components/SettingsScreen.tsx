@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { openExternalUrl } from '../lib/externalLink';
-import { downloadText, isAndroid, isTauri, type UiSettings, type UiSite } from './model';
+import { downloadText, isAndroid, isTauri, safeMcpServerForExport, type UiSettings, type UiSite } from './model';
 import { IconExternal } from './icons';
 import { Banner } from './ui';
 import { UpdatesPanel } from './UpdatesPanel';
@@ -31,9 +31,10 @@ export function SettingsScreen({
       sites,
       settings: {
         githubClientId: settings.githubClientId,
+        youtubeClientId: settings.youtubeClientId,
         iaEmail: settings.iaEmail,
         ai: { provider: settings.ai.provider, endpoint: settings.ai.endpoint, model: settings.ai.model },
-        mcpServers: settings.mcpServers,
+        mcpServers: settings.mcpServers.map(safeMcpServerForExport),
       },
     };
     downloadText('stanpress-beyond-config.json', JSON.stringify(safe, null, 2));
@@ -83,9 +84,11 @@ export function SettingsScreen({
               the active site.
             </li>
             <li>
-              <strong>Secrets:</strong> GitHub tokens, Internet Archive S3 keys, and your IA password are held in
-              memory for the session only. The password is discarded the moment S3 keys are fetched. Your AI key
-              is stored on-device so you do not retype it; it is excluded from config exports.
+              <strong>Secrets:</strong>{' '}
+              {isTauri()
+                ? 'GitHub, AI, and Internet Archive credentials use the OS credential store on desktop and Android Keystore-backed storage on Android. IA S3 keys are saved only after verification; no Internet Archive password is requested.'
+                : 'Browser QA keeps secrets in memory only; Internet Archive keys cannot be saved or used here.'}{' '}
+              Secrets are excluded from settings exports.
             </li>
             <li>
               <strong>Platform:</strong> {isTauri() ? 'Tauri app' : 'Web build'}

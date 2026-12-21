@@ -318,11 +318,17 @@ export function mapExportsToDraft(
   const byPath = new Map(files.map((f) => [f.path, f]));
   const changes: Record<string, string> = {};
   for (const ex of exports_) {
-    if (!ex.path || ex.blocks === ex.baseline) continue;
+    if (!ex.path) continue;
     const original = byPath.get(ex.path);
     if (!original) continue;
-    const html = reconstructEditedPage(dirty[ex.path] ?? original.content, ex.blocks);
-    if (html !== (dirty[ex.path] ?? original.content)) changes[ex.path] = html;
+    const source = dirty[ex.path] ?? original.content;
+    const sourceTitle = htmlToBlocks(source).title;
+    const blocksChanged = ex.blocks !== ex.baseline;
+    const titleChanged = ex.title !== sourceTitle;
+    if (!blocksChanged && !titleChanged) continue;
+    const html = reconstructEditedPage(source, blocksChanged ? ex.blocks : ex.baseline, undefined,
+      titleChanged ? ex.title : undefined);
+    if (html !== source) changes[ex.path] = html;
   }
   return changes;
 }

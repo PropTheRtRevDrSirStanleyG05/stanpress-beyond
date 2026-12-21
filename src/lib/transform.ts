@@ -303,10 +303,15 @@ export function pageDocToStaticHtml(page: PageDoc, headExtra?: string[]): string
  *  head, stylesheet/script assets, html/body attributes and extra head
  *  markup are preserved; only the body content is replaced. Applying
  *  blocksToHtml alone would destroy a full static-export page. */
-export function reconstructEditedPage(originalHtml: string, blocksMarkup: string, parser?: DomParserLike): string {
+export function reconstructEditedPage(
+  originalHtml: string,
+  blocksMarkup: string,
+  parser?: DomParserLike,
+  titleOverride?: string,
+): string {
   const imp = htmlToBlocks(originalHtml, parser);
   return blocksToStaticHtml(blocksMarkup, {
-    title: imp.title, lang: imp.lang, description: imp.description,
+    title: titleOverride ?? imp.title, lang: imp.lang, description: imp.description,
     css: imp.css, js: imp.js, stylesheetHrefs: imp.stylesheetHrefs,
     scriptSrcs: imp.scriptSrcs, headExtra: imp.headExtra,
     htmlAttrs: imp.htmlAttrs, bodyAttrs: imp.bodyAttrs,

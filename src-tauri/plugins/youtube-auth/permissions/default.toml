@@ -1,0 +1,8 @@
+[default]
+description = "Allows Google AuthorizationClient access for the YouTube uploads browser."
+permissions = ["allow-authorize"]
+
+[[permission]]
+identifier = "allow-authorize"
+description = "Allows requesting the YouTube read-only scope through Google AuthorizationClient."
+commands.allow = ["authorize"]

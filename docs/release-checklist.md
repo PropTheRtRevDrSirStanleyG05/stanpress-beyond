@@ -11,7 +11,7 @@ Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import
 - Native WordPress core patchset (not a plugin) embedding Gutenberg/Playground offline to edit static sites.
 - Local sites without GitHub: folder/.zip/blank import with **no file-count/size limits** (streaming, progress+cancel, chunked storage), export .zip/folder, Android SAF, browser File System Access, IndexedDB drafts.
 - GitHub Device Flow + PAT fallback, pull, review diff, atomic push with conflict guard.
-- Internet Archive: xauth sign-in, upload + automatic hotlink, media-browser tab (local tabs kept), featured/gallery pure hotlinks.
+- Internet Archive: manually entered S3 access/secret keys, HTTPS IA-S3 upload + automatic hotlink, media-browser tab (local tabs kept), featured/gallery pure hotlinks.
 - Full-screen WordPress editor. S-badge logo. Official-editor dashboard statement.
 - Optional Orion-Synthexis plugin: Chimera + Pseudo-AI client-side for free static hosting (GitHub/Cloudflare Pages), whole-website knowledge pack + `knowledge-pack/` folder, viewer chat page with Educational AI disclosure, per-page summarize box, editor autocorrect/autofill/suggestions. GGUF/Seed AI intentionally not included.
 - Beginner UI pass: welcome 1-2-3, plain labels, public-upload warning, AI privacy/undo, sticky errors, a11y/contrast/touch/mobile.
@@ -36,7 +36,7 @@ Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import
 
 ## Round-trips needing Stanley (cannot be done for him)
 - [ ] GitHub Device Flow sign-in + pull/edit/atomic push on a real repo (incl. private).
-- [ ] Internet Archive xauth login + upload + hotlink + featured-image with his account.
+- [ ] Internet Archive S3-key setup + upload + hotlink + featured-image with his account.
 - [ ] Android real device: install APK, SAF folder import/save-back, editor boot, fullscreen fallback (docs/android-device-test.md).
 - [ ] Windows + Linux install smoke tests of actual artifacts.
 - [ ] BYOK AI endpoint + MCP + hub install in packaged app — CSP may block arbitrary endpoints in Tauri build (known limitation below); decide plugin-http routing vs document.
@@ -47,7 +47,7 @@ Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import
 - Adapter push cannot delete remote files or push new binaries as bytes yet; disabling Orion-Synthexis does not remove previously pushed AI files.
 - Transform round-trip can drop some head extras/asset attributes; AI page edit rebuilds document head.
 - IA bridge: any JS in local WP origin can call host bridge (origin-checked, no per-session nonce yet); upload size uncapped there.
-- Secret fallback storage is base64-obfuscated file when OS keyring unavailable (Android app-private OK; Windows ACL/DPAPI pending); warning surfacing pending.
+- Secret storage must use the desktop OS credential store or Android Keystore-backed keyring. No insecure file fallback; migrate a legacy file only after secure save/read verification, then remove it.
 - CSP in Tauri build allows only GitHub/IA/localhost connect-src; BYOK/MCP/hub arbitrary endpoints may fail packaged while working in browser.
 - Mechanism parity for Orion-Synthexis, not line-for-line/score parity. SimpleWiki corpus not bundled; knowledge pack replaces it.
 - No auto-update. Windows unsigned. Android signed release APK (run #11).

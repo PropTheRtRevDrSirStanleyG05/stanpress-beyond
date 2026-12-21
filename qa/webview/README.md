@@ -54,9 +54,10 @@ other dependencies.
 - **Boot poll**: every 2s it inspects all frames for the
   `remote.html` frame, the nested `scope:stanpress-beyond` WordPress
   frame, Gutenberg editor DOM (`.block-editor`, `.edit-post-layout`,
-  `iframe[name="editor-canvas"]`, …), and StanPress / "Static site"
-  text in a Playground frame (clicking the StanPress sidebar toggle and
-  dismissing the "Choose a pattern" modal once, if needed). It also
+  `iframe[name="editor-canvas"]`, …), and the visible StanPress
+  complementary panel containing `Static site`, `Save path`, and
+  `Export HTML` controls. It opens the StanPress sidebar and dismisses
+  the Gutenberg pattern or welcome-tour modal once, if needed. It also
   reads `crossOriginIsolated` in the remote frame and service-worker
   registrations where readable.
 
@@ -71,9 +72,10 @@ other dependencies.
 
 ## Pass criteria
 
-Exit `0` only if **Gutenberg editor DOM** and **StanPress sidebar**
-checks pass **and zero external requests were allowed** (mocked GitHub
-and loopback excepted). The blocked list may be non-empty — judge it in
+Exit `0` only if **Gutenberg editor DOM** and the **open StanPress
+sidebar with its static-site controls visible** checks pass **and zero
+external requests were allowed** (mocked GitHub and loopback excepted).
+The blocked list may be non-empty — judge it in
 `evidence.json`: a blocked `playground.wordpress.net`/`wordpress.org`
 request that boot actually needed is a bundle-staging bug even if the
 editor happened to come up; the script flags those in `warnings`.

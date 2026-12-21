@@ -3,14 +3,13 @@
 //! Everything in this module is unit-testable without a webview, a keyring
 //! daemon, or the network: the Internet Archive upload request builder, the
 //! MCP stdio JSON-RPC line framing, the Playground static-server path guard,
-//! the file-backed secret store used on Android (and as a desktop fallback
-//! when no OS keyring is reachable), and assorted sanitizers.
+//! read-only legacy-secret migration, and assorted sanitizers.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LogicError {
@@ -20,6 +19,8 @@ pub enum LogicError {
     InvalidFileName(String),
     #[error("invalid secret key: {0:?}")]
     InvalidSecretKey(String),
+    #[error("invalid legacy secret file: {0}")]
+    InvalidLegacySecretFile(String),
     #[error("invalid header value for {0}: contains CR/LF or control characters")]
     InvalidHeaderValue(String),
     #[error("invalid JSON-RPC message: {0}")]
@@ -535,7 +536,7 @@ pub fn validate_external_url(url: &str) -> LogicResult<()> {
 }
 
 // ---------------------------------------------------------------------------
-// File-backed secret store (Android + desktop keyring-unavailable fallback)
+// Read-only legacy secret import (runtime storage uses OS/Android keyrings)
 // ---------------------------------------------------------------------------
 
 /// Secret keys are namespaced names like `github.token`, `ia.accessKey`.
@@ -551,106 +552,67 @@ pub fn validate_secret_key(key: &str) -> LogicResult<()> {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct SecretFile {
-    /// key -> base64(value). Base64 here is *obfuscation only* (keeps tokens
-    /// out of casual plaintext greps); real protection is the file mode
-    /// (0600 on Unix / app-private storage on Android). See NOTES.md.
+    /// Legacy key -> base64(value). This format is not encrypted and is read
+    /// only to migrate existing installs into the OS-backed credential store.
     entries: BTreeMap<String, String>,
 }
 
-/// JSON-file secret store with atomic replace (write temp + rename) and
-/// restrictive permissions on Unix (dir 0700, file 0600). On Android the
-/// file lives in app-private internal storage, which other apps cannot read
-/// on a non-rooted device — the documented fallback since the `keyring`
-/// crate has no Android backend.
-#[derive(Debug, Clone)]
-pub struct FileSecretStore {
-    path: PathBuf,
+/// Read the old base64 JSON file without providing any write path. The caller
+/// must move every entry to secure storage and verify it before deleting it.
+pub fn read_legacy_secret_file(path: &Path) -> LogicResult<Option<BTreeMap<String, String>>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let file: SecretFile = serde_json::from_slice(&bytes)?;
+    let mut entries = BTreeMap::new();
+    for (key, encoded) in file.entries {
+        validate_secret_key(&key)?;
+        let decoded = BASE64
+            .decode(encoded)
+            .map_err(|error| LogicError::InvalidLegacySecretFile(error.to_string()))?;
+        let value = String::from_utf8(decoded)
+            .map_err(|error| LogicError::InvalidLegacySecretFile(error.to_string()))?;
+        entries.insert(key, value);
+    }
+    Ok(Some(entries))
 }
 
-impl FileSecretStore {
-    pub fn new(path: PathBuf) -> Self {
-        Self { path }
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    fn load(&self) -> LogicResult<SecretFile> {
-        match std::fs::read(&self.path) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SecretFile::default()),
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    fn save(&self, data: &SecretFile) -> LogicResult<()> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-            set_dir_permissions(parent);
-        }
-        let tmp = self.path.with_extension("json.tmp");
-        let bytes = serde_json::to_vec_pretty(data)?;
-        std::fs::write(&tmp, &bytes)?;
-        set_file_permissions(&tmp);
-        std::fs::rename(&tmp, &self.path)?;
-        set_file_permissions(&self.path);
-        Ok(())
-    }
-
-    pub fn get(&self, key: &str) -> LogicResult<Option<String>> {
-        validate_secret_key(key)?;
-        let data = self.load()?;
-        match data.entries.get(key) {
-            None => Ok(None),
-            Some(encoded) => {
-                let raw = BASE64.decode(encoded).map_err(|e| {
-                    LogicError::InvalidJsonRpc(format!("corrupt secret entry: {e}"))
-                })?;
-                Ok(Some(String::from_utf8_lossy(&raw).into_owned()))
+/// Migrate legacy values without overwriting a different secure-store value.
+/// Every new value is read back and compared before the caller may remove the
+/// legacy file. Re-running after a partial migration is safe and idempotent.
+pub fn migrate_secret_entries<G, S>(
+    entries: BTreeMap<String, String>,
+    mut get: G,
+    mut set: S,
+) -> Result<(), String>
+where
+    G: FnMut(&str) -> Result<Option<String>, String>,
+    S: FnMut(&str, &str) -> Result<(), String>,
+{
+    for (key, value) in entries {
+        validate_secret_key(&key).map_err(|error| error.to_string())?;
+        match get(&key)? {
+            Some(existing) if existing == value => continue,
+            Some(_) => {
+                return Err(format!(
+                    "secure storage already contains a different value for {key}; legacy file was kept"
+                ));
             }
+            None => {}
+        }
+        set(&key, &value)?;
+        if get(&key)?.as_deref() != Some(value.as_str()) {
+            return Err(format!(
+                "secure storage did not verify migrated value for {key}; legacy file was kept"
+            ));
         }
     }
-
-    pub fn set(&self, key: &str, value: &str) -> LogicResult<()> {
-        validate_secret_key(key)?;
-        let mut data = self.load()?;
-        data.entries
-            .insert(key.to_string(), BASE64.encode(value.as_bytes()));
-        self.save(&data)
-    }
-
-    /// Returns true if an entry existed.
-    pub fn delete(&self, key: &str) -> LogicResult<bool> {
-        validate_secret_key(key)?;
-        let mut data = self.load()?;
-        let existed = data.entries.remove(key).is_some();
-        if existed {
-            self.save(&data)?;
-        }
-        Ok(existed)
-    }
+    Ok(())
 }
-
-#[cfg(unix)]
-fn set_file_permissions(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-}
-
-#[cfg(not(unix))]
-fn set_file_permissions(_path: &Path) {}
-
-#[cfg(unix)]
-fn set_dir_permissions(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
-}
-
-#[cfg(not(unix))]
-fn set_dir_permissions(_path: &Path) {}
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -956,80 +918,67 @@ mod tests {
         assert!(validate_external_url("").is_err());
     }
 
-    // --- secret fallback store ---
-    fn temp_store(test_name: &str) -> FileSecretStore {
-        let dir = std::env::temp_dir().join(format!(
-            "stanpress-secret-test-{}-{}",
+    // --- secure-store-only legacy migration ---
+    #[test]
+    fn legacy_secret_file_is_read_only_and_decoded() {
+        let path = std::env::temp_dir().join(format!(
+            "stanpress-legacy-secrets-{}-{}.json",
             std::process::id(),
-            test_name
+            std::thread::current().name().unwrap_or("test")
         ));
-        let _ = std::fs::remove_dir_all(&dir);
-        FileSecretStore::new(dir.join("secrets.json"))
+        let file = SecretFile {
+            entries: BTreeMap::from([("github_token".into(), BASE64.encode("legacy-token"))]),
+        };
+        // The legacy format wraps key/value pairs in an `entries` object.
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({ "entries": file.entries })).unwrap(),
+        )
+        .unwrap();
+        let decoded = read_legacy_secret_file(&path).unwrap().unwrap();
+        assert_eq!(
+            decoded.get("github_token").map(String::as_str),
+            Some("legacy-token")
+        );
+        assert_eq!(
+            read_legacy_secret_file(&path.with_extension("missing")).unwrap(),
+            None
+        );
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
-    fn secret_store_roundtrip() {
-        let store = temp_store("roundtrip");
-        assert_eq!(store.get("github.token").unwrap(), None);
-        store.set("github.token", "ghp_example").unwrap();
-        store.set("ia.secretKey", "s3cr3t:with:colons").unwrap();
-        assert_eq!(
-            store.get("github.token").unwrap().as_deref(),
-            Some("ghp_example")
-        );
-        assert_eq!(
-            store.get("ia.secretKey").unwrap().as_deref(),
-            Some("s3cr3t:with:colons")
-        );
-        // overwrite
-        store.set("github.token", "ghp_new").unwrap();
-        assert_eq!(
-            store.get("github.token").unwrap().as_deref(),
-            Some("ghp_new")
-        );
-        // delete
-        assert!(store.delete("github.token").unwrap());
-        assert!(!store.delete("github.token").unwrap());
-        assert_eq!(store.get("github.token").unwrap(), None);
-        // other entry untouched
-        assert_eq!(
-            store.get("ia.secretKey").unwrap().as_deref(),
-            Some("s3cr3t:with:colons")
-        );
-        let _ = std::fs::remove_dir_all(store.path().parent().unwrap());
-    }
+    fn secret_migration_verifies_before_success_and_preserves_conflicts() {
+        use std::cell::RefCell;
 
-    #[test]
-    fn secret_store_rejects_bad_keys() {
-        let store = temp_store("badkeys");
-        assert!(store.set("../evil", "x").is_err());
-        assert!(store.set("has space", "x").is_err());
-        assert!(store.set("", "x").is_err());
-        assert!(store.get("a/b").is_err());
-    }
+        let secure = RefCell::new(BTreeMap::<String, String>::new());
+        migrate_secret_entries(
+            BTreeMap::from([("github_token".into(), "legacy".into())]),
+            |key| Ok(secure.borrow().get(key).cloned()),
+            |key, value| {
+                secure.borrow_mut().insert(key.into(), value.into());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            secure.borrow().get("github_token").map(String::as_str),
+            Some("legacy")
+        );
 
-    #[test]
-    fn secret_store_values_not_plaintext_on_disk() {
-        let store = temp_store("plaintext");
-        store.set("github.token", "ghp_verysecretvalue").unwrap();
-        let on_disk = std::fs::read_to_string(store.path()).unwrap();
-        assert!(!on_disk.contains("ghp_verysecretvalue"));
-        let _ = std::fs::remove_dir_all(store.path().parent().unwrap());
-    }
+        let conflict = migrate_secret_entries(
+            BTreeMap::from([("github_token".into(), "legacy".into())]),
+            |_| Ok(Some("different".into())),
+            |_, _| panic!("must not overwrite a secure value"),
+        );
+        assert!(conflict.unwrap_err().contains("legacy file was kept"));
 
-    #[cfg(unix)]
-    #[test]
-    fn secret_store_file_mode_0600() {
-        use std::os::unix::fs::PermissionsExt;
-        let store = temp_store("mode");
-        store.set("k", "v").unwrap();
-        let mode = std::fs::metadata(store.path())
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
-        let _ = std::fs::remove_dir_all(store.path().parent().unwrap());
+        let unverifiable = migrate_secret_entries(
+            BTreeMap::from([("github_token".into(), "legacy".into())]),
+            |_| Ok(None),
+            |_, _| Ok(()),
+        );
+        assert!(unverifiable.unwrap_err().contains("did not verify"));
     }
 
     #[test]

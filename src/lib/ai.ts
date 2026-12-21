@@ -33,8 +33,8 @@ export interface ToolDefinition {
 /** What the AI is allowed to touch. Implemented by the editor UI. */
 export interface PageEditor {
   getPage(): PageDoc;
-  /** Replace the full block markup, or one block by index when given. */
-  updateBlockMarkup(markup: string, blockIndex?: number): void;
+  /** Replace the full serialized block markup for the current page. */
+  updateBlockMarkup(markup: string): void;
   injectPageCss(css: string): void;
   injectPageJs(js: string): void;
 }
@@ -52,12 +52,11 @@ export const PAGE_TOOLS: ToolDefinition[] = [
     type: "function",
     function: {
       name: "update_block_markup",
-      description: "Replace the page's block markup (or a single block by zero-based index). Custom HTML blocks (wp:html) must be preserved verbatim unless the user asked to change them.",
+      description: "Replace the page's full serialized block markup. Custom HTML blocks (wp:html) must be preserved verbatim unless the user asked to change them.",
       parameters: {
         type: "object",
         properties: {
           markup: { type: "string", description: "New serialized Gutenberg block markup." },
-          block_index: { type: "integer", description: "Optional: replace only this block." },
         },
         required: ["markup"], additionalProperties: false,
       },
@@ -109,9 +108,10 @@ export function dispatchToolCall(call: ToolCall, editor: PageEditor): string {
       }
       case "update_block_markup": {
         if (typeof args.markup !== "string") return JSON.stringify({ error: "markup (string) is required" });
-        const idx = typeof args.block_index === "number" ? args.block_index : undefined;
-        editor.updateBlockMarkup(args.markup, idx);
-        return JSON.stringify({ ok: true, block_index: idx ?? null });
+        if (args.block_index !== undefined)
+          return JSON.stringify({ error: "block_index is unsupported; send the complete page block markup to avoid losing other blocks" });
+        editor.updateBlockMarkup(args.markup);
+        return JSON.stringify({ ok: true });
       }
       case "inject_page_css":
         if (typeof args.css !== "string") return JSON.stringify({ error: "css (string) is required" });

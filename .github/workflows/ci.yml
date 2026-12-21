@@ -74,10 +74,10 @@ jobs:
             libssl-dev \
             patchelf \
             xdg-utils
-      - name: Install latest stable Rust
+      - name: Install Rust MSRV (1.94.0)
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install 1.94.0 --profile minimal
+          rustup default 1.94.0
           rustc --version && cargo --version
       # Swatinem/rust-cache v2.9.3 (latest stable, verified 2026-12-18)
       - uses: Swatinem/rust-cache@v2

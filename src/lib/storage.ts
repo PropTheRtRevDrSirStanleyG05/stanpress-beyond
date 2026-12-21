@@ -282,12 +282,77 @@ export interface SecretStore {
   readonly backend: string;
 }
 
+export interface GitHubSessionProfile {
+  login: string;
+  name?: string;
+  avatarUrl?: string;
+  htmlUrl?: string;
+}
+
+export interface SavedGitHubSession {
+  token: string;
+  user: GitHubSessionProfile | null;
+}
+
 export const SECRET_KEYS = {
   githubToken: "github_token",
+  githubUser: "github_user",
   iaAccess: "ia_access",
   iaSecret: "ia_secret",
   aiApiKey: "ai_api_key",
 } as const;
+
+/** GitHub credentials stay in SecretStore; profile data is cached there for offline app restarts. */
+export class GitHubSessionStore {
+  constructor(private secrets: SecretStore) {}
+
+  async load(): Promise<SavedGitHubSession | null> {
+    const token = await this.secrets.get(SECRET_KEYS.githubToken);
+    if (!token?.trim()) return null;
+    let user: GitHubSessionProfile | null = null;
+    const rawUser = await this.secrets.get(SECRET_KEYS.githubUser);
+    if (rawUser) {
+      try {
+        const parsed: unknown = JSON.parse(rawUser);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const profile = parsed as Record<string, unknown>;
+          if (typeof profile.login === "string" && profile.login.trim()) {
+            user = {
+              login: profile.login.trim(),
+              ...(typeof profile.name === "string" && profile.name ? { name: profile.name } : {}),
+              ...(typeof profile.avatarUrl === "string" && profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+              ...(typeof profile.htmlUrl === "string" && profile.htmlUrl ? { htmlUrl: profile.htmlUrl } : {}),
+            };
+          }
+        }
+      } catch {
+        // A stale/corrupt profile does not invalidate the saved credential.
+      }
+    }
+    return { token, user };
+  }
+
+  async save(token: string, user: GitHubSessionProfile): Promise<void> {
+    if (!token.trim() || !user.login.trim()) throw new Error("A GitHub token and profile are required.");
+    const profile: GitHubSessionProfile = {
+      login: user.login.trim(),
+      ...(user.name ? { name: user.name } : {}),
+      ...(user.avatarUrl ? { avatarUrl: user.avatarUrl } : {}),
+      ...(user.htmlUrl ? { htmlUrl: user.htmlUrl } : {}),
+    };
+    await this.secrets.set(SECRET_KEYS.githubUser, JSON.stringify(profile));
+    await this.secrets.set(SECRET_KEYS.githubToken, token);
+  }
+
+  async clear(): Promise<void> {
+    const results = await Promise.allSettled([
+      this.secrets.delete(SECRET_KEYS.githubToken),
+      this.secrets.delete(SECRET_KEYS.githubUser),
+    ]);
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure?.status === "rejected") throw failure.reason;
+  }
+}
 
 /** Secrets via Rust commands secret_get/secret_set/secret_delete. */
 export class TauriSecretStore implements SecretStore {

@@ -2,7 +2,7 @@
 //!
 //! Command/event contract for the frontend is documented in `../NOTES.md`.
 //! Pure logic (IA request building, MCP framing, static-server path guard,
-//! file secret store) lives in [`logic`] and is unit-tested there.
+//! and read-only legacy-secret migration) lives in [`logic`] and is unit-tested there.
 //!
 //! No lingering background processes: the MCP stdio child is killed on
 //! `mcp_stdio_stop`, on replacement, on `Drop`, and on app exit
@@ -12,38 +12,59 @@
 pub mod logic;
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::{BufRead, BufReader, Write};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::io::{BufRead, BufReader};
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::process::{Child, ChildStdin};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::process::{Command, Stdio};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::sync::Arc;
+use std::sync::Mutex;
+#[cfg(target_os = "android")]
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use logic::decode_jsonrpc_line;
 use logic::{
-    android_asset_uri, build_ia_upload_request, content_type_for, decode_jsonrpc_line,
-    encode_jsonrpc_line, ia_public_urls, parse_range_header, progress_percent, resolve_static_path,
-    sanitize_ia_identifier, validate_external_url, validate_secret_key, FileSecretStore,
+    android_asset_uri, build_ia_upload_request, content_type_for, encode_jsonrpc_line,
+    ia_public_urls, migrate_secret_entries, parse_range_header, progress_percent,
+    read_legacy_secret_file, resolve_static_path, sanitize_ia_identifier, validate_external_url,
+    validate_secret_key,
 };
 
 const SECRET_SERVICE: &str = "com.stanbeyond.stanpressbeyond";
 const IA_PROGRESS_EVENT: &str = "ia-upload-progress";
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MCP_MESSAGE_EVENT: &str = "mcp-stdio-message";
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MCP_STDERR_EVENT: &str = "mcp-stdio-stderr";
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MCP_CLOSED_EVENT: &str = "mcp-stdio-closed";
 
 // ---------------------------------------------------------------------------
 // Shared state
 // ---------------------------------------------------------------------------
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 type McpPending = Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<serde_json::Value>>>>;
 
 struct McpChild {
     child: Child,
     stdin: ChildStdin,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     command: String,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    cwd: Option<String>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pid: u32,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     /// Waiters for `mcp_stdio_request`, keyed by JSON-RPC id (stringified).
     pending: McpPending,
 }
@@ -97,6 +118,7 @@ struct AppState {
     /// start/send/stop command trio).
     mcp: Mutex<HashMap<String, McpChild>>,
     playground: Mutex<Option<PlaygroundServer>>,
+    youtube_oauth: Mutex<HashMap<String, tokio::sync::oneshot::Receiver<String>>>,
 }
 
 const MCP_DEFAULT_KEY: &str = "__default__";
@@ -137,63 +159,350 @@ fn cleanup_on_exit(app: &AppHandle) {
 }
 
 // ---------------------------------------------------------------------------
-// Secrets: OS keyring on desktop, app-data file store on Android / fallback
+// Secrets: OS keyring on desktop, Android Keystore-backed keyring on Android
 // ---------------------------------------------------------------------------
 
-fn fallback_store(app: &AppHandle) -> Result<FileSecretStore, String> {
-    let dir = app
+fn init_secure_secret_store() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        static INIT: OnceLock<Result<(), String>> = OnceLock::new();
+        return INIT
+            .get_or_init(|| {
+                let store = android_native_keyring_store::Store::new().map_err(|error| {
+                    format!("Android Keystore credential storage unavailable: {error}")
+                })?;
+                keyring_core::set_default_store(store);
+                Ok(())
+            })
+            .clone();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn secure_secret_get(key: &str) -> Result<Option<String>, String> {
+    let entry = keyring::Entry::new(SECRET_SERVICE, key)
+        .map_err(|error| format!("OS credential store unavailable: {error}"))?;
+    match entry.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(format!("OS credential store read failed: {error}")),
+    }
+}
+
+#[cfg(target_os = "android")]
+fn secure_secret_get(key: &str) -> Result<Option<String>, String> {
+    init_secure_secret_store()?;
+    let entry = keyring_core::Entry::new(SECRET_SERVICE, key)
+        .map_err(|error| format!("Android secure credential entry unavailable: {error}"))?;
+    match entry.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring_core::Error::NoEntry) => Ok(None),
+        Err(error) => Err(format!("Android secure credential read failed: {error}")),
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn secure_secret_set(key: &str, value: &str) -> Result<(), String> {
+    let entry = keyring::Entry::new(SECRET_SERVICE, key)
+        .map_err(|error| format!("OS credential store unavailable: {error}"))?;
+    entry
+        .set_password(value)
+        .map_err(|error| format!("OS credential store write failed: {error}"))
+}
+
+#[cfg(target_os = "android")]
+fn secure_secret_set(key: &str, value: &str) -> Result<(), String> {
+    init_secure_secret_store()?;
+    let entry = keyring_core::Entry::new(SECRET_SERVICE, key)
+        .map_err(|error| format!("Android secure credential entry unavailable: {error}"))?;
+    entry
+        .set_password(value)
+        .map_err(|error| format!("Android secure credential write failed: {error}"))
+}
+
+#[cfg(not(target_os = "android"))]
+fn secure_secret_delete(key: &str) -> Result<bool, String> {
+    let entry = keyring::Entry::new(SECRET_SERVICE, key)
+        .map_err(|error| format!("OS credential store unavailable: {error}"))?;
+    match entry.delete_credential() {
+        Ok(()) => Ok(true),
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(error) => Err(format!("OS credential store delete failed: {error}")),
+    }
+}
+
+#[cfg(target_os = "android")]
+fn secure_secret_delete(key: &str) -> Result<bool, String> {
+    init_secure_secret_store()?;
+    let entry = keyring_core::Entry::new(SECRET_SERVICE, key)
+        .map_err(|error| format!("Android secure credential entry unavailable: {error}"))?;
+    match entry.delete_credential() {
+        Ok(()) => Ok(true),
+        Err(keyring_core::Error::NoEntry) => Ok(false),
+        Err(error) => Err(format!("Android secure credential delete failed: {error}")),
+    }
+}
+
+fn migrate_legacy_secrets(app: &AppHandle) -> Result<(), String> {
+    let path = app
         .path()
         .app_data_dir()
-        .map_err(|e| format!("cannot resolve app data dir: {e}"))?;
-    Ok(FileSecretStore::new(dir.join("secrets.json")))
+        .map_err(|error| format!("cannot resolve app data dir for secure migration: {error}"))?
+        .join("secrets.json");
+    let Some(entries) = read_legacy_secret_file(&path).map_err(|error| {
+        format!("legacy credential file could not be read safely; it was kept: {error}")
+    })?
+    else {
+        return Ok(());
+    };
+
+    migrate_secret_entries(entries, secure_secret_get, secure_secret_set)?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!(
+            "credentials were migrated and verified, but the old legacy file could not be removed: {error}"
+        )),
+    }
 }
 
 #[tauri::command]
 fn secret_get(app: AppHandle, key: String) -> Result<Option<String>, String> {
     validate_secret_key(&key).map_err(|e| e.to_string())?;
-    #[cfg(not(target_os = "android"))]
-    {
-        match keyring::Entry::new(SECRET_SERVICE, &key).and_then(|e| e.get_password()) {
-            Ok(value) => return Ok(Some(value)),
-            Err(keyring::Error::NoEntry) => {}
-            Err(_) => {} // no keyring daemon etc. — fall through to file store
-        }
-    }
-    fallback_store(&app)?.get(&key).map_err(|e| e.to_string())
+    init_secure_secret_store()?;
+    migrate_legacy_secrets(&app)?;
+    secure_secret_get(&key)
 }
 
 #[tauri::command]
 fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> {
     validate_secret_key(&key).map_err(|e| e.to_string())?;
-    #[cfg(not(target_os = "android"))]
-    {
-        if let Ok(entry) = keyring::Entry::new(SECRET_SERVICE, &key) {
-            if entry.set_password(&value).is_ok() {
-                return Ok(());
-            }
-        }
-        // Keyring unavailable (e.g. headless Linux without Secret Service):
-        // fall back to the 0600 app-data file rather than losing the secret.
-    }
-    fallback_store(&app)?
-        .set(&key, &value)
-        .map_err(|e| e.to_string())
+    init_secure_secret_store()?;
+    migrate_legacy_secrets(&app)?;
+    secure_secret_set(&key, &value)
 }
 
 #[tauri::command]
 fn secret_delete(app: AppHandle, key: String) -> Result<bool, String> {
     validate_secret_key(&key).map_err(|e| e.to_string())?;
-    let mut deleted = false;
-    #[cfg(not(target_os = "android"))]
+    init_secure_secret_store()?;
+    migrate_legacy_secrets(&app)?;
+    secure_secret_delete(&key)
+}
+
+#[tauri::command]
+fn youtube_oauth_start(state: State<'_, AppState>, oauth_state: String) -> Result<u16, String> {
+    if oauth_state.len() < 32
+        || oauth_state.len() > 128
+        || !oauth_state
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
-        if let Ok(entry) = keyring::Entry::new(SECRET_SERVICE, &key) {
-            deleted = entry.delete_credential().is_ok();
+        return Err("Invalid OAuth state.".into());
+    }
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|e| format!("cannot open the local Google sign-in callback: {e}"))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("cannot configure the local Google sign-in callback: {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let expected_state = oauth_state.clone();
+    {
+        let mut waiting = state
+            .youtube_oauth
+            .lock()
+            .map_err(|_| "OAuth state lock poisoned".to_string())?;
+        waiting.clear();
+        waiting.insert(oauth_state, rx);
+    }
+    std::thread::spawn(move || serve_youtube_oauth_callback(listener, expected_state, tx));
+    Ok(port)
+}
+
+fn youtube_oauth_callback_query(request_target: &str, expected_state: &str) -> Option<String> {
+    let (path, query) = request_target.split_once('?')?;
+    if path != "/" {
+        return None;
+    }
+
+    let mut callback_state = None;
+    let mut has_auth_response = false;
+    for pair in query.split('&') {
+        let Some((name, value)) = pair.split_once('=') else {
+            continue;
+        };
+        match name {
+            "state" if callback_state.is_none() => callback_state = Some(value),
+            "state" => return None,
+            "code" | "error" if !value.is_empty() => has_auth_response = true,
+            _ => {}
         }
     }
-    let file_deleted = fallback_store(&app)?
-        .delete(&key)
-        .map_err(|e| e.to_string())?;
-    Ok(deleted || file_deleted)
+
+    (callback_state == Some(expected_state) && has_auth_response).then(|| query.to_string())
+}
+
+fn serve_youtube_oauth_callback(
+    listener: TcpListener,
+    expected_state: String,
+    tx: tokio::sync::oneshot::Sender<String>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(300);
+    loop {
+        if tx.is_closed() || Instant::now() >= deadline {
+            break;
+        }
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                // A local process must not be able to hold the callback thread
+                // indefinitely by connecting without sending an HTTP request.
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buffer = [0_u8; 8192];
+                let request_target = match stream.read(&mut buffer) {
+                    Ok(size) if size > 0 => {
+                        let request = String::from_utf8_lossy(&buffer[..size]);
+                        request.lines().next().and_then(|line| {
+                            let mut parts = line.split_whitespace();
+                            if parts.next()? != "GET" {
+                                return None;
+                            }
+                            parts.next().map(str::to_string)
+                        })
+                    }
+                    _ => None,
+                };
+                let query = request_target
+                    .as_deref()
+                    .and_then(|target| youtube_oauth_callback_query(target, &expected_state));
+                let (status, body) = if query.is_some() {
+                    (
+                        "200 OK",
+                        "<html><head><meta charset=\"utf-8\"><title>Google sign-in complete</title></head><body><p>Google sign-in finished. You can return to StanPress Beyond.</p></body></html>",
+                    )
+                } else {
+                    (
+                        "400 Bad Request",
+                        "<html><head><meta charset=\"utf-8\"><title>Invalid sign-in callback</title></head><body><p>This request did not match the pending Google sign-in. Return to the sign-in flow and try again.</p></body></html>",
+                    )
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(), body
+                );
+                let _ = stream.write_all(response.as_bytes());
+                if let Some(query) = query {
+                    let _ = tx.send(query);
+                    break;
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+#[tauri::command]
+async fn youtube_oauth_wait(
+    state: State<'_, AppState>,
+    oauth_state: String,
+) -> Result<String, String> {
+    let receiver = {
+        let mut waiting = state
+            .youtube_oauth
+            .lock()
+            .map_err(|_| "OAuth state lock poisoned".to_string())?;
+        waiting
+            .remove(&oauth_state)
+            .ok_or("No pending Google sign-in callback for this session")?
+    };
+    tokio::time::timeout(Duration::from_secs(300), receiver)
+        .await
+        .map_err(|_| "Google sign-in timed out. Please try again.".to_string())?
+        .map_err(|_| {
+            "The local Google sign-in callback closed before receiving a response.".to_string()
+        })
+}
+
+async fn google_token_request(fields: &[(&str, &str)]) -> Result<serde_json::Value, String> {
+    let response = reqwest::Client::new()
+        .post("https://oauth2.googleapis.com/token")
+        .form(fields)
+        .send()
+        .await
+        .map_err(|e| format!("could not contact Google OAuth: {e}"))?;
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| format!("could not read Google OAuth response: {e}"))?;
+    let value: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|_| "Google OAuth returned an unreadable response.".to_string())?;
+    if !status.is_success() {
+        return Err(value
+            .get("error_description")
+            .and_then(|v| v.as_str())
+            .or_else(|| value.get("error").and_then(|v| v.as_str()))
+            .unwrap_or("Google rejected the OAuth request.")
+            .to_string());
+    }
+    Ok(value)
+}
+
+fn validate_loopback_redirect(uri: &str) -> Result<(), String> {
+    let port = uri
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|tail| tail.strip_suffix('/'))
+        .and_then(|port| port.parse::<u16>().ok())
+        .filter(|port| *port != 0)
+        .ok_or("OAuth redirect must use the local 127.0.0.1 callback.")?;
+    if uri != format!("http://127.0.0.1:{port}/") {
+        return Err("OAuth redirect must use the local 127.0.0.1 callback.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn youtube_oauth_exchange(
+    client_id: String,
+    code: String,
+    code_verifier: String,
+    redirect_uri: String,
+) -> Result<serde_json::Value, String> {
+    validate_loopback_redirect(&redirect_uri)?;
+    if client_id.trim().is_empty() || code.is_empty() || code_verifier.len() < 43 {
+        return Err("Google OAuth response or PKCE verifier is incomplete.".into());
+    }
+    google_token_request(&[
+        ("client_id", client_id.trim()),
+        ("code", code.as_str()),
+        ("code_verifier", code_verifier.as_str()),
+        ("grant_type", "authorization_code"),
+        ("redirect_uri", redirect_uri.as_str()),
+    ])
+    .await
+}
+
+#[tauri::command]
+async fn youtube_refresh_access_token(
+    client_id: String,
+    refresh_token: String,
+) -> Result<serde_json::Value, String> {
+    if client_id.trim().is_empty() || refresh_token.is_empty() {
+        return Err("YouTube Google credentials are incomplete; connect again.".into());
+    }
+    google_token_request(&[
+        ("client_id", client_id.trim()),
+        ("refresh_token", refresh_token.as_str()),
+        ("grant_type", "refresh_token"),
+    ])
+    .await
 }
 
 // ---------------------------------------------------------------------------
@@ -384,9 +693,14 @@ struct McpServerConfig {
     name: Option<String>,
     #[allow(dead_code)]
     transport: Option<String>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     command: Option<String>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     args: Option<Vec<String>>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     env: Option<BTreeMap<String, String>>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    cwd: Option<String>,
 }
 
 impl McpServerConfig {
@@ -397,6 +711,7 @@ impl McpServerConfig {
             .or_else(|| self.name.clone().filter(|s| !s.trim().is_empty()))
             .unwrap_or_else(|| MCP_DEFAULT_KEY.to_string())
     }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn command(&self) -> Result<String, String> {
         self.command
             .clone()
@@ -419,6 +734,7 @@ fn spawn_mcp(
         return Err("MCP command must not be empty".into());
     }
     let mut cmd = Command::new(command);
+    let launch_cwd = cwd.clone();
     cmd.args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -519,6 +835,7 @@ fn spawn_mcp(
         child,
         stdin,
         command: command.to_string(),
+        cwd: launch_cwd,
         pid,
         pending,
     })
@@ -542,7 +859,7 @@ fn ensure_mcp(
             .lock()
             .map_err(|_| "MCP state lock poisoned".to_string())?;
         if let Some(existing) = guard.get(key) {
-            if existing.command == command {
+            if existing.command == command && existing.cwd == cwd {
                 return Ok(existing.pid);
             }
         }
@@ -573,6 +890,7 @@ fn mcp_write(state: &AppState, key: &str, line: &str) -> Result<(), String> {
         .map_err(|e| format!("cannot write to MCP server stdin: {e}"))
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn mcp_remove_waiter(state: &AppState, key: &str, id: &str) {
     if let Ok(guard) = state.mcp.lock() {
         if let Some(child) = guard.get(key) {
@@ -652,6 +970,7 @@ async fn mcp_stdio_request(
         let line = encode_jsonrpc_line(&message).map_err(|e| e.to_string())?;
         let command = server.command()?;
         let key = server.key();
+        let cwd = server.cwd.clone();
         ensure_mcp(
             &app,
             &state,
@@ -659,7 +978,7 @@ async fn mcp_stdio_request(
             &command,
             server.args.clone().unwrap_or_default(),
             server.env.clone(),
-            None,
+            cwd,
         )?;
 
         // Register the waiter before writing, so a fast reply can't race us.
@@ -712,6 +1031,7 @@ fn mcp_stdio_notify(
         let line = encode_jsonrpc_line(&message).map_err(|e| e.to_string())?;
         let command = server.command()?;
         let key = server.key();
+        let cwd = server.cwd.clone();
         ensure_mcp(
             &app,
             &state,
@@ -719,7 +1039,7 @@ fn mcp_stdio_notify(
             &command,
             server.args.clone().unwrap_or_default(),
             server.env.clone(),
-            None,
+            cwd,
         )?;
         mcp_write(&state, &key, &line)
     }
@@ -1190,9 +1510,9 @@ fn app_info(app: AppHandle) -> AppInfo {
         debug: cfg!(debug_assertions),
         mcp_stdio_supported: cfg!(not(any(target_os = "android", target_os = "ios"))),
         secret_backend: if cfg!(target_os = "android") {
-            "app-data-file".into()
+            "Android Keystore-backed keyring".into()
         } else {
-            "os-keyring (app-data-file fallback)".into()
+            "OS keyring".into()
         },
     }
 }
@@ -1272,11 +1592,16 @@ pub fn run() {
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_stanpress_youtube_auth::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             secret_get,
             secret_set,
             secret_delete,
+            youtube_oauth_start,
+            youtube_oauth_wait,
+            youtube_oauth_exchange,
+            youtube_refresh_access_token,
             ia_upload_file,
             ia_sanitize_identifier,
             mcp_stdio_start,
@@ -1323,6 +1648,19 @@ mod server_tests {
         response
     }
 
+    fn oauth_get(port: u16, target: &str) -> String {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let request =
+            format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
     #[test]
     fn playground_ports_are_deterministic_and_distinct() {
         // OPFS/SW persistence is origin-keyed: the preferred port must
@@ -1333,6 +1671,42 @@ mod server_tests {
         sorted.dedup();
         assert_eq!(sorted.len(), PLAYGROUND_PORTS.len());
         assert!(PLAYGROUND_PORTS.iter().all(|p| *p > 1024));
+    }
+
+    #[tokio::test]
+    async fn youtube_oauth_listener_ignores_unrelated_requests_until_valid_callback() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let expected_state = "CsrfState_1234567890abcdefghijklmnopqrstuvwxyz".to_string();
+        let server_state = expected_state.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let server =
+            std::thread::spawn(move || serve_youtube_oauth_callback(listener, server_state, tx));
+
+        let unrelated = oauth_get(port, "/favicon.ico");
+        let wrong_state = oauth_get(port, "/?code=wrong&state=not-the-pending-state");
+        let callback_target = format!("/?code=authorization%2Fcode&state={expected_state}");
+        let valid = oauth_get(port, &callback_target);
+        let received = tokio::time::timeout(Duration::from_secs(3), rx)
+            .await
+            .expect("valid callback should complete the pending request")
+            .expect("callback sender should remain open after invalid requests");
+        server.join().expect("callback listener thread should exit");
+
+        assert!(
+            unrelated.starts_with("HTTP/1.1 400 Bad Request"),
+            "{unrelated}"
+        );
+        assert!(
+            wrong_state.starts_with("HTTP/1.1 400 Bad Request"),
+            "{wrong_state}"
+        );
+        assert!(valid.starts_with("HTTP/1.1 200 OK"), "{valid}");
+        assert_eq!(
+            received,
+            format!("code=authorization%2Fcode&state={expected_state}")
+        );
     }
 
     #[tokio::test]

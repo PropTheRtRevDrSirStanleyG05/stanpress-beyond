@@ -78,37 +78,43 @@ export function Header({
             type="button"
             className="btn btn-primary"
             onClick={onExportZip}
+            aria-label={dirtyCount > 0 ? `Export local site as a ZIP with ${dirtyCount} changed file${dirtyCount === 1 ? '' : 's'}` : 'Export this local site as a ZIP'}
             title="Export this local site as a .zip — no GitHub needed"
           >
             <IconPush size={16} />
-            Export .zip{dirtyCount > 0 ? ` (${dirtyCount})` : ''}
+            <span className="header-action-full">Export .zip{dirtyCount > 0 ? ` (${dirtyCount})` : ''}</span>
+            <span className="header-action-short">Export</span>
           </button>
         ) : (
           <>
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={onPull}
-          disabled={!activeSite || pulling}
-          title={activeSite ? `Pull ${activeSite.owner}/${activeSite.repo}@${activeSite.branch} before editing` : 'Add a site first'}
-        >
-          <IconPull size={16} />
-          {pulling ? 'Downloading…' : 'Download latest'}
-        </button>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={onPush}
-          disabled={!canPush}
-          title={
-            dirtyCount > 0
-              ? `Review and push ${dirtyCount} changed file${dirtyCount === 1 ? '' : 's'}`
-              : 'No local changes to push yet'
-          }
-        >
-          <IconPush size={16} />
-          Review & publish{dirtyCount > 0 ? ` (${dirtyCount})` : ''}
-        </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={onPull}
+              disabled={!activeSite || pulling}
+              aria-label={pulling ? 'Downloading site from GitHub' : activeSite ? `Download latest from ${activeSite.owner}/${activeSite.repo}` : 'Add a site before downloading'}
+              title={activeSite ? `Pull ${activeSite.owner}/${activeSite.repo}@${activeSite.branch} before editing` : 'Add a site first'}
+            >
+              <IconPull size={16} />
+              <span className="header-action-full">{pulling ? 'Downloading…' : 'Download latest'}</span>
+              <span className="header-action-short">{pulling ? 'Wait' : 'Pull'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={onPush}
+              disabled={!canPush}
+              aria-label={dirtyCount > 0 ? `Review and publish ${dirtyCount} changed file${dirtyCount === 1 ? '' : 's'}` : 'Review and publish changes'}
+              title={
+                dirtyCount > 0
+                  ? `Review and push ${dirtyCount} changed file${dirtyCount === 1 ? '' : 's'}`
+                  : 'No local changes to push yet'
+              }
+            >
+              <IconPush size={16} />
+              <span className="header-action-full">Review &amp; publish{dirtyCount > 0 ? ` (${dirtyCount})` : ''}</span>
+              <span className="header-action-short">Publish</span>
+            </button>
           </>
         )}
       </div>
