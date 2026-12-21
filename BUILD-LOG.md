@@ -818,3 +818,31 @@
   | `latest.json` | 3,557 B | `sha256:a1b6c40ea77ef0d25e54076a8f93fd1cb96e4a5852f91a00565d690f01b687a0` |
 
 - 2026-12-20 — v0.1.6 prepared (site import fixed: Playground client.run({code}) instead of nonexistent runPHP; 205 real pages import, wp-includes placeholders/wp-json excluded; boot vs import states split, Resume retries in place); approved by Stanley, ready to tag.
+
+- 2026-12-20 — **v0.1.6 PUBLISHED, all assets verified.** Release
+  published 2026-12-21T00:50:30Z and marked Latest,
+  https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond/releases/tag/v0.1.6
+  Verified 2026-12-20 ~17:31 PST via GitHub API — 9 assets, all state
+  `uploaded`, no draft/split release, plus auto-generated source
+  archives. `latest.json` reports version 0.1.6 with
+  linux-x86_64/-appimage/-deb and windows-x86_64/-nsis platforms and
+  signatures, so v0.1.5 installs should offer this update in-app.
+  The APK (`app-universal-release.apk`, attached 2026-12-21T01:23:59Z
+  by github-actions) is the signed release build: the tag-push
+  workflow refuses to publish a debug APK when signing secrets are
+  absent, and the "Verify APK contains bundled Playground assets"
+  guard step runs before the attach step with no continue-on-error,
+  so the attached APK passed the Playground-asset guard. Device proof
+  that Pages shows Stanley's 205 real pages still Stanley's:
+
+  | Asset | Size | SHA-256 (GitHub digest) |
+  |---|---|---|
+  | `StanPress.Beyond_0.1.6_x64-setup.exe` | 83,303,059 B (79.4 MiB) | `sha256:1c97fc0063da9e240e460760cdcb15bbc7b36f6ee21474c592b5b4ab82024ce1` |
+  | `StanPress.Beyond_0.1.6_x64-setup.exe.sig` | 448 B | `sha256:20ed93bece824593df38f75c0eccbf00d5c133503225c9837be63f8601c0f48b` |
+  | `app-universal-release.apk` | 256,834,651 B (244.9 MiB) | `sha256:cbc2e9fdcf83cf43e85a2426c9959a15220ab75ed792e69a7391853f0001aa2b` |
+  | `StanPress.Beyond_0.1.6_amd64.deb` | 127,342,296 B (121.4 MiB) | `sha256:5873408cbf03b9589b972184406a1d18031308ad8900b63755dd482778f22c61` |
+  | `StanPress.Beyond_0.1.6_amd64.deb.sig` | 444 B | `sha256:c7378b7f2c71069a7532dd7c830ec54d03e4b9efd8494f99034471692484f345` |
+  | `StanPress.Beyond_0.1.6_amd64.AppImage` | 201,988,600 B (192.6 MiB) | `sha256:4a7e58bd2bf09629ab1c51fe8c5d980fdefd22ea467a78054d4478e88a9feb99` |
+  | `StanPress.Beyond_0.1.6_amd64.AppImage.sig` | 448 B | `sha256:11656dfe5305a43e3ed85c284165051da031808c91378277ad7f93efc04ed572` |
+  | `orion-synthexis-0.6.1.zip` | 527,060 B (0.5 MiB) | `sha256:90a86a1eae0ed0b999e725c5b24794faab4fcafc7fce7075831a4f5b74529f5f` |
+  | `latest.json` | 3,557 B | `sha256:0c4eba00293ae3e1489561ca21fc8d75a79e8938a8fa00acb323374b108fedbd` |
