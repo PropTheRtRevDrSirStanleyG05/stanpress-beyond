@@ -2545,7 +2545,7 @@
 		}
 
 		var api = {
-			version: '0.6.3',
+			version: '0.6.4',
 			INDEX_VERSION: INDEX_VERSION,
 			norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 			splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,

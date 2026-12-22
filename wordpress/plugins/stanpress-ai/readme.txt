@@ -4,7 +4,7 @@ Tags: ai, chat, knowledge base, coding, static site
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.3
+Stable tag: 0.6.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -74,6 +74,10 @@ No. Standard WordPress is fully supported. StanPress Beyond is only
 needed for the static-export workflow.
 
 == Changelog ==
+
+= 0.6.4 =
+* Adds bounded premise-support traces, counterfactual checks, HDC variable binding, and evidence-scored multi-step procedural question re-querying.
+* Keeps reasoning client-side and bounded; no Seed AI or GGUF is included.
 
 = 0.6.3 =
 * Adds bounded inspection of the natural-intent router's ranked candidates,

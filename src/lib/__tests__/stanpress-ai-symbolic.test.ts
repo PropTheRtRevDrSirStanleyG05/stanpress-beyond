@@ -284,7 +284,88 @@ describe("paradigms_*.rs (research ablations)", () => {
     const a = S.HyperVec.random(256, 1);
     const b = S.HyperVec.random(256, 2);
     const bound = S.HyperVec.bind(a, b);
-    expect(S.HyperVec.similarity(S.HyperVec.bind(bound, b), a)).toBeCloseTo(1, 5);
+    expect(S.HyperVec.similarity(S.HyperVec.unbind(bound, b), a)).toBeCloseTo(1, 5);
+  });
+  it("HDC role swaps and orthogonal bundle updates retrieve with distractors", () => {
+    const H = S.HyperVec;
+    const dim = 1024;
+    const roles = Array.from({ length: 8 }, (_, i) => H.random(dim, 101 + i));
+    const codebook = Array.from({ length: 64 }, (_, i) => H.random(dim, 301 + i));
+    const picks = Array.from({ length: 8 }, (_, i) => i);
+    const encode = (indices: number[]) => H.bundle(indices.map((index, i) =>
+      H.bind(roles[i], codebook[index])));
+    const retrieve = (record: Float32Array, roleIndex: number) => {
+      const probe = H.unbind(record, roles[roleIndex]);
+      let best = 0;
+      for (let i = 1; i < codebook.length; i++)
+        if (H.similarity(probe, codebook[i]) > H.similarity(probe, codebook[best]))
+          best = i;
+      return best;
+    };
+    // A single product is commutative; distinct roles in a multi-binding
+    // record are what make the role/filler associations retrievable.
+    expect(Array.from(H.bind(roles[0], codebook[0])))
+      .toEqual(Array.from(H.bind(codebook[0], roles[0])));
+    for (const count of [4, 8]) {
+      const record = encode(picks.slice(0, count));
+      for (let role = 0; role < count; role++)
+        expect(retrieve(record, role)).toBe(picks[role]);
+    }
+    const swapped = [...picks];
+    [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
+    const originalRecord = encode(picks);
+    const swappedRecord = encode(swapped);
+    expect(retrieve(originalRecord, 0)).toBe(0);
+    expect(retrieve(originalRecord, 1)).toBe(1);
+    expect(retrieve(swappedRecord, 0)).toBe(1);
+    expect(retrieve(swappedRecord, 1)).toBe(0);
+    expect(Array.from(H.bundle([Float32Array.of(-1), Float32Array.of(1)])))
+      .toEqual([-1]);
+  });
+  it("HDC seeded retrieval separates true candidates from distractors", () => {
+    const H = S.HyperVec;
+    const dim = 512, candidateCount = 64, roleCount = 8, trials = 16;
+    const trueScores: number[] = [];
+    const maxIncorrectScores: number[] = [];
+    const absentRoleTopScores: number[] = [];
+    let hits = 0;
+    const pick = (seed: number, n: number) => {
+      let x = (seed >>> 0) || 1;
+      x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+      return (x >>> 0) % n;
+    };
+    for (let trial = 0; trial < trials; trial++) {
+      const roles = Array.from({ length: roleCount }, (_, i) =>
+        H.random(dim, 10000 + trial * 101 + i));
+      const fillers = Array.from({ length: candidateCount }, (_, i) =>
+        H.random(dim, 50000 + trial * 1009 + i));
+      const chosen = Array.from({ length: roleCount }, (_, i) =>
+        pick(7000 + trial * 7919 + i * 997, candidateCount));
+      const record = H.bundle(roles.map((role, i) =>
+        H.bind(role, fillers[chosen[i]])));
+      const absentRole = H.random(dim, 900000 + trial * 31 + 7);
+      const absentProbe = H.unbind(record, absentRole);
+      absentRoleTopScores.push(Math.max(...fillers.map(candidate =>
+        H.similarity(absentProbe, candidate))));
+      for (let role = 0; role < roleCount; role++) {
+        const probe = H.unbind(record, roles[role]);
+        const scores = fillers.map(candidate => H.similarity(probe, candidate));
+        let best = 0;
+        for (let i = 1; i < scores.length; i++)
+          if (scores[i] > scores[best]) best = i;
+        hits += Number(best === chosen[role]);
+        trueScores.push(scores[chosen[role]]);
+        maxIncorrectScores.push(Math.max(...scores.filter((_, i) => i !== chosen[role])));
+      }
+    }
+    const mean = (xs: number[]) => xs.reduce((sum, x) => sum + x, 0) / xs.length;
+    const top1 = hits / (trials * roleCount);
+    const scoreGap = mean(trueScores) - mean(maxIncorrectScores);
+    // Empirical regression bands for this fixed seeded browser fixture, not
+    // a production similarity cutoff; positive and absent-role scores overlap.
+    expect(top1).toBeGreaterThanOrEqual(0.98);
+    expect(scoreGap).toBeGreaterThan(0.12);
+    expect(Math.max(...absentRoleTopScores)).toBeLessThan(0.14);
   });
   it("planning: diffusion anchors, MCTS, selectors, beta routing", () => {
     const scorer = new S.ChainScorer(6);
@@ -633,6 +714,38 @@ describe("pseudo_more_reasoning.rs pending", () => {
         "datalog: facts=parent(alice,bob)|parent(bob,carol)|parent(carol,dana); rules=ancestor(X,Y):-parent(X,Y)|ancestor(X,Y):-parent(X,Z),ancestor(Z,Y); query=ancestor(alice,Y)",
       ),
     ).toContain("Y=dana");
+    expect(
+      text(
+        "datalog: facts=parent(alice,bob)|parent(bob,carol)|parent(alice,bob)|parent(alice,dana); rules=ancestor(X,Y):-parent(X,Y)|ancestor(X,Y):-parent(X,Z),ancestor(Z,Y); query=ancestor(alice,Y); explain=true",
+      ),
+    ).toBe(
+      "Datalog proofs: Y=bob [premises=fact#1; counterfactual-flips=none]; Y=carol [premises=fact#1,fact#2; counterfactual-flips=fact#2]; Y=dana [premises=fact#4; counterfactual-flips=fact#4]",
+    );
+    const traceQuery =
+      "datalog: facts=parent(alice,bob)|parent(bob,carol); rules=ancestor(X,Y):-parent(X,Y)|ancestor(X,Y):-parent(X,Z),ancestor(Z,Y); query=ancestor(alice,Y)";
+    expect(text(traceQuery)).toBe("Datalog proofs: Y=bob; Y=carol");
+    expect(text(traceQuery + "; trace=true")).toBe(
+      "Datalog proofs: Y=bob [premises=fact#1; trace=rule#1 derives ancestor(alice,bob) -> fact#1 matches parent(alice,bob)]; Y=carol [premises=fact#1,fact#2; trace=rule#2 derives ancestor(alice,carol) -> fact#1 matches parent(alice,bob) -> rule#1 derives ancestor(bob,carol) -> fact#2 matches parent(bob,carol)]",
+    );
+    expect(
+      text(traceQuery + "; explain=true; trace=true"),
+    ).toContain("counterfactual-flips=fact#1; trace=rule#1 derives");
+    expect(S.answer(traceQuery + "; trace=maybe")).toBeNull();
+    const manyFacts = Array.from({ length: 50 }, (_, index) =>
+      `seed(v${index})`,
+    ).join("|");
+    const truncatedTrace = text(
+      `datalog: facts=${manyFacts}; rules=mid(X):-seed(X)|out(X):-mid(X); query=out(X); trace=true`,
+    );
+    expect(truncatedTrace).toContain("X=v0");
+    expect(truncatedTrace).toContain(
+      "trace-truncated=true (caps: 128 events / 4096 bytes)",
+    );
+    expect(
+      S.answer(
+        "datalog: facts=parent(alice,bob); rules=; query=parent(alice,carol)",
+      ),
+    ).toBeNull();
     expect(
       text("critical: durations=A:3,B:2,C:4,D:1; deps=A>B,A>C,B>D,C>D"),
     ).toContain("critical path length: 8");

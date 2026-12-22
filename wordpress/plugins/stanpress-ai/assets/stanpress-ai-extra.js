@@ -735,33 +735,147 @@ function pqFactLookup(input, question) {
   }
   return null;
 }
-function pqFindLine(input, prefix, suffix) {
-  var lines = input.split('\n');
-  for (var i = 0; i < lines.length; i++) {
-    var rest = pqAfterCi(lines[i].trim(), prefix);
-    if (rest == null) continue;
-    rest = pqBare(rest);
-    if (suffix) {
-      if (!rest.endsWith(suffix)) continue;
-      rest = rest.slice(0, -suffix.length);
-    }
-    rest = rest.trim();
-    if (rest) return rest;
-  }
-  return null;
+var PQ_DEEPQA_LIMITS = {
+  maxDepth: 3,
+  maxCandidates: 16,
+  maxSubquestions: 48,
+  maxProofPaths: 16,
+};
+function pqDeepQaNormalize(value) {
+  return String(value).trim().replace(/\s+/g, ' ').toLowerCase();
 }
-function pqMultiHop(input, question) {
+function pqStripSuffixCi(value, suffix) {
+  if (value.length < suffix.length) return null;
+  return value.slice(value.length - suffix.length).toLowerCase() === suffix.toLowerCase()
+    ? value.slice(0, -suffix.length) : null;
+}
+function pqDeepQaUniqueValues(input, prefix, suffix, maxCandidates) {
+  var lines = input.split('\n'), seen = Object.create(null), values = [];
+  for (var i = 0; i < lines.length; i++) {
+    var evidence = lines[i].trim(), rest = pqAfterCi(evidence, prefix);
+    if (rest == null) continue;
+    rest = pqBare(rest).trim();
+    if (suffix != null) {
+      var withoutSuffix = pqStripSuffixCi(rest, suffix);
+      if (withoutSuffix == null) continue;
+      rest = withoutSuffix.trim();
+    }
+    var key = pqDeepQaNormalize(rest);
+    if (!key || Object.prototype.hasOwnProperty.call(seen, key)) continue;
+    if (values.length >= maxCandidates) return { kind: 'limit' };
+    seen[key] = true;
+    values.push({ value: rest, line: i + 1, evidence: evidence });
+  }
+  return { kind: 'values', values: values };
+}
+function pqDeepQaSubquestion(input, question, maxCandidates) {
+  question = pqBare(question);
+  var rest = pqAfterCi(question, 'Which project does ');
+  if (rest != null) {
+    var person = pqStripSuffixCi(rest, ' lead');
+    if (person == null || !person.trim()) return { kind: 'none' };
+    return pqDeepQaUniqueValues(input, person.trim() + ' leads the ', ' project', maxCandidates);
+  }
+  rest = pqAfterCi(question, 'Who does the ');
+  if (rest != null) {
+    var project = pqStripSuffixCi(rest, ' project report to');
+    if (project == null || !project.trim()) return { kind: 'none' };
+    return pqDeepQaUniqueValues(input, 'The ' + project.trim() + ' project reports to ', null, maxCandidates);
+  }
+  rest = pqAfterCi(question, 'Which city is ');
+  if (rest != null) {
+    var manager = pqStripSuffixCi(rest, "'s office in");
+    if (manager == null || !manager.trim()) return { kind: 'none' };
+    return pqDeepQaUniqueValues(input, manager.trim() + "'s office is in ", null, maxCandidates);
+  }
+  return { kind: 'none' };
+}
+function pqDeepQaAsk(input, question, limits, state) {
+  if (state.used >= limits.maxSubquestions) return { kind: 'limit' };
+  state.used++;
+  return pqDeepQaSubquestion(input, question, limits.maxCandidates);
+}
+function pqDeepQaExcerpt(evidence) {
+  evidence = String(evidence);
+  return evidence.length > 120 ? evidence.slice(0, 120) + '…' : evidence;
+}
+function pqDeepQaWithLimits(input, question, overrides) {
+  var limits = {};
+  Object.keys(PQ_DEEPQA_LIMITS).forEach(function (key) {
+    var requested = overrides && overrides[key];
+    limits[key] = typeof requested === 'number' && isFinite(requested)
+      ? Math.max(0, Math.min(PQ_DEEPQA_LIMITS[key], Math.floor(requested)))
+      : PQ_DEEPQA_LIMITS[key];
+  });
   var rest = pqAfterCi(question, 'Which city is the project led by ');
-  if (rest == null) return null;
-  rest = pqBare(rest);
-  if (!rest.endsWith(' ultimately associated with')) return null;
-  var person = rest.slice(0, -' ultimately associated with'.length).trim();
-  if (!person) return null;
-  var project = pqFindLine(input, person + ' leads the ', ' project');
-  if (!project) return null;
-  var manager = pqFindLine(input, 'The ' + project + ' project reports to ', null);
-  if (!manager) return null;
-  return pqFindLine(input, manager + "'s office is in ", null);
+  if (rest == null) return { kind: 'none' };
+  var person = pqStripSuffixCi(pqBare(rest), ' ultimately associated with');
+  if (person == null || !person.trim()) return { kind: 'none' };
+  person = person.trim();
+  if (limits.maxDepth < 3 || limits.maxCandidates === 0 || limits.maxProofPaths === 0)
+    return { kind: 'limit' };
+
+  var state = { used: 0 };
+  var projects = pqDeepQaAsk(input, 'Which project does ' + person + ' lead?', limits, state);
+  if (projects.kind !== 'values') return projects;
+  var candidates = [], pathKeys = Object.create(null), pathCount = 0;
+  for (var p = 0; p < projects.values.length; p++) {
+    var project = projects.values[p];
+    var managers = pqDeepQaAsk(input, 'Who does the ' + project.value + ' project report to?', limits, state);
+    if (managers.kind === 'limit') return managers;
+    if (managers.kind !== 'values') continue;
+    for (var m = 0; m < managers.values.length; m++) {
+      var manager = managers.values[m];
+      var cities = pqDeepQaAsk(input, "Which city is " + manager.value + "'s office in?", limits, state);
+      if (cities.kind === 'limit') return cities;
+      if (cities.kind !== 'values') continue;
+      for (var c = 0; c < cities.values.length; c++) {
+        var city = cities.values[c];
+        var pathKey = JSON.stringify([
+          pqDeepQaNormalize(project.value),
+          pqDeepQaNormalize(manager.value),
+          pqDeepQaNormalize(city.value),
+        ]);
+        if (Object.prototype.hasOwnProperty.call(pathKeys, pathKey)) continue;
+        pathKeys[pathKey] = true;
+        pathCount++;
+        if (pathCount > limits.maxProofPaths) return { kind: 'limit' };
+        var path = { project: project, manager: manager, city: city };
+        var cityKey = pqDeepQaNormalize(city.value), candidate = null;
+        for (var a = 0; a < candidates.length; a++) {
+          if (pqDeepQaNormalize(candidates[a].answer) === cityKey) {
+            candidate = candidates[a]; break;
+          }
+        }
+        if (candidate) candidate.paths.push(path);
+        else candidates.push({ answer: city.value, paths: [path] });
+      }
+    }
+  }
+  if (!candidates.length) return { kind: 'none' };
+  var competing = candidates.length - 1;
+  candidates.forEach(function (candidate) {
+    candidate.score = 2 * candidate.paths.length - competing;
+  });
+  var bestScore = Math.max.apply(null, candidates.map(function (candidate) { return candidate.score; }));
+  var winners = candidates.filter(function (candidate) { return candidate.score === bestScore; });
+  if (winners.length !== 1) return { kind: 'none', reason: 'tie' };
+  var winner = winners[0];
+  var consistency = candidates.length === 1 ? 'consistent' : 'contested';
+  var proofs = winner.paths.map(function (path) {
+    return '#' + path.project.line + ' "' + pqDeepQaExcerpt(path.project.evidence) + '"' +
+      ' -> #' + path.manager.line + ' "' + pqDeepQaExcerpt(path.manager.evidence) + '"' +
+      ' -> #' + path.city.line + ' "' + pqDeepQaExcerpt(path.city.evidence) + '"';
+  }).join(' | ');
+  return {
+    kind: 'answer',
+    text: winner.answer + ' [DeepQA score=' + bestScore + '; support_paths=' + winner.paths.length +
+      '; consistency=' + consistency + '; proof=' + proofs + ']',
+  };
+}
+function pqMultiHop(input, question, overrides) {
+  var result = pqDeepQaWithLimits(input, question, overrides || null);
+  return result.kind === 'answer' ? result.text : null;
 }
 function pqTemporal(input, question) {
   var rest = pqAfterCi(question, 'What was ');
@@ -1458,7 +1572,7 @@ function structuredAnswer(input) {
   })[0];
   return allowed == null ? null : allowed;
 }
-function proceduralAnswer(input) {
+function proceduralAnswer(input, deepQaOverrides) {
   input = String(input == null ? '' : input);
   if (utf8Len(input) > 64 * 1024) return null;
   var structured = structuredAnswer(input);
@@ -1479,7 +1593,7 @@ function proceduralAnswer(input) {
   if (question == null) return null;
   if (question.startsWith('Do the records agree about ')) return pqContradiction(input, question);
   if (question.startsWith('What was ') && question.includes(' as of ')) return pqTemporal(input, question);
-  if (question.startsWith('Which city is the project led by ')) return pqMultiHop(input, question);
+  if (question.startsWith('Which city is the project led by ')) return pqMultiHop(input, question, deepQaOverrides);
   var fact = pqFactLookup(input, question);
   if (fact != null) return fact;
   if (input.includes('INSUFFICIENT_EVIDENCE')) return 'INSUFFICIENT_EVIDENCE';

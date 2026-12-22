@@ -6,7 +6,7 @@ import {
 } from '../lib/updates';
 import { openExternalUrl } from '../lib/externalLink';
 
-const CURRENT_VERSION = '0.1.8'; // bumped with each release; app_info is source in Tauri
+const CURRENT_VERSION = '0.1.9'; // bumped with each release; app_info is source in Tauri
 
 export function UpdatesPanel({ notify }: { notify: (k: 'success' | 'error' | 'info', m: string) => void }) {
   const [state, setState] = useState<UpdateState>({ kind: 'idle' });

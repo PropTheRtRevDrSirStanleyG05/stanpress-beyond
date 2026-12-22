@@ -189,10 +189,10 @@ describe("harness visitor identity", () => {
     expect(back.identity.memory).toBe("my memory");
   });
 
-  it("plugin 0.6.3 surfaces: PHP settings, harness Identity tab, disclosures", () => {
+  it("plugin 0.6.4 surfaces: PHP settings, harness Identity tab, disclosures", () => {
     const php = readFileSync(
       join(root, "wordpress/plugins/stanpress-ai/stanpress-ai.php"), "utf8");
-    expect(php).toContain("Version:           0.6.3");
+    expect(php).toContain("Version:           0.6.4");
     expect(php).toContain("'soul_md'");
     expect(php).toContain("identity_templates");
     expect(php).toContain("Import .md file");
@@ -201,7 +201,7 @@ describe("harness visitor identity", () => {
     expect(harness).toContain("'identity', 'Identity'");
     expect(harness).toContain("Reset to website default");
     expect(harness).toContain("Add to your MEMORY.md?");
-    expect(AI.version).toBe("0.6.3");
-    expect(H.version).toBe("0.6.3");
+    expect(AI.version).toBe("0.6.4");
+    expect(H.version).toBe("0.6.4");
   });
 });

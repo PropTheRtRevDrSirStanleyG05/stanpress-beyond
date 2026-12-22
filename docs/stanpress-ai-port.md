@@ -81,9 +81,9 @@ are replicated where noted.
 | Exact Bayes net enumeration | pseudo_bayes.rs | ported 2026-12-19 (exact + likelihood-weighting sampling) | reason |
 | CSP AC-3 + MRV | pseudo_csp.rs | ported 2026-12-19 | reason |
 | Congruence closure, STRIPS/CTL, CYK/DFA/Petri/RREF/flow/MSF | pseudo_equality/formal/foundations.rs | ported 2026-12-19 | symbolic |
-| HMM/MDP/knapsack/assignment/QM/Dijkstra/alignment/LP/hull/inside/segments/critical/Datalog | pseudo_more_reasoning.rs | ported 2026-12-19; exact integer segments + trace added 2026-12-21 | symbolic |
+| HMM/MDP/knapsack/assignment/QM/Dijkstra/alignment/LP/hull/inside/segments/critical/Datalog | pseudo_more_reasoning.rs | ported 2026-12-19; exact integer segments + explanation trace added 2026-12-21; Datalog premise support + single-fact counterfactual inspection added and tested; bounded Datalog trace added 2026-12-22 | symbolic |
 | SAT/WalkSAT/SMT/minimax/expert/SQL/music/chemistry | pseudo_more_symbolic.rs | ported 2026-12-19 | symbolic |
-| Sketches: Bloom, Count-Min, HyperLogLog, MinHash | pseudo_sweep_ml.rs | ported 2026-12-19 | reason |
+| Sketches: Bloom, Count-Min, HyperLogLog, MinHash | pseudo_sweep_ml.rs | ported 2026-12-19 | symbolic |
 | Classical ML classifiers/clustering/kernels/HMM/Kalman/bandits/optimizers/signal FFT | pseudo_sweep_ml.rs (45 mechanisms) | ported 2026-12-19 incl. answer() dispatcher | ml |
 | Anomaly/forecast/CF/language-id/LDA/kmeans/PCA/PPM | pseudo_more_ml.rs | ported 2026-12-19 | ml |
 | NLP sweep (stem/readability/POS/NER/NLI/…) | pseudo_sweep_nlp.rs | ported 2026-12-19 incl. dispatcher | ml |
@@ -91,6 +91,14 @@ are replicated where noted.
 | Multimodal-lite image/audio/table/chart | pseudo_multimodal.rs, pseudo_more_media.rs | ported 2026-12-19 incl. dispatcher + PNM/BMP decode (PNG/JPEG via browser decoder seam) | ml |
 | Entity/event graph with conflicts | entity_graph.rs | ported 2026-12-19 (KEIMGR1+CRC32) | ml |
 | Quantization calibration GPTQ/AWQ/LoRA-residual | calibration.rs | out of scope by design (seedification tooling) | — |
+
+## Datalog premise inspection and bounded trace
+
+`datalog: ...; explain=true` returns one smallest supplied-fact support found within the bounded proof results for each answer, then removes each base fact in turn and reruns the query. The `counterfactual-flips` field lists single-premise removals that make that answer unprovable; an alternate proof keeps it stable. Explanation mode is capped at 32 base facts and declines if a rerun exceeds the ordinary bounded search limits.
+
+`datalog: ...; trace=true` adds one selected successful backward-proof path per answer: numbered rule applications rendered as derived atoms, matched base facts, and premise support. Failed branches are omitted. Across the response, trace details are capped at 128 events and 4,096 event-text bytes; when another event would exceed either cap, the output appends `trace-truncated=true (caps: 128 events / 4096 bytes)` while preserving the proof results. Rust and browser regressions cover grounded transitive traces, unchanged default output, and explicit truncation; the browser suite also covers combining `explain` and `trace`.
+
+This is symbolic rule-proof provenance and an algorithm trace over caller-supplied facts and rules—not neural activation/circuit interpretability, an SAE, or evidence of real-world causality. A neural state-inspection lens and the recurrent latent-reasoning-core proposal remain unimplemented.
 
 ## Out of scope by design (Stanley, 2026-12-19)
 
@@ -224,3 +232,22 @@ learned-neural-activation or circuit interpretability. Tests cover Rust-vector
 classifications, point-segment degeneracy, exact large determinants, trace
 text, coordinate bounds, and strict field/value rejection. Scope remains only
 Chimera Layers + Pseudo-AI; Seed AI and GGUF are excluded.
+
+## HDC variable binding and retrieval controls (Stage 3)
+
+The client-side symbolic `HyperVec` now names unbinding explicitly (elementwise
+product is self-inverse) and resolves bundle ties using the first vector, like
+the Rust implementation. Multi-role tests cover orthogonal additions, distractor
+codebooks, and swapping two fillers between roles; the primitive binding is
+commutative, so role identity is tested only after bundling distinct pairs.
+
+The seeded browser fixture uses 512 Float32 dimensions, 8 bindings, 64
+candidates, and 16 trials (128 known-role queries). Before assertions were set,
+it measured 127/128 top-1 retrievals (99.22%), mean true score 0.27335 versus
+mean strongest incorrect score 0.10144, and absent-role top-score mean/maximum
+0.10693/0.12891. These browser vectors are Float32-backed, not a matched-byte
+comparison with the packed Rust benchmark. The test keeps only empirical
+regression bands for top-1 rate, mean score separation, and absent-role maximum;
+it does not promote this small fixture into a product similarity cutoff.
+Existing `AgentMemory` product thresholds remain unchanged. Scope remains the
+client-side Chimera Layers + Pseudo-AI port; Seed AI and GGUF are excluded.

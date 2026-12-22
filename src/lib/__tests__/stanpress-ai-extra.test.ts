@@ -168,6 +168,10 @@ describe("extra: corpus_semantics.rs", () => {
 });
 
 describe("extra: procedural_qa.rs", () => {
+  const multiHopQuestion =
+    "Which city is the project led by Emil ultimately associated with?";
+  const multiHopInput = (facts: string) => `${facts}\nQuestion: ${multiHopQuestion}`;
+
   it("fact lookup (Mina lavender)", () => {
     expect(X.proceduralAnswer(
       "Mina's favorite flower is lavender.\n" +
@@ -180,7 +184,81 @@ describe("extra: procedural_qa.rs", () => {
       "Tobias's office is in Fukuoka.",
       "Question: Which city is the project led by Emil ultimately associated with?",
     ].join("\n");
-    expect(X.proceduralAnswer(input)).toBe("Fukuoka");
+    expect(X.proceduralAnswer(input)).toBe(
+      'Fukuoka [DeepQA score=2; support_paths=1; consistency=consistent; proof=#1 "Emil leads the abacus project." -> #2 "The abacus project reports to Tobias." -> #3 "Tobias\'s office is in Fukuoka."]',
+    );
+  });
+  it("deduplicates duplicate premises and scores independent proof paths", () => {
+    const duplicate = multiHopInput([
+      "Emil leads the abacus project.",
+      "Emil leads the abacus project.",
+      "The abacus project reports to Tobias.",
+      "The abacus project reports to Tobias.",
+      "Tobias's office is in Fukuoka.",
+      "Tobias's office is in Fukuoka.",
+    ].join("\n"));
+    const duplicateAnswer = X.proceduralAnswer(duplicate) as string;
+    expect(duplicateAnswer).toContain("DeepQA score=2; support_paths=1");
+    expect(duplicateAnswer).toContain("consistency=consistent");
+
+    const supported = multiHopInput([
+      "Emil leads the abacus project.",
+      "Emil leads the compass project.",
+      "Emil leads the catalyst project.",
+      "The abacus project reports to Tobias.",
+      "The compass project reports to Mina.",
+      "The catalyst project reports to Ada.",
+      "Tobias's office is in Fukuoka.",
+      "Mina's office is in Fukuoka.",
+      "Ada's office is in Kyoto.",
+    ].join("\n"));
+    const supportedAnswer = X.proceduralAnswer(supported) as string;
+    expect(supportedAnswer).toMatch(/^Fukuoka \[DeepQA score=3; support_paths=2; consistency=contested;/);
+    expect(supportedAnswer).toContain("Emil leads the compass project.");
+  });
+  it("abstains on conflicting and tied candidates", () => {
+    const conflicting = multiHopInput([
+      "Emil leads the abacus project.",
+      "The abacus project reports to Tobias.",
+      "Tobias's office is in Fukuoka.",
+      "Tobias's office is in Kyoto.",
+    ].join("\n"));
+    expect(X.proceduralAnswer(conflicting)).toBeNull();
+
+    const tied = multiHopInput([
+      "Emil leads the abacus project.",
+      "Emil leads the compass project.",
+      "The abacus project reports to Tobias.",
+      "The compass project reports to Mina.",
+      "Tobias's office is in Fukuoka.",
+      "Mina's office is in Kyoto.",
+    ].join("\n"));
+    expect(X.proceduralAnswer(tied)).toBeNull();
+  });
+  it("abstains on unsupported forms and candidate, depth, or solver-call limits", () => {
+    expect(X.proceduralAnswer(
+      "Question: Which city is the project led by Emil ultimately connected with?",
+    )).toBeNull();
+
+    const twoProofs = multiHopInput([
+      "Emil leads the abacus project.",
+      "Emil leads the compass project.",
+      "The abacus project reports to Tobias.",
+      "The compass project reports to Mina.",
+      "Tobias's office is in Fukuoka.",
+      "Mina's office is in Fukuoka.",
+    ].join("\n"));
+    expect(X.proceduralAnswer(twoProofs)).toContain("support_paths=2");
+    expect(X.proceduralAnswer(twoProofs, { maxCandidates: 1 })).toBeNull();
+
+    const fullChain = multiHopInput([
+      "Emil leads the abacus project.",
+      "The abacus project reports to Tobias.",
+      "Tobias's office is in Fukuoka.",
+    ].join("\n"));
+    expect(X.proceduralAnswer(fullChain)).toContain("Fukuoka");
+    expect(X.proceduralAnswer(fullChain, { maxDepth: 2 })).toBeNull();
+    expect(X.proceduralAnswer(fullChain, { maxSubquestions: 1 })).toBeNull();
   });
   it("contradiction + temporal + insufficient evidence", () => {
     expect(X.proceduralAnswer([

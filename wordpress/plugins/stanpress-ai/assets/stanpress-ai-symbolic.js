@@ -1074,9 +1074,10 @@ class HyperVec{ /* bipolar HDC */
  static random(dim,seed){const r=rng(seed||1);
   return Float32Array.from({length:dim},()=>r.next()<0.5?-1:1);}
  static bind(a,b){return Float32Array.from(a,(v,i)=>v*b[i]);}
+ static unbind(bound,role){return HyperVec.bind(bound,role);}
  static bundle(vecs){const out=new Float32Array(vecs[0].length);
   vecs.forEach(v=>{for(let i=0;i<out.length;i++)out[i]+=v[i];});
-  return Float32Array.from(out,v=>v>=0?1:-1);}
+  return Float32Array.from(out,(v,i)=>v>0?1:v<0?-1:vecs[0][i]);}
  static permute(a,k){const n=a.length,out=new Float32Array(n);
   for(let i=0;i<n;i++)out[(i+(k||1))%n]=a[i];return out;}
  static similarity(a,b){return cosine(a,b);}
@@ -4231,61 +4232,137 @@ function criticalPathAnswer(payload){
   'critical-path',1);}
 function datalogAnswer(payload){
  const f=fields(payload);
- if(f.facts==null||f.rules==null||!f.query)return null;
+ if(String(payload).length>8192||f.facts==null||f.rules==null||!f.query)return null;
+ const isVar=s=>typeof s==='string'&&s[0]==='@';
+ const ident=s=>/^[A-Za-z0-9_-]{1,48}$/.test(s);
  const parseAtom=src=>{const m=String(src).trim()
-   .match(/^([A-Za-z_][A-Za-z0-9_]*)\(([^)]*)\)$/);
-  return m?{pred:m[1],args:m[2].split(',').map(s=>s.trim())}:null;};
- const facts=new Set();const factList=[];
- const addFact=atom=>{const key=atom.pred+'('+atom.args.join(',')+')';
-  if(facts.has(key))return false;facts.add(key);factList.push(atom);
-  return true;};
- if(f.facts.trim())for(const part of f.facts.split('|')){
-  const atom=parseAtom(part);if(!atom)return null;addFact(atom);}
+   .match(/^([A-Za-z0-9_-]+)\(([^()]*)\)$/);
+  if(!m||!ident(m[1]))return null;
+  const raw=m[2].trim(),args=raw?raw.split(',').map(s=>s.trim()):[];
+  if(args.length>8||args.some(a=>!ident(a)))return null;
+  return{pred:m[1],args:args.map(a=>/^[A-Z]/.test(a)?'@'+a:a)};};
+ const splitBody=src=>{const out=[];let depth=0,start=0;
+  for(let i=0;i<src.length;i++){const ch=src[i];
+   if(ch==='(')depth++;else if(ch===')'){depth--;if(depth<0)return null;}
+   else if(ch===','&&depth===0){const part=src.slice(start,i).trim();
+    if(!part)return null;out.push(part);start=i+1;}}
+  if(depth!==0)return null;const tail=src.slice(start).trim();
+  if(!tail)return null;out.push(tail);return out;};
+ const factParts=String(f.facts).trim()?String(f.facts).split('|'):[];
+ if(factParts.length>512)return null;
+ const facts=factParts.map((part,index)=>{const atom=parseAtom(part);
+  if(!atom||atom.args.some(isVar))return null;
+  return{...atom,index};});
+ if(facts.some(x=>!x))return null;
  const rules=[];
- if(f.rules.trim())for(const part of f.rules.split('|')){
+ if(String(f.rules).trim())for(const part of String(f.rules).split('|')){
   const i=part.indexOf(':-');if(i<0)return null;
-  const head=parseAtom(part.slice(0,i));
-  /* split body on top-level commas */
-  const bodySrc=part.slice(i+2);const body=[];let depth=0,cur='';
-  for(const ch of bodySrc){if(ch==='(')depth++;if(ch===')')depth--;
-   if(ch===','&&depth===0){body.push(cur);cur='';}else cur+=ch;}
-  if(cur)body.push(cur);
-  const bodyAtoms=body.map(parseAtom);
-  if(!head||bodyAtoms.some(a=>!a))return null;
-  rules.push({head,body:bodyAtoms});}
- const isVar=s=>/^[A-Z_]/.test(s);
- const unify=(atom,fact,env)=>{if(atom.pred!==fact.pred||
-   atom.args.length!==fact.args.length)return null;
-  const next={...env};
-  for(let i=0;i<atom.args.length;i++){
-   if(isVar(atom.args[i])){
-    if(atom.args[i] in next&&next[atom.args[i]]!==fact.args[i])return null;
-    next[atom.args[i]]=fact.args[i];}
-   else if(atom.args[i]!==fact.args[i])return null;}
-  return next;};
- for(let round=0;round<100;round++){let changed=false;
-  for(const rule of rules){
-   let envs=[{}];
-   for(const bodyAtom of rule.body){const nextEnvs=[];
-    for(const env of envs)for(const fact of factList){
-     const unified=unify(bodyAtom,fact,env);
-     if(unified)nextEnvs.push(unified);}
-    envs=nextEnvs;if(!envs.length)break;}
-   for(const env of envs){
-    const head={pred:rule.head.pred,
-     args:rule.head.args.map(a=>isVar(a)?env[a]:a)};
-    if(head.args.some(a=>a==null))continue;
-    if(addFact(head))changed=true;}}
-  if(!changed)break;}
+  const head=parseAtom(part.slice(0,i)),bodyParts=splitBody(part.slice(i+2));
+  if(!head||!bodyParts||bodyParts.length>32)return null;
+  const body=bodyParts.map(parseAtom);if(body.some(a=>!a))return null;
+  rules.push({head,body});}
+ if(rules.length>128||facts.length+rules.reduce((n,r)=>n+r.body.length+1,0)>1024)
+  return null;
  const query=parseAtom(f.query);if(!query)return null;
- const matches=factList.filter(fact=>unify(query,fact,{}));
- if(!matches.length)
-  return ans('not derivable: '+f.query,'datalog',1);
- const bindings=matches.map(fact=>{
-  const env=unify(query,fact,{});
-  const pairs=Object.entries(env).map(([k,v])=>k+'='+v);
-  return pairs.length?pairs.join(', '):fact.pred+'('+fact.args.join(',')+')';});
- return ans('derived: '+f.query+' with '+bindings.join('; '),'datalog',1);}
+ const explain=f.explain==null||f.explain==='false'?false:
+  f.explain==='true'?true:null;
+ const traceEnabled=f.trace==null||f.trace==='false'?false:
+  f.trace==='true'?true:null;
+ if(explain===null||traceEnabled===null||(explain&&facts.length>32))return null;
+ const applyTerm=(term,env)=>{let value=term;const seen=new Set();
+  while(isVar(value)&&Object.prototype.hasOwnProperty.call(env,value)){
+   if(seen.has(value))return null;seen.add(value);value=env[value];}
+  return value;};
+ const unifyTerm=(a,b,env)=>{a=applyTerm(a,env);b=applyTerm(b,env);
+  if(a==null||b==null)return false;
+  if(!isVar(a)&&!isVar(b))return a===b;
+  if(a===b)return true;
+  if(isVar(a))env[a]=b;else env[b]=a;return true;};
+ const unifyAtom=(a,b,env)=>a.pred===b.pred&&a.args.length===b.args.length&&
+  a.args.every((term,i)=>unifyTerm(term,b.args[i],env));
+ const applyAtom=(atom,env)=>{const args=atom.args.map(t=>applyTerm(t,env));
+  return args.some(a=>a==null)?null:{pred:atom.pred,args};};
+ const renderAtom=(atom,env)=>atom.pred+'('+atom.args.map(term=>{
+  const value=applyTerm(term,env);return isVar(value)?'?'+value.slice(1):value;
+ }).join(',')+')';
+ const solve=(activeFacts,captureTrace)=>{let budget=20000,serial=0,exceeded=false;
+  const results=[];
+  const visit=(goals,env,dependencies,trace,depth)=>{
+   if(exceeded)return;
+   if(budget===0||depth>32){exceeded=true;return;}budget--;
+   if(!goals.length){if(results.length>=50)exceeded=true;
+    else results.push({env:{...env},dependencies:new Set(dependencies),trace:trace.slice()});
+    return;}
+   const goal=applyAtom(goals[0],env);if(!goal){exceeded=true;return;}
+   const rest=goals.slice(1);
+   for(const fact of activeFacts){if(fact.pred!==goal.pred||
+    fact.args.length!==goal.args.length)continue;
+    const next={...env};if(unifyAtom(goal,fact,next)){
+     const used=new Set(dependencies);used.add(fact.index);
+     const nextTrace=captureTrace?trace.concat([{kind:'fact',index:fact.index,atom:fact}]):trace;
+     visit(rest,next,used,nextTrace,depth+1);if(exceeded)return;}}
+   for(let ruleIndex=0;ruleIndex<rules.length;ruleIndex++){
+    const rule=rules[ruleIndex];if(rule.head.pred!==goal.pred||
+      rule.head.args.length!==goal.args.length)continue;
+    const names=new Map(),fresh=atom=>({pred:atom.pred,args:atom.args.map(term=>{
+     if(!isVar(term))return term;
+     if(!names.has(term))names.set(term,'@D'+(++serial)+'_'+term.slice(1));
+     return names.get(term);})});
+    const head=fresh(rule.head),body=rule.body.map(fresh),next={...env};
+    if(!unifyAtom(goal,head,next))continue;
+    const nextTrace=captureTrace?
+     trace.concat([{kind:'rule',index:ruleIndex,atom:goal}]):trace;
+    visit(body.concat(rest),next,dependencies,nextTrace,depth+1);if(exceeded)return;}
+  };
+  visit([query],{},new Set(),[],0);return exceeded?null:results;};
+ const queryVars=[...new Set(query.args.filter(isVar))].sort();
+ const project=results=>{const answers=new Map();
+  for(const proof of results){let binding='proved';
+   if(queryVars.length){const pairs=[];let complete=true;
+    for(const token of queryVars){const value=applyTerm(token,proof.env);
+     if(value==null||isVar(value)){complete=false;break;}
+     pairs.push(token.slice(1)+'='+value);}
+    if(!complete)continue;binding=pairs.join(', ');}
+   const support=proof.dependencies,old=answers.get(binding);
+   const a=[...support].sort((x,y)=>x-y),b=old?[...old.support].sort((x,y)=>x-y):[];
+   let better=!old||a.length<b.length;
+   if(old&&a.length===b.length){for(let i=0;i<a.length;i++){
+    if(a[i]!==b[i]){better=a[i]<b[i];break;}}}
+   if(better)answers.set(binding,{support:new Set(support),trace:proof.trace.map(event=>
+    (event.kind==='fact'?'fact#':'rule#')+(event.index+1)+
+    (event.kind==='fact'?' matches ':' derives ')+renderAtom(event.atom,proof.env))});}
+  return answers;};
+ const proofs=solve(facts,traceEnabled);if(!proofs)return null;
+ const answers=project(proofs);if(!answers.size)return null;
+ const flips=new Map();
+ if(explain)for(const removed of facts){const counterfactual=solve(
+   facts.filter(fact=>fact.index!==removed.index),false);
+  if(!counterfactual)return null;const remaining=project(counterfactual);
+  for(const binding of answers.keys())if(!remaining.has(binding)){
+   if(!flips.has(binding))flips.set(binding,new Set());
+   flips.get(binding).add(removed.index);}}
+ let traceEventCount=0,traceByteCount=0,traceTruncated=false;
+ const rendered=[...answers.entries()].sort((a,b)=>a[0].localeCompare(b[0]))
+  .map(([binding,evidence])=>{const details=[];
+   if(explain||traceEnabled){const premises=[...evidence.support].sort((a,b)=>a-b)
+    .map(i=>'fact#'+(i+1)).join(',');
+    if(explain){const essential=[...(flips.get(binding)||[])].sort((a,b)=>a-b)
+      .map(i=>'fact#'+(i+1)).join(',');
+     details.push('premises='+premises+'; counterfactual-flips='+(essential||'none'));}
+    else details.push('premises='+premises);}
+   if(traceEnabled){const events=[];
+    for(const event of evidence.trace){const separatorBytes=events.length?4:0;
+     if(traceEventCount>=128||traceByteCount+separatorBytes+event.length>4096){
+      traceTruncated=true;break;}
+     traceByteCount+=separatorBytes+event.length;traceEventCount++;
+     events.push(event);}
+    const traceText=!events.length&&traceTruncated?'truncated':
+     events.length?events.join(' -> '):'none';
+    details.push('trace='+traceText);}
+   return details.length?binding+' ['+details.join('; ')+']':binding;});
+ let output='Datalog proofs: '+rendered.join('; ');
+ if(traceTruncated)output+='; trace-truncated=true (caps: 128 events / 4096 bytes)';
+ return ans(output,'backward-datalog',0.99);}
 
 /* ================= pseudo_more_symbolic.rs ================= */
 /* SAT via DPLL over Tseitin CNF; WalkSAT local search; SMT difference logic. */

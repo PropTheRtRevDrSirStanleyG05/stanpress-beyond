@@ -1,10 +1,10 @@
-# StanPress Beyond — release checklist (v0.1.0 published 2026-12-20; v0.1.1 published 2026-12-20; v0.1.2 published 2026-12-20; v0.1.3 published 2026-12-20; v0.1.4 published 2026-12-20; v0.1.5 published 2026-12-20; v0.1.6 published 2026-12-20; v0.1.7 published 2026-12-20; v0.1.8 prepared for review only)
+# StanPress Beyond — release checklist (v0.1.0 published 2026-12-20; v0.1.1 published 2026-12-20; v0.1.2 published 2026-12-20; v0.1.3 published 2026-12-20; v0.1.4 published 2026-12-20; v0.1.5 published 2026-12-20; v0.1.6 published 2026-12-20; v0.1.7 published 2026-12-20; v0.1.8 prepared for review only; v0.1.9 prepared for review only)
 
 Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import/export done. Release artifacts run #7 SUCCESS (all four: .EXE/.APK/.Deb/AppImage). Android keystore secrets set 2026-12-19; run #8 (50550184637) desktop/bundle SUCCESS, Android Build APK FAILED: injected signing block used java.util.Properties()/java.io.FileInputStream, unresolved in Kotlin DSL (`java` = JavaPluginExtension). Fixed in scripts/patch-android-signing.py (import + Properties().apply/inputStream, self-repairing, simulation-validated); run #9/#10 still failed (PKCS12 key password must equal store password); fixed, and run #11 (50564597131, a4fcc80) SUCCESS all jobs with signed release APK (android-apk 149,479,888 B, no debug warning) + .EXE/.Deb/AppImage. **Stanley gave the go-ahead and v0.1.0 was tagged/released 2026-12-20 (see verified assets below).**
 
 ## Version proposal
-- App: **0.1.8** (consistent: package.json, package-lock, tauri.conf.json, Cargo.toml/lock, core VERSION, UpdatesPanel; Android versionName 0.1.8 / versionCode 1008 using the existing Tauri version-code scheme). Plugin Orion-Synthexis: 0.6.3.
-- v0.1.8 notes: docs/release-notes-v0.1.8.md. Review packages: Windows .EXE, Android .APK, Linux .Deb and AppImage, plus orion-synthexis-0.6.3.zip.
+- App: **0.1.9** (consistent: package.json, package-lock, tauri.conf.json, Cargo.toml/lock, core VERSION, UpdatesPanel; Android versionName 0.1.9 / versionCode 1009 using the existing Tauri version-code scheme). Plugin Orion-Synthexis: **0.6.4**.
+- v0.1.9 notes: docs/release-notes-v0.1.9.md. Review packages: Windows .EXE, Android .APK, Linux .Deb and AppImage, plus orion-synthexis-0.6.4.zip.
 - Review only: manual workflow artifacts are being prepared; do not create a tag or publish a release as part of this pass.
 
 ## Changelog draft (v0.1.0)
