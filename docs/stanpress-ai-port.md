@@ -9,6 +9,10 @@ tests), **partial** (subset ported), **out of scope by design** (Stanley 2026-12
 NOT being added — only Chimera Layers + Pseudo-AI Tier, client-side,
 for free GitHub Pages / Cloudflare Pages ToS support).
 
+### Benchmark scope
+
+The 46-suite scores in the [Synthexis Pseudo-AI report](https://github.com/PropTheRtRevDrSirStanleyG05/synthexis-keimkern-studio/blob/main/docs/benchmarks/pseudo-benchmarks-2026-12-23.md) apply to the tested Synthexis Rust source and its stated configuration only. They are not measurements of this browser plugin and must not be transferred to StanPress as answer-quality, speed, or parity claims. The StanPress plugin needs its own matched browser evaluation before product-level benchmark scores can be stated.
+
 Parity notes: Rust brain/Chimera math is `f32`; JS uses Float32Array +
 `Math.fround` at storage points (tests use Rust tolerances 1e-3–5e-3).
 `u64` hashes/RNG use BigInt masking. Rust `max_by` last-max tie-breaks
