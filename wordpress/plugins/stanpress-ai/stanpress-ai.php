@@ -3,7 +3,7 @@
  * Plugin Name:       Orion-Synthexis by STANBEYOND
  * Plugin URI:        https://github.com/PropTheRtRevDrSirStanleyG05/stanpress-beyond
  * Description:       Orion-Synthexis, optional client-side Chimera+Pseudo-AI for static sites: the whole website becomes its knowledge pack, plus an optional Knowledge Pack folder. Adds a full client-side coding harness page (ai-chat.html: three-layer Knowledge Packs, virtual workspace, sandboxed verifier, learned skills), a tiny per-page chat box (summarize/ask), and editor autocorrect/autofill/suggestions. No server, no API keys — everything runs in the visitor's browser.
- * Version:           0.6.5
+ * Version:           0.6.6
  * Author:            Stanley Garland (STANBEYOND)
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -37,7 +37,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'STANPRESS_AI_VERSION', '0.6.5' );
+define( 'STANPRESS_AI_VERSION', '0.6.6' );
 define( 'STANPRESS_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'STANPRESS_AI_URL', plugin_dir_url( __FILE__ ) );
 /** Devs drop extra knowledge files here (md/txt/json/html). */
@@ -64,6 +64,8 @@ class StanPress_AI {
 			'escalation_url' => '', // Owner-configured endpoint URL only; keys never stored/exported.
 			'proof_trace_enabled' => true, // Proof-carrying answer traces.
 			'code_verification_enabled' => true, // Sandboxed code verification loop.
+			'code_verify_enabled' => true, // Phase-2 verify modules (12 mechanisms + 18 language adapters, lazy).
+			'code_verify_max_ms' => 5000, // Phase-2 verification time budget per code answer.
 			'multihop_enabled' => true, // Multi-hop hybrid retrieval.
 			'skill_library_enabled' => true, // Verified skill library / macros.
 			'frontier_training_enabled' => true, // Frontier-gap round (2026-12-25).
@@ -80,6 +82,16 @@ class StanPress_AI {
 			'chimera_weight_editor_enabled' => true, // Chimera Memory Layer weight programming (per-branch budgets).
 			'chimera_weight_branch_budget' => 0.35, // Per-branch delta norm cap.
 			'chimera_weight_max_coordinates_per_branch' => 512,
+			'failure_curriculum_enabled' => true, // Additions round (2026-12-26).
+			'self_consistency_enabled' => true, // Additions round (2026-12-26).
+			'citation_verifier_enabled' => true, // Additions round (2026-12-26).
+			'golden_regression_enabled' => true, // Additions round (2026-12-26).
+			'red_team_enabled' => true, // Additions round (2026-12-26).
+			'proof_checker_enabled' => true, // Additions round (2026-12-26).
+			'provenance_manifest_enabled' => true, // Additions round (2026-12-26).
+			'diagnostics_enabled' => true, // Additions round (2026-12-26).
+			'multilingual_enabled' => true, // Additions round (2026-12-26).
+			'accessibility_enabled' => true, // Additions round (2026-12-26).
 			'site_name'     => '',
 			'persona_name'  => 'Orion-Synthexis',
 			'persona_voice' => '',
@@ -90,9 +102,77 @@ class StanPress_AI {
 		);
 	}
 
+	/** Coerce a setting that may be bool, 0/1, or 'false'/'0' string
+	 * (restored/hand-edited options): 'false'/'0'/0 are OFF, never
+	 * truthy-on. Unrecognized values fall back to the default. */
+	public static function coerce_bool( $value, $fallback ) {
+		if ( null === $value ) {
+			return $fallback;
+		}
+		if ( is_bool( $value ) ) {
+			return $value;
+		}
+		if ( is_numeric( $value ) ) {
+			return 0.0 != (float) $value; // phpcs:ignore -- numeric compare.
+		}
+		if ( is_string( $value ) ) {
+			$v = strtolower( trim( $value ) );
+			if ( in_array( $v, array( 'false', '0', 'no', 'off', '' ), true ) ) {
+				return false;
+			}
+			if ( in_array( $v, array( 'true', '1', 'yes', 'on' ), true ) ) {
+				return true;
+			}
+		}
+		return $fallback;
+	}
+
+	/** Numeric setting with is_numeric guard: arrays/objects from a
+	 * restored profile can never TypeError intval()/floatval(). */
+	public static function coerce_number( $value, $fallback, $min, $max, $integer = false ) {
+		$n = is_numeric( $value ) ? (float) $value : (float) $fallback;
+		$n = max( (float) $min, min( (float) $max, $n ) );
+		return $integer ? (int) $n : $n;
+	}
+
+	/** Escalation URL: http(s) only; javascript:/data: rejected. */
+	public static function sanitize_escalation_url( $value ) {
+		if ( ! is_string( $value ) || '' === trim( $value ) ) {
+			return '';
+		}
+		$scheme = strtolower( (string) wp_parse_url( trim( $value ), PHP_URL_SCHEME ) );
+		if ( ! in_array( $scheme, array( 'http', 'https' ), true ) ) {
+			return '';
+		}
+		return esc_url_raw( trim( $value ), array( 'http', 'https' ) );
+	}
+
 	public static function settings() {
 		$saved = get_option( self::OPTION, array() );
-		return array_merge( self::defaults(), is_array( $saved ) ? $saved : array() );
+		$s     = array_merge( self::defaults(), is_array( $saved ) ? $saved : array() );
+		// Normalize on read too, so a restored/hand-edited option with
+		// 'false' strings or array numerics behaves identically to a
+		// Plugins-screen save.
+		foreach ( self::defaults() as $key => $default ) {
+			if ( is_bool( $default ) ) {
+				$s[ $key ] = self::coerce_bool( $s[ $key ] ?? null, $default );
+			}
+		}
+		$s['code_verify_max_ms']            = self::coerce_number( $s['code_verify_max_ms'] ?? null, 5000, 100, 60000, true );
+		$s['weight_editor_max_evaluations'] = self::coerce_number( $s['weight_editor_max_evaluations'] ?? null, 240, 1, 5000, true );
+		$s['weight_editor_max_ms']          = self::coerce_number( $s['weight_editor_max_ms'] ?? null, 8000, 100, 120000, true );
+		$s['weight_editor_max_delta']       = self::coerce_number( $s['weight_editor_max_delta'] ?? null, 1.0, 0.01, 10.0 );
+		$s['chimera_weight_branch_budget']  = self::coerce_number( $s['chimera_weight_branch_budget'] ?? null, 0.35, 0.01, 10.0 );
+		$s['chimera_weight_max_coordinates_per_branch'] = self::coerce_number( $s['chimera_weight_max_coordinates_per_branch'] ?? null, 512, 1, 8192, true );
+		$s['escalation_url'] = self::sanitize_escalation_url( $s['escalation_url'] ?? '' );
+		foreach ( array( 'site_name', 'persona_name', 'persona_voice', 'soul_md', 'memory_md', 'personality_md', 'chimera_mode', 'reasoning_preset' ) as $key ) {
+			if ( ! is_string( $s[ $key ] ?? null ) ) {
+				$s[ $key ] = is_numeric( $s[ $key ] ?? null ) ? (string) $s[ $key ] : '';
+			}
+		}
+		$s['site_name'] = function_exists( 'mb_substr' )
+			? mb_substr( $s['site_name'], 0, 200 ) : substr( $s['site_name'], 0, 200 );
+		return $s;
 	}
 
 	public static function activate() {
@@ -112,6 +192,10 @@ class StanPress_AI {
 		add_filter( 'language_attributes', array( __CLASS__, 'html_attributes' ) );
 		add_action( 'enqueue_block_editor_assets', array( __CLASS__, 'enqueue_editor' ) );
 		add_action( 'rest_api_init', array( __CLASS__, 'register_rest' ) );
+		// Knowledge-index transient invalidation.
+		add_action( 'save_post', array( __CLASS__, 'flush_index_cache' ) );
+		add_action( 'deleted_post', array( __CLASS__, 'flush_index_cache' ) );
+		add_action( 'update_option_' . self::OPTION, array( __CLASS__, 'flush_index_cache' ) );
 		// Static export integration: host reads this via stanpress/v1
 		// site-profile additions when the plugin is active.
 		add_filter( 'stanpress_site_profile', array( __CLASS__, 'site_profile' ) );
@@ -151,56 +235,87 @@ class StanPress_AI {
 
 	public static function sanitize_settings( $input ) {
 		$input = is_array( $input ) ? $input : array();
-		$name  = isset( $input['persona_name'] )
-			? sanitize_text_field( $input['persona_name'] ) : '';
-		$voice = isset( $input['persona_voice'] )
-			? sanitize_textarea_field( $input['persona_voice'] ) : '';
+		$text  = static function ( $value ) {
+			return is_string( $value ) ? $value
+				: ( is_numeric( $value ) ? (string) $value : '' );
+		};
+		$name  = sanitize_text_field( $text( $input['persona_name'] ?? '' ) );
+		$voice = sanitize_textarea_field( $text( $input['persona_voice'] ?? '' ) );
+		$site  = sanitize_text_field( $text( $input['site_name'] ?? '' ) );
 		// Cap lengths (JS re-sanitizes identically); empty name = default.
-		$name  = function_exists( 'mb_substr' ) ? mb_substr( $name, 0, 80 ) : substr( $name, 0, 80 );
-		$voice = function_exists( 'mb_substr' ) ? mb_substr( $voice, 0, 500 ) : substr( $voice, 0, 500 );
-		$chimera_mode = isset( $input['chimera_mode'] )
-			? strtolower( sanitize_text_field( $input['chimera_mode'] ) ) : 'mal';
+		$cap   = static function ( $value, $max ) {
+			return function_exists( 'mb_substr' )
+				? mb_substr( $value, 0, $max ) : substr( $value, 0, $max );
+		};
+		$name  = $cap( $name, 80 );
+		$voice = $cap( $voice, 500 );
+		$site  = $cap( $site, 200 );
+		$chimera_mode = strtolower( sanitize_text_field( $text( $input['chimera_mode'] ?? 'mal' ) ) );
 		if ( ! in_array( $chimera_mode, array( 'mal', 'mac', 'mag' ), true ) ) {
 			$chimera_mode = 'mal';
 		}
-		$reasoning_preset = isset( $input['reasoning_preset'] )
-			? strtolower( sanitize_text_field( $input['reasoning_preset'] ) ) : '1b';
+		$reasoning_preset = strtolower( sanitize_text_field( $text( $input['reasoning_preset'] ?? '1b' ) ) );
 		if ( ! in_array( $reasoning_preset, array( 'off', '1b', '4b', '9b' ), true ) ) {
 			$reasoning_preset = '1b';
 		}
+		// Checkbox semantics: the form posts a hidden 0 before every
+		// checkbox, so an unchecked box arrives as explicit '0' and
+		// stays OFF. Feature toggles absent from a partial/programmatic
+		// save keep their default ON; master/chat/widget/editor and
+		// escalation absent means OFF (form always sends them).
+		$feature = static function ( $key ) use ( $input ) {
+			return array_key_exists( $key, $input )
+				? self::coerce_bool( $input[ $key ], true ) : true;
+		};
+		$master  = static function ( $key ) use ( $input ) {
+			return array_key_exists( $key, $input )
+				? self::coerce_bool( $input[ $key ], false ) : false;
+		};
 		return array(
-			'enabled'       => ! empty( $input['enabled'] ),
-			'chimera_enabled' => ! isset( $input['chimera_enabled'] ) || ! empty( $input['chimera_enabled'] ),
+			'enabled'       => $master( 'enabled' ),
+			'chimera_enabled' => $feature( 'chimera_enabled' ),
 			'chimera_mode'  => $chimera_mode,
-			'jepa_enabled'  => ! isset( $input['jepa_enabled'] ) || ! empty( $input['jepa_enabled'] ),
-			'calculator_grounding_enabled' => ! isset( $input['calculator_grounding_enabled'] ) || ! empty( $input['calculator_grounding_enabled'] ),
+			'jepa_enabled'  => $feature( 'jepa_enabled' ),
+			'calculator_grounding_enabled' => $feature( 'calculator_grounding_enabled' ),
 			'reasoning_preset' => $reasoning_preset,
-			'sleep_consolidation_enabled' => ! isset( $input['sleep_consolidation_enabled'] ) || ! empty( $input['sleep_consolidation_enabled'] ),
-			'uncertainty_router_enabled' => ! isset( $input['uncertainty_router_enabled'] ) || ! empty( $input['uncertainty_router_enabled'] ),
-			'escalation_enabled' => ! empty( $input['escalation_enabled'] ),
-			'escalation_url' => isset( $input['escalation_url'] ) ? esc_url_raw( $input['escalation_url'] ) : '',
-			'proof_trace_enabled' => ! isset( $input['proof_trace_enabled'] ) || ! empty( $input['proof_trace_enabled'] ),
-			'code_verification_enabled' => ! isset( $input['code_verification_enabled'] ) || ! empty( $input['code_verification_enabled'] ),
-			'multihop_enabled' => ! isset( $input['multihop_enabled'] ) || ! empty( $input['multihop_enabled'] ),
-			'skill_library_enabled' => ! isset( $input['skill_library_enabled'] ) || ! empty( $input['skill_library_enabled'] ),
-			'multimodal_enabled' => ! isset( $input['multimodal_enabled'] ) || ! empty( $input['multimodal_enabled'] ),
-			'weight_editor_enabled' => ! isset( $input['weight_editor_enabled'] ) || ! empty( $input['weight_editor_enabled'] ),
-			'weight_editor_max_evaluations' => max( 1, min( 5000, intval( $input['weight_editor_max_evaluations'] ?? 240 ) ) ),
-			'weight_editor_max_ms' => max( 100, min( 120000, intval( $input['weight_editor_max_ms'] ?? 8000 ) ) ),
-			'weight_editor_max_delta' => max( 0.01, min( 10.0, floatval( $input['weight_editor_max_delta'] ?? 1.0 ) ) ),
-			'chimera_weight_editor_enabled' => ! isset( $input['chimera_weight_editor_enabled'] ) || ! empty( $input['chimera_weight_editor_enabled'] ),
-			'chimera_weight_branch_budget' => max( 0.01, min( 10.0, floatval( $input['chimera_weight_branch_budget'] ?? 0.35 ) ) ),
-			'chimera_weight_max_coordinates_per_branch' => max( 1, min( 8192, intval( $input['chimera_weight_max_coordinates_per_branch'] ?? 512 ) ) ),
-			'repo_coding_enabled' => ! isset( $input['repo_coding_enabled'] ) || ! empty( $input['repo_coding_enabled'] ),
-			'hierarchical_memory_enabled' => ! isset( $input['hierarchical_memory_enabled'] ) || ! empty( $input['hierarchical_memory_enabled'] ),
-			'knowledge_coverage_enabled' => ! isset( $input['knowledge_coverage_enabled'] ) || ! empty( $input['knowledge_coverage_enabled'] ),
-			'error_taxonomy_enabled' => ! isset( $input['error_taxonomy_enabled'] ) || ! empty( $input['error_taxonomy_enabled'] ),
-			'webgpu_enabled' => ! isset( $input['webgpu_enabled'] ) || ! empty( $input['webgpu_enabled'] ),
-			'frontier_training_enabled' => ! isset( $input['frontier_training_enabled'] ) || ! empty( $input['frontier_training_enabled'] ),
-			'chat_page'     => ! empty( $input['chat_page'] ),
-			'widget'        => ! empty( $input['widget'] ),
-			'editor'        => ! empty( $input['editor'] ),
-			'site_name'     => isset( $input['site_name'] ) ? sanitize_text_field( $input['site_name'] ) : '',
+			'sleep_consolidation_enabled' => $feature( 'sleep_consolidation_enabled' ),
+			'uncertainty_router_enabled' => $feature( 'uncertainty_router_enabled' ),
+			'escalation_enabled' => $master( 'escalation_enabled' ),
+			'escalation_url' => self::sanitize_escalation_url( $input['escalation_url'] ?? '' ),
+			'proof_trace_enabled' => $feature( 'proof_trace_enabled' ),
+			'code_verification_enabled' => $feature( 'code_verification_enabled' ),
+			'code_verify_enabled' => $feature( 'code_verify_enabled' ),
+			'code_verify_max_ms' => self::coerce_number( $input['code_verify_max_ms'] ?? null, 5000, 100, 60000, true ),
+			'multihop_enabled' => $feature( 'multihop_enabled' ),
+			'skill_library_enabled' => $feature( 'skill_library_enabled' ),
+			'multimodal_enabled' => $feature( 'multimodal_enabled' ),
+			'weight_editor_enabled' => $feature( 'weight_editor_enabled' ),
+			'weight_editor_max_evaluations' => self::coerce_number( $input['weight_editor_max_evaluations'] ?? null, 240, 1, 5000, true ),
+			'weight_editor_max_ms' => self::coerce_number( $input['weight_editor_max_ms'] ?? null, 8000, 100, 120000, true ),
+			'weight_editor_max_delta' => self::coerce_number( $input['weight_editor_max_delta'] ?? null, 1.0, 0.01, 10.0 ),
+			'chimera_weight_editor_enabled' => $feature( 'chimera_weight_editor_enabled' ),
+			'chimera_weight_branch_budget' => self::coerce_number( $input['chimera_weight_branch_budget'] ?? null, 0.35, 0.01, 10.0 ),
+			'chimera_weight_max_coordinates_per_branch' => self::coerce_number( $input['chimera_weight_max_coordinates_per_branch'] ?? null, 512, 1, 8192, true ),
+			'repo_coding_enabled' => $feature( 'repo_coding_enabled' ),
+			'hierarchical_memory_enabled' => $feature( 'hierarchical_memory_enabled' ),
+			'knowledge_coverage_enabled' => $feature( 'knowledge_coverage_enabled' ),
+			'error_taxonomy_enabled' => $feature( 'error_taxonomy_enabled' ),
+			'webgpu_enabled' => $feature( 'webgpu_enabled' ),
+			'frontier_training_enabled' => $feature( 'frontier_training_enabled' ),
+			'failure_curriculum_enabled' => $feature( 'failure_curriculum_enabled' ),
+			'self_consistency_enabled' => $feature( 'self_consistency_enabled' ),
+			'citation_verifier_enabled' => $feature( 'citation_verifier_enabled' ),
+			'golden_regression_enabled' => $feature( 'golden_regression_enabled' ),
+			'red_team_enabled' => $feature( 'red_team_enabled' ),
+			'proof_checker_enabled' => $feature( 'proof_checker_enabled' ),
+			'provenance_manifest_enabled' => $feature( 'provenance_manifest_enabled' ),
+			'diagnostics_enabled' => $feature( 'diagnostics_enabled' ),
+			'multilingual_enabled' => $feature( 'multilingual_enabled' ),
+			'accessibility_enabled' => $feature( 'accessibility_enabled' ),
+			'chat_page'     => $master( 'chat_page' ),
+			'widget'        => $master( 'widget' ),
+			'editor'        => $master( 'editor' ),
+			'site_name'     => $site,
 			'persona_name'  => ( '' !== trim( $name ) && 'StanPress AI' !== trim( $name ) ) ? trim( $name ) : 'Orion-Synthexis',
 			'persona_voice' => trim( preg_replace( '/\s+/', ' ', $voice ) ),
 			'soul_md'        => self::sanitize_identity( $input['soul_md'] ?? '' ),
@@ -271,8 +386,10 @@ class StanPress_AI {
 				foreach ( array( $file, strtolower( $file ) ) as $name ) {
 					$path = STANPRESS_AI_PACK_DIR . '/' . $name;
 					if ( is_file( $path ) ) {
+						// Size cap: identity is capped at 20k chars;
+						// never read an unbounded file into memory.
 						$value = self::sanitize_identity(
-							(string) file_get_contents( $path ) // phpcs:ignore -- local dev file.
+							(string) file_get_contents( $path, false, null, 0, 65536 ) // phpcs:ignore -- local dev file.
 						);
 						break;
 					}
@@ -311,37 +428,55 @@ class StanPress_AI {
 	 * persona strings inert inside the <script> element (no tag,
 	 * quote, or ampersand breakout); JS renders them as text only.
 	 */
-	public static function inline_config( $handle ) {
+	public static function config_array() {
 		$config           = self::persona();
 		$config['identity'] = self::identity();
 		$settings         = self::settings();
-		$config['chimeraEnabled'] = ! empty( $settings['chimera_enabled'] );
+		$config['chimeraEnabled'] = self::coerce_bool( $settings['chimera_enabled'] ?? null, true );
 		$config['chimeraMode']    = $settings['chimera_mode'];
-		$config['jepaEnabled']    = ! empty( $settings['jepa_enabled'] );
-		$config['calculatorGroundingEnabled'] = ! empty( $settings['calculator_grounding_enabled'] );
+		$config['jepaEnabled']    = self::coerce_bool( $settings['jepa_enabled'] ?? null, true );
+		$config['calculatorGroundingEnabled'] = self::coerce_bool( $settings['calculator_grounding_enabled'] ?? null, true );
 		$config['reasoningPreset'] = $settings['reasoning_preset'];
-		$config['sleepConsolidationEnabled'] = ! empty( $settings['sleep_consolidation_enabled'] );
-		$config['uncertaintyRouterEnabled'] = ! empty( $settings['uncertainty_router_enabled'] );
-		$config['escalationEnabled'] = ! empty( $settings['escalation_enabled'] );
-		$config['escalationUrl'] = $settings['escalation_url'];
-		$config['proofTraceEnabled'] = ! empty( $settings['proof_trace_enabled'] );
-		$config['codeVerificationEnabled'] = ! empty( $settings['code_verification_enabled'] );
-		$config['multihopEnabled'] = ! empty( $settings['multihop_enabled'] );
-		$config['skillLibraryEnabled'] = ! empty( $settings['skill_library_enabled'] );
-		$config['multimodalEnabled'] = ! empty( $settings['multimodal_enabled'] );
-		$config['weightEditorEnabled'] = ! empty( $settings['weight_editor_enabled'] );
-		$config['weightEditorMaxEvaluations'] = intval( $settings['weight_editor_max_evaluations'] ?? 240 );
-		$config['weightEditorMaxMs'] = intval( $settings['weight_editor_max_ms'] ?? 8000 );
-		$config['weightEditorMaxDelta'] = floatval( $settings['weight_editor_max_delta'] ?? 1.0 );
-		$config['chimeraWeightEditorEnabled'] = ! empty( $settings['chimera_weight_editor_enabled'] );
-		$config['chimeraWeightBranchBudget'] = floatval( $settings['chimera_weight_branch_budget'] ?? 0.35 );
-		$config['chimeraWeightMaxCoordinatesPerBranch'] = intval( $settings['chimera_weight_max_coordinates_per_branch'] ?? 512 );
-		$config['repoCodingEnabled'] = ! empty( $settings['repo_coding_enabled'] );
-		$config['hierarchicalMemoryEnabled'] = ! empty( $settings['hierarchical_memory_enabled'] );
-		$config['knowledgeCoverageEnabled'] = ! empty( $settings['knowledge_coverage_enabled'] );
-		$config['errorTaxonomyEnabled'] = ! empty( $settings['error_taxonomy_enabled'] );
-		$config['webgpuEnabled'] = ! empty( $settings['webgpu_enabled'] );
-		$config['frontierTrainingEnabled'] = ! empty( $settings['frontier_training_enabled'] );
+		$config['sleepConsolidationEnabled'] = self::coerce_bool( $settings['sleep_consolidation_enabled'] ?? null, true );
+		$config['uncertaintyRouterEnabled'] = self::coerce_bool( $settings['uncertainty_router_enabled'] ?? null, true );
+		$config['escalationEnabled'] = self::coerce_bool( $settings['escalation_enabled'] ?? null, false );
+		$config['escalationUrl'] = self::sanitize_escalation_url( $settings['escalation_url'] ?? '' );
+		$config['siteName'] = is_string( $settings['site_name'] ?? null ) ? $settings['site_name'] : '';
+		$config['proofTraceEnabled'] = self::coerce_bool( $settings['proof_trace_enabled'] ?? null, true );
+		$config['codeVerificationEnabled'] = self::coerce_bool( $settings['code_verification_enabled'] ?? null, true );
+		$config['codeVerifyEnabled'] = self::coerce_bool( $settings['code_verify_enabled'] ?? null, true );
+		$config['codeVerifyMaxMs'] = self::coerce_number( $settings['code_verify_max_ms'] ?? null, 5000, 100, 60000, true );
+		$config['multihopEnabled'] = self::coerce_bool( $settings['multihop_enabled'] ?? null, true );
+		$config['skillLibraryEnabled'] = self::coerce_bool( $settings['skill_library_enabled'] ?? null, true );
+		$config['multimodalEnabled'] = self::coerce_bool( $settings['multimodal_enabled'] ?? null, true );
+		$config['weightEditorEnabled'] = self::coerce_bool( $settings['weight_editor_enabled'] ?? null, true );
+		$config['weightEditorMaxEvaluations'] = self::coerce_number( $settings['weight_editor_max_evaluations'] ?? null, 240, 1, 5000, true );
+		$config['weightEditorMaxMs'] = self::coerce_number( $settings['weight_editor_max_ms'] ?? null, 8000, 100, 120000, true );
+		$config['weightEditorMaxDelta'] = self::coerce_number( $settings['weight_editor_max_delta'] ?? null, 1.0, 0.01, 10.0 );
+		$config['chimeraWeightEditorEnabled'] = self::coerce_bool( $settings['chimera_weight_editor_enabled'] ?? null, true );
+		$config['chimeraWeightBranchBudget'] = self::coerce_number( $settings['chimera_weight_branch_budget'] ?? null, 0.35, 0.01, 10.0 );
+		$config['chimeraWeightMaxCoordinatesPerBranch'] = self::coerce_number( $settings['chimera_weight_max_coordinates_per_branch'] ?? null, 512, 1, 8192, true );
+		$config['repoCodingEnabled'] = self::coerce_bool( $settings['repo_coding_enabled'] ?? null, true );
+		$config['hierarchicalMemoryEnabled'] = self::coerce_bool( $settings['hierarchical_memory_enabled'] ?? null, true );
+		$config['knowledgeCoverageEnabled'] = self::coerce_bool( $settings['knowledge_coverage_enabled'] ?? null, true );
+		$config['errorTaxonomyEnabled'] = self::coerce_bool( $settings['error_taxonomy_enabled'] ?? null, true );
+		$config['webgpuEnabled'] = self::coerce_bool( $settings['webgpu_enabled'] ?? null, true );
+		$config['frontierTrainingEnabled'] = self::coerce_bool( $settings['frontier_training_enabled'] ?? null, true );
+		$config['failureCurriculumEnabled'] = self::coerce_bool( $settings['failure_curriculum_enabled'] ?? null, true );
+		$config['selfConsistencyEnabled'] = self::coerce_bool( $settings['self_consistency_enabled'] ?? null, true );
+		$config['citationVerifierEnabled'] = self::coerce_bool( $settings['citation_verifier_enabled'] ?? null, true );
+		$config['goldenRegressionEnabled'] = self::coerce_bool( $settings['golden_regression_enabled'] ?? null, true );
+		$config['redTeamEnabled'] = self::coerce_bool( $settings['red_team_enabled'] ?? null, true );
+		$config['proofCheckerEnabled'] = self::coerce_bool( $settings['proof_checker_enabled'] ?? null, true );
+		$config['provenanceManifestEnabled'] = self::coerce_bool( $settings['provenance_manifest_enabled'] ?? null, true );
+		$config['diagnosticsEnabled'] = self::coerce_bool( $settings['diagnostics_enabled'] ?? null, true );
+		$config['multilingualEnabled'] = self::coerce_bool( $settings['multilingual_enabled'] ?? null, true );
+		$config['accessibilityEnabled'] = self::coerce_bool( $settings['accessibility_enabled'] ?? null, true );
+		return $config;
+	}
+
+	public static function inline_config( $handle ) {
+		$config = self::config_array();
 		$json = wp_json_encode(
 			$config,
 			JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
@@ -384,28 +519,28 @@ class StanPress_AI {
 				<table class="form-table" role="presentation">
 					<tr>
 						<th scope="row"><?php esc_html_e( 'Orion-Synthexis', 'stanpress-ai' ); ?></th>
-						<td><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[enabled]" value="1" <?php checked( $s['enabled'] ); ?>>
+						<td><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[enabled]" value="1" <?php checked( $s['enabled'] ); ?>>
 						<?php esc_html_e( 'Enabled — chat page, per-page chat box, editor assistance and static export. Off = zero Orion-Synthexis footprint. This Plugins screen is the source of truth in standard WordPress and StanPress Beyond alike.', 'stanpress-ai' ); ?></label></td>
 					</tr>
 					<tr>
 						<th scope="row"><?php esc_html_e( 'AI Chat page', 'stanpress-ai' ); ?></th>
-						<td><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[chat_page]" value="1" <?php checked( $s['chat_page'] ); ?>>
+						<td><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[chat_page]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[chat_page]" value="1" <?php checked( $s['chat_page'] ); ?>>
 						<?php esc_html_e( 'Add a standard AI Chat page (ai-chat.html) to the exported site (StanPress Beyond); on standard WordPress use the shortcode/block below', 'stanpress-ai' ); ?></label></td>
 					</tr>
 					<tr>
 						<th scope="row"><?php esc_html_e( 'Per-page chat box', 'stanpress-ai' ); ?></th>
-						<td><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[widget]" value="1" <?php checked( $s['widget'] ); ?>>
+						<td><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[widget]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[widget]" value="1" <?php checked( $s['widget'] ); ?>>
 						<?php esc_html_e( 'Tiny floating chat box on every page (summarize this page / ask)', 'stanpress-ai' ); ?></label></td>
 					</tr>
 					<tr>
 						<th scope="row"><?php esc_html_e( 'Editor assistance', 'stanpress-ai' ); ?></th>
-						<td><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[editor]" value="1" <?php checked( $s['editor'] ); ?>>
+						<td><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[editor]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[editor]" value="1" <?php checked( $s['editor'] ); ?>>
 						<?php esc_html_e( 'Autocorrect, autofill and suggestions while writing in Gutenberg (accept/dismiss, never auto-applied)', 'stanpress-ai' ); ?></label></td>
 					</tr>
 					<tr>
 						<th scope="row"><?php esc_html_e( 'Chimera layer', 'stanpress-ai' ); ?></th>
 						<td>
-							<label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[chimera_enabled]" value="1" <?php checked( ! empty( $s['chimera_enabled'] ) ); ?>>
+							<label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[chimera_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[chimera_enabled]" value="1" <?php checked( ! empty( $s['chimera_enabled'] ) ); ?>>
 							<?php esc_html_e( 'Run the composed Chimera layer (LIV, State Matrix, Gated DeltaNet, ROSA, SuLoRA, TTT-E2E, JEPA, Titans) on every answer, trained in the visitor\'s browser. No server, no seeded weights.', 'stanpress-ai' ); ?></label>
 							<p><label for="stanpress-ai-chimera-mode"><?php esc_html_e( 'Titans memory mode', 'stanpress-ai' ); ?></label>
 							<select id="stanpress-ai-chimera-mode" name="<?php echo esc_attr( self::OPTION ); ?>[chimera_mode]">
@@ -413,9 +548,9 @@ class StanPress_AI {
 								<option value="mac" <?php selected( $s['chimera_mode'], 'mac' ); ?>><?php esc_html_e( 'MAC — memory as context', 'stanpress-ai' ); ?></option>
 								<option value="mag" <?php selected( $s['chimera_mode'], 'mag' ); ?>><?php esc_html_e( 'MAG — memory as gate', 'stanpress-ai' ); ?></option>
 							</select></p>
-							<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[jepa_enabled]" value="1" <?php checked( ! empty( $s['jepa_enabled'] ) ); ?>>
+							<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[jepa_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[jepa_enabled]" value="1" <?php checked( ! empty( $s['jepa_enabled'] ) ); ?>>
 							<?php esc_html_e( 'JEPA latent predictor branch (context encoder, EMA target encoder, predictor, SIGReg anti-collapse) inside the Chimera layer', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[calculator_grounding_enabled]" value="1" <?php checked( ! empty( $s['calculator_grounding_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[calculator_grounding_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[calculator_grounding_enabled]" value="1" <?php checked( ! empty( $s['calculator_grounding_enabled'] ) ); ?>>
 							<?php esc_html_e( 'Calculator grounding: the STANBEYOND Labs Calculator runs inside the Pseudo-AI on every answer (exact calculation, verification of numerals, fail-closed on undefined expressions) — not a callable tool', 'stanpress-ai' ); ?></label></p>
 						<p><label for="stanpress-ai-reasoning-preset"><?php esc_html_e( 'Recurrent Reasoning Core preset (100M latent reasoning brain, fully client-side, lazy-loaded when chat opens; presets are effective reasoning compute, not stored knowledge)', 'stanpress-ai' ); ?></label>
 						<select id="stanpress-ai-reasoning-preset" name="<?php echo esc_attr( self::OPTION ); ?>[reasoning_preset]">
@@ -424,45 +559,68 @@ class StanPress_AI {
 							<option value="4b" <?php selected( $s['reasoning_preset'], '4b' ); ?>><?php esc_html_e( '4B — 100M looped/branched to effectively 4B', 'stanpress-ai' ); ?></option>
 							<option value="9b" <?php selected( $s['reasoning_preset'], '9b' ); ?>><?php esc_html_e( '9B — 100M looped/branched to effectively 9B (deep think, slower)', 'stanpress-ai' ); ?></option>
 						</select></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[sleep_consolidation_enabled]" value="1" <?php checked( ! empty( $s['sleep_consolidation_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[sleep_consolidation_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[sleep_consolidation_enabled]" value="1" <?php checked( ! empty( $s['sleep_consolidation_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Sleep consolidation: idle dedup/contradiction/forgetting/anchor replay with held-out regression gate and rollback', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[uncertainty_router_enabled]" value="1" <?php checked( ! empty( $s['uncertainty_router_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[uncertainty_router_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[uncertainty_router_enabled]" value="1" <?php checked( ! empty( $s['uncertainty_router_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Calibrated uncertainty router: learned preset choice + conformal abstention', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[escalation_enabled]" value="1" <?php checked( ! empty( $s['escalation_enabled'] ) ); ?>>
-						<?php esc_html_e( 'Escalation to BYOK/no-auth API (OFF by default; only if you configure an endpoint — the visitor question would leave their browser to that endpoint; API keys are never stored or exported, visitors supply their own locally)', 'stanpress-ai' ); ?></label></p>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[escalation_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[escalation_enabled]" value="1" <?php checked( ! empty( $s['escalation_enabled'] ) ); ?>>
+						<?php esc_html_e( 'Escalation endpoint (OFF by default; configuration only for now — no network call is currently made to this endpoint and visitor questions never leave their browser for escalation; the URL is stored in settings and exported in the AI config, API keys are never stored or exported)', 'stanpress-ai' ); ?></label></p>
 						<p><label for="stanpress-ai-escalation-url"><?php esc_html_e( 'Escalation endpoint URL (no key here)', 'stanpress-ai' ); ?></label>
 						<input id="stanpress-ai-escalation-url" type="url" class="regular-text" name="<?php echo esc_attr( self::OPTION ); ?>[escalation_url]" value="<?php echo esc_attr( $s['escalation_url'] ); ?>" placeholder="https://…"></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[proof_trace_enabled]" value="1" <?php checked( ! empty( $s['proof_trace_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[proof_trace_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[proof_trace_enabled]" value="1" <?php checked( ! empty( $s['proof_trace_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Proof-carrying answers: inspectable trace (citations, calculator checks, preset/passes, confidence)', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[code_verification_enabled]" value="1" <?php checked( ! empty( $s['code_verification_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[code_verification_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[code_verification_enabled]" value="1" <?php checked( ! empty( $s['code_verification_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Code verification loop: sandboxed execution + bounded repair, verified label only when tests pass', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[multihop_enabled]" value="1" <?php checked( ! empty( $s['multihop_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[code_verify_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[code_verify_enabled]" value="1" <?php checked( ! empty( $s['code_verify_enabled'] ) ); ?>>
+						<?php esc_html_e( 'Phase-2 code verification: 12 mechanisms + dependency/license audit and 18 language adapters on code answers, lazy-loaded only when both code-verification toggles are on (never in the default payload); static-only languages are labeled static-verified at best, never verified', 'stanpress-ai' ); ?></label>
+						<label><?php esc_html_e( 'max ms per code answer', 'stanpress-ai' ); ?> <input type="number" min="100" max="60000" name="<?php echo esc_attr( self::OPTION ); ?>[code_verify_max_ms]" value="<?php echo esc_attr( $s['code_verify_max_ms'] ?? 5000 ); ?>"></label></p>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[multihop_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[multihop_enabled]" value="1" <?php checked( ! empty( $s['multihop_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Multi-hop retrieval: hybrid BM25+vector decomposition with cited evidence chains', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[skill_library_enabled]" value="1" <?php checked( ! empty( $s['skill_library_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[skill_library_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[skill_library_enabled]" value="1" <?php checked( ! empty( $s['skill_library_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Skill library: verified traces become reusable local macros (on-device only)', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[multimodal_enabled]" value="1" <?php checked( ! empty( $s['multimodal_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[multimodal_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[multimodal_enabled]" value="1" <?php checked( ! empty( $s['multimodal_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Multimodal tiny encoders: table/chart/OCR-lite/document/image features, calculator-grounded', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[weight_editor_enabled]" value="1" <?php checked( ! empty( $s['weight_editor_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[weight_editor_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[weight_editor_enabled]" value="1" <?php checked( ! empty( $s['weight_editor_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Weight-Space Editor/Maximizer: AI edits reasoning/Chimera/Titans/SuLoRA weights in idle sessions, snapshot + canary gate + byte-exact rollback, proof-traced', 'stanpress-ai' ); ?></label></p>
-					<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[chimera_weight_editor_enabled]" value="1" <?php checked( ! empty( $s['chimera_weight_editor_enabled'] ) ); ?>>
+					<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[chimera_weight_editor_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[chimera_weight_editor_enabled]" value="1" <?php checked( ! empty( $s['chimera_weight_editor_enabled'] ) ); ?>>
 					<?php esc_html_e( 'Chimera Memory Layer weight programming: explicitly optimize every Chimera memory branch (State Matrix, LIV, TTT-E2E, SuLoRA, ROSA, Gated DeltaNet, Titans MLP, JEPA, mixer gate) against a verified memory objective (recall, delayed recall, contradiction, multi-hop), per-branch delta budgets, canary gate + byte-exact rollback', 'stanpress-ai' ); ?></label></p>
 					<p><label><?php esc_html_e( 'Chimera per-branch delta budget (norm cap)', 'stanpress-ai' ); ?> <input type="number" step="0.01" min="0.01" max="10" name="<?php echo esc_attr( self::OPTION ); ?>[chimera_weight_branch_budget]" value="<?php echo esc_attr( $s['chimera_weight_branch_budget'] ?? 0.35 ); ?>"></label>
 					<label><?php esc_html_e( 'max edit coordinates per branch', 'stanpress-ai' ); ?> <input type="number" min="1" max="8192" name="<?php echo esc_attr( self::OPTION ); ?>[chimera_weight_max_coordinates_per_branch]" value="<?php echo esc_attr( $s['chimera_weight_max_coordinates_per_branch'] ?? 512 ); ?>"></label></p>
 						<p><label><?php esc_html_e( 'Weight editor budget: max evaluations', 'stanpress-ai' ); ?> <input type="number" min="1" max="5000" name="<?php echo esc_attr( self::OPTION ); ?>[weight_editor_max_evaluations]" value="<?php echo esc_attr( $s['weight_editor_max_evaluations'] ?? 240 ); ?>"></label>
 						<label><?php esc_html_e( 'max ms', 'stanpress-ai' ); ?> <input type="number" min="100" max="120000" name="<?php echo esc_attr( self::OPTION ); ?>[weight_editor_max_ms]" value="<?php echo esc_attr( $s['weight_editor_max_ms'] ?? 8000 ); ?>"></label>
 						<label><?php esc_html_e( 'max delta norm', 'stanpress-ai' ); ?> <input type="number" step="0.01" min="0.01" max="10" name="<?php echo esc_attr( self::OPTION ); ?>[weight_editor_max_delta]" value="<?php echo esc_attr( $s['weight_editor_max_delta'] ?? 1.0 ); ?>"></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[repo_coding_enabled]" value="1" <?php checked( ! empty( $s['repo_coding_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[repo_coding_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[repo_coding_enabled]" value="1" <?php checked( ! empty( $s['repo_coding_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Repo-level coding loop: multi-file sandboxed repair, only verified patches proposed', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[hierarchical_memory_enabled]" value="1" <?php checked( ! empty( $s['hierarchical_memory_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[hierarchical_memory_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[hierarchical_memory_enabled]" value="1" <?php checked( ! empty( $s['hierarchical_memory_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Long-document hierarchical memory: section outline/summaries/episodic slots, cited cross-section retrieval', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[knowledge_coverage_enabled]" value="1" <?php checked( ! empty( $s['knowledge_coverage_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[knowledge_coverage_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[knowledge_coverage_enabled]" value="1" <?php checked( ! empty( $s['knowledge_coverage_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Knowledge coverage: pack ingestion, provenance, delta updates, gap report', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[error_taxonomy_enabled]" value="1" <?php checked( ! empty( $s['error_taxonomy_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[error_taxonomy_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[error_taxonomy_enabled]" value="1" <?php checked( ! empty( $s['error_taxonomy_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Error-taxonomy tooling: local failure classification/report/compare (fixtures only until benchmarking is ordered)', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[webgpu_enabled]" value="1" <?php checked( ! empty( $s['webgpu_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[webgpu_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[webgpu_enabled]" value="1" <?php checked( ! empty( $s['webgpu_enabled'] ) ); ?>>
 						<?php esc_html_e( 'WebGPU reasoning compute when available (honest WASM/JS fallback, attribution states actual path)', 'stanpress-ai' ); ?></label></p>
-						<p><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[frontier_training_enabled]" value="1" <?php checked( ! empty( $s['frontier_training_enabled'] ) ); ?>>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[frontier_training_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[frontier_training_enabled]" value="1" <?php checked( ! empty( $s['frontier_training_enabled'] ) ); ?>>
 						<?php esc_html_e( 'Reasoning-core training: synthetic verified curriculum + terms-guarded distillation, idle-time, on-device', 'stanpress-ai' ); ?></label></p>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[failure_curriculum_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[failure_curriculum_enabled]" value="1" <?php checked( ! empty( $s['failure_curriculum_enabled'] ) ); ?>>
+						<?php esc_html_e( 'Failure-driven curriculum: taxonomy failures become verified training tasks (no benchmark contamination)', 'stanpress-ai' ); ?></label></p>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[self_consistency_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[self_consistency_enabled]" value="1" <?php checked( ! empty( $s['self_consistency_enabled'] ) ); ?>>
+						<?php esc_html_e( 'Self-consistency voting: latent paths arbitrated by calculator/verifier', 'stanpress-ai' ); ?></label></p>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[citation_verifier_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[citation_verifier_enabled]" value="1" <?php checked( ! empty( $s['citation_verifier_enabled'] ) ); ?>>
+						<?php esc_html_e( 'Citation verifier: claims checked against cited source spans', 'stanpress-ai' ); ?></label></p>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[golden_regression_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[golden_regression_enabled]" value="1" <?php checked( ! empty( $s['golden_regression_enabled'] ) ); ?>>
+						<?php esc_html_e( 'Golden regression corpus: canary-gated local regression checks', 'stanpress-ai' ); ?></label></p>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[red_team_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[red_team_enabled]" value="1" <?php checked( ! empty( $s['red_team_enabled'] ) ); ?>>
+						<?php esc_html_e( 'Internal red-team suite: injection/poisoning/forgery probes as tests', 'stanpress-ai' ); ?></label></p>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[proof_checker_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[proof_checker_enabled]" value="1" <?php checked( ! empty( $s['proof_checker_enabled'] ) ); ?>>
+						<?php esc_html_e( 'Math proof checker lite: step-by-step derivation verification', 'stanpress-ai' ); ?></label></p>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[provenance_manifest_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[provenance_manifest_enabled]" value="1" <?php checked( ! empty( $s['provenance_manifest_enabled'] ) ); ?>>
+						<?php esc_html_e( 'Knowledge-pack provenance/licensing manifest', 'stanpress-ai' ); ?></label></p>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[diagnostics_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[diagnostics_enabled]" value="1" <?php checked( ! empty( $s['diagnostics_enabled'] ) ); ?>>
+						<?php esc_html_e( 'Local-only diagnostics dashboard (nothing leaves the device)', 'stanpress-ai' ); ?></label></p>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[multilingual_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[multilingual_enabled]" value="1" <?php checked( ! empty( $s['multilingual_enabled'] ) ); ?>>
+						<?php esc_html_e( 'Multilingual NL perception beyond English', 'stanpress-ai' ); ?></label></p>
+						<p><label><input type="hidden" name="<?php echo esc_attr( self::OPTION ); ?>[accessibility_enabled]" value="0"><input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[accessibility_enabled]" value="1" <?php checked( ! empty( $s['accessibility_enabled'] ) ); ?>>
+						<?php esc_html_e( 'Accessibility: keyboard/screen-reader/reduced-motion/contrast', 'stanpress-ai' ); ?></label></p>
 						</td>
 					</tr>
 					<tr>
@@ -555,12 +713,41 @@ class StanPress_AI {
 		);
 	}
 
+	/** Phase-2 verify modules are lazy siblings, like the frontier
+	 * modules: registered (never enqueued) so WordPress knows the
+	 * handles, while the core engine's ensureModules() loads the
+	 * files next to stanpress-ai.js only for code answers and only
+	 * when both code-verification toggles are on. Registration
+	 * alone puts nothing in the default payload. */
+	public static function register_lazy_verify_scripts( $core_handle = 'stanpress-ai' ) {
+		$s = self::settings();
+		if ( empty( $s['enabled'] ) || empty( $s['code_verification_enabled'] )
+			|| empty( $s['code_verify_enabled'] ) ) {
+			return;
+		}
+		wp_register_script(
+			'stanpress-ai-verify',
+			STANPRESS_AI_URL . 'assets/stanpress-ai-verify.js',
+			array( $core_handle ),
+			STANPRESS_AI_VERSION,
+			true
+		);
+		wp_register_script(
+			'stanpress-ai-verify-langs',
+			STANPRESS_AI_URL . 'assets/stanpress-ai-verify-langs.js',
+			array( $core_handle ),
+			STANPRESS_AI_VERSION,
+			true
+		);
+	}
+
 	public static function chat_shortcode( $atts = array() ) {
 		if ( empty( self::settings()['enabled'] ) ) {
 			return '';
 		}
 		$atts    = shortcode_atts( array( 'harness' => '' ), is_array( $atts ) ? $atts : array(), 'stanpress_ai_chat' );
 		$harness = in_array( strtolower( (string) $atts['harness'] ), array( '1', 'yes', 'true' ), true );
+		self::register_lazy_verify_scripts( 'stanpress-ai' );
 		wp_enqueue_script(
 			'stanpress-ai',
 			STANPRESS_AI_URL . 'assets/stanpress-ai.js',
@@ -568,11 +755,7 @@ class StanPress_AI {
 			STANPRESS_AI_VERSION,
 			true
 		);
-		wp_add_inline_script(
-			'stanpress-ai',
-			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . ';',
-			'before'
-		);
+		self::inline_knowledge( 'stanpress-ai' );
 		self::inline_config( 'stanpress-ai' );
 		// Fixed disclosures: persona settings rename the AI but cannot
 		// remove who developed it, nor the local-only privacy line.
@@ -586,24 +769,34 @@ class StanPress_AI {
 			. '</p>';
 	}
 
+	/** Frontend widget: enqueue ONLY the tiny loader. Engine,
+	 * knowledge index, and config load on first interaction via
+	 * /widget-payload, so ordinary pages carry none of that
+	 * payload. Shortcode/block/editor surfaces are explicit
+	 * placements and keep direct enqueue. */
 	public static function enqueue_frontend() {
 		$s = self::settings();
 		if ( empty( $s['enabled'] ) || empty( $s['widget'] ) || is_admin() ) {
 			return;
 		}
 		wp_enqueue_script(
-			'stanpress-ai',
-			STANPRESS_AI_URL . 'assets/stanpress-ai.js',
+			'stanpress-ai-loader',
+			STANPRESS_AI_URL . 'assets/stanpress-ai-loader.js',
 			array(),
 			STANPRESS_AI_VERSION,
 			true
 		);
+		$boot = array(
+			'personaName' => self::persona()['personaName'],
+			'engineUrl'   => STANPRESS_AI_URL . 'assets/stanpress-ai.js',
+			'payloadUrl'  => rest_url( 'stanpress-ai/v1/widget-payload' ),
+		);
+		$json = wp_json_encode( $boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
 		wp_add_inline_script(
-			'stanpress-ai',
-			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . ';',
+			'stanpress-ai-loader',
+			'window.STANPRESS_AI_BOOT = ' . ( false !== $json ? $json : '{}' ) . ';',
 			'before'
 		);
-		self::inline_config( 'stanpress-ai' );
 	}
 
 	/** Engine autoInit mounts the widget off this <html> attribute. */
@@ -633,6 +826,7 @@ class StanPress_AI {
 		if ( empty( $s['enabled'] ) || empty( $s['editor'] ) ) {
 			return;
 		}
+		self::register_lazy_verify_scripts( 'stanpress-ai-engine' );
 		wp_enqueue_script(
 			'stanpress-ai-engine',
 			STANPRESS_AI_URL . 'assets/stanpress-ai.js',
@@ -647,11 +841,7 @@ class StanPress_AI {
 			STANPRESS_AI_VERSION,
 			true
 		);
-		wp_add_inline_script(
-			'stanpress-ai-editor',
-			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . ';',
-			'before'
-		);
+		self::inline_knowledge( 'stanpress-ai-editor' );
 		self::inline_config( 'stanpress-ai-editor' );
 	}
 
@@ -678,7 +868,9 @@ class StanPress_AI {
 
 	/** Plain text from a knowledge-pack file (json: values flattened). */
 	public static function pack_file_text( $path ) {
-		$raw = file_get_contents( $path ); // phpcs:ignore -- local dev-supplied file.
+		// Per-file cap (256 KiB read): one huge pack file cannot
+		// exhaust memory or bloat every page's inline index.
+		$raw = file_get_contents( $path, false, null, 0, 262144 ); // phpcs:ignore -- local dev-supplied file.
 		if ( false === $raw ) {
 			return '';
 		}
@@ -709,12 +901,43 @@ class StanPress_AI {
 		return trim( $raw );
 	}
 
+	/** Inline the knowledge index at most once per request, however
+	 * many surfaces (widget + shortcode + editor) ask for it. */
+	public static function inline_knowledge( $handle ) {
+		static $inlined = false;
+		if ( $inlined ) {
+			return;
+		}
+		$inlined = true;
+		wp_add_inline_script(
+			$handle,
+			'window.STANPRESS_AI_KNOWLEDGE = ' . wp_json_encode( self::build_index(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . ';',
+			'before'
+		);
+	}
+
+	public static function flush_index_cache() {
+		if ( function_exists( 'delete_transient' ) ) {
+			delete_transient( 'stanpress_ai_index_v1' );
+		}
+	}
+
 	/**
 	 * Build the versioned knowledge index from the entire website
 	 * (published pages/posts) + the Knowledge Pack folder. Chunking
 	 * mirrors assets/stanpress-ai.js buildIndex (700-char windows).
 	 */
 	public static function build_index() {
+		// Cached (transient, invalidated on post/settings changes):
+		// rebuilding the whole-site index on every page load is the
+		// expensive path; the inline payload itself is emitted once
+		// per request by inline_knowledge().
+		if ( function_exists( 'get_transient' ) ) {
+			$cached = get_transient( 'stanpress_ai_index_v1' );
+			if ( is_array( $cached ) && isset( $cached['chunks'] ) ) {
+				return $cached;
+			}
+		}
 		$s         = self::settings();
 		$documents = array();
 		$posts     = get_posts(
@@ -785,7 +1008,7 @@ class StanPress_AI {
 				$chunks[] = $row;
 			}
 		}
-		return array(
+		$index = array(
 			'version'   => 1,
 			'generator' => 'stanpress-ai',
 			'siteName'  => '' !== $s['site_name'] ? $s['site_name'] : get_bloginfo( 'name' ),
@@ -794,6 +1017,10 @@ class StanPress_AI {
 			'builtAt'   => gmdate( 'c' ),
 			'chunks'    => $chunks,
 		);
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient( 'stanpress_ai_index_v1', $index, 300 );
+		}
+		return $index;
 	}
 
 	public static function chunk_text( $text, $max_chars = 700 ) {
@@ -830,16 +1057,56 @@ class StanPress_AI {
 	/* ------------------------------------------------ host contract */
 
 	public static function register_rest() {
+		// /status exposes full settings (identity MDs, escalation
+		// URL): manage_options only, never contributors/authors.
+		// /knowledge is the whole-site index + identity: edit_pages
+		// minimum (editors/admins), not edit_posts contributors.
 		register_rest_route(
 			'stanpress-ai/v1',
 			'/knowledge',
 			array(
 				'methods'             => 'GET',
 				'permission_callback' => static function () {
-					return current_user_can( 'edit_posts' );
+					return current_user_can( 'edit_pages' );
 				},
 				'callback'            => static function () {
+					if ( empty( self::settings()['enabled'] ) ) {
+						return new WP_Error(
+							'stanpress_ai_disabled',
+							__( 'Orion-Synthexis is disabled.', 'stanpress-ai' ),
+							array( 'status' => 403 )
+						);
+					}
 					return rest_ensure_response( self::build_index() );
+				},
+			)
+		);
+		// /widget-payload: same knowledge+config previously inlined
+		// on every frontend page, now fetched only on widget
+		// interaction. Public because the widget is public and the
+		// data was already in page source; gated on enabled+widget
+		// so disabling either closes it. /knowledge stays edit_pages.
+		register_rest_route(
+			'stanpress-ai/v1',
+			'/widget-payload',
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => '__return_true',
+				'callback'            => static function () {
+					$s = self::settings();
+					if ( empty( $s['enabled'] ) || empty( $s['widget'] ) ) {
+						return new WP_Error(
+							'stanpress_ai_disabled',
+							__( 'Orion-Synthexis widget is disabled.', 'stanpress-ai' ),
+							array( 'status' => 403 )
+						);
+					}
+					return rest_ensure_response(
+						array(
+							'knowledge' => self::build_index(),
+							'config'    => self::config_array(),
+						)
+					);
 				},
 			)
 		);
@@ -849,15 +1116,25 @@ class StanPress_AI {
 			array(
 				'methods'             => 'GET',
 				'permission_callback' => static function () {
-					return current_user_can( 'edit_posts' );
+					return current_user_can( 'manage_options' );
 				},
 				'callback'            => static function () {
+					$settings = self::settings();
+					if ( empty( $settings['enabled'] ) ) {
+						// Respect enabled: no settings leak while off.
+						return rest_ensure_response(
+							array(
+								'active'  => false,
+								'version' => STANPRESS_AI_VERSION,
+							)
+						);
+					}
 					$index = self::build_index();
 					return rest_ensure_response(
 						array(
 							'active'        => true,
 							'version'       => STANPRESS_AI_VERSION,
-							'settings'      => self::settings(),
+							'settings'      => $settings,
 							'chunks'        => count( $index['chunks'] ),
 							'pack_files'    => count( self::knowledge_pack_files() ),
 						)
@@ -867,28 +1144,74 @@ class StanPress_AI {
 		);
 	}
 
-	/** Tell the StanPress host export to include the AI assets. */
+	/** Tell the StanPress host export to include the AI assets.
+	 * active reflects the enabled toggle (a deactivated/disabled
+	 * plugin must read as inactive so the host strips stale export
+	 * footprint); every feature toggle and site_name ride along. */
 	public static function site_profile( $profile ) {
 		if ( ! is_array( $profile ) ) {
 			$profile = array();
 		}
-		$s                       = self::settings();
-		$persona                 = self::persona();
+		$s       = self::settings();
+		$persona = self::persona();
+		$active  = ! empty( $s['enabled'] );
 		$profile['stanpress_ai'] = array(
-			'active'        => true,
+			'active'        => $active,
 			'version'       => STANPRESS_AI_VERSION,
 			'chat_page'     => ! empty( $s['chat_page'] ),
 			'widget'        => ! empty( $s['widget'] ),
 			'editor'        => ! empty( $s['editor'] ),
+			'site_name'     => $s['site_name'],
 			'persona_name'  => $persona['personaName'],
 			'persona_voice' => $persona['personaVoice'],
-			'soul_md'        => $s['soul_md'],
-			'memory_md'      => $s['memory_md'],
-			'personality_md' => $s['personality_md'],
-			'identity'       => self::identity(),
+			'chimera_enabled' => ! empty( $s['chimera_enabled'] ),
+			'chimera_mode'  => $s['chimera_mode'],
+			'jepa_enabled'  => ! empty( $s['jepa_enabled'] ),
+			'calculator_grounding_enabled' => ! empty( $s['calculator_grounding_enabled'] ),
+			'reasoning_preset' => $s['reasoning_preset'],
+			'sleep_consolidation_enabled' => ! empty( $s['sleep_consolidation_enabled'] ),
+			'uncertainty_router_enabled' => ! empty( $s['uncertainty_router_enabled'] ),
+			'escalation_enabled' => ! empty( $s['escalation_enabled'] ),
+			'escalation_url' => $active ? $s['escalation_url'] : '',
+			'proof_trace_enabled' => ! empty( $s['proof_trace_enabled'] ),
+			'code_verification_enabled' => ! empty( $s['code_verification_enabled'] ),
+			'code_verify_enabled' => ! empty( $s['code_verify_enabled'] ),
+			'code_verify_max_ms' => $s['code_verify_max_ms'],
+			'multihop_enabled' => ! empty( $s['multihop_enabled'] ),
+			'skill_library_enabled' => ! empty( $s['skill_library_enabled'] ),
+			'frontier_training_enabled' => ! empty( $s['frontier_training_enabled'] ),
+			'webgpu_enabled' => ! empty( $s['webgpu_enabled'] ),
+			'error_taxonomy_enabled' => ! empty( $s['error_taxonomy_enabled'] ),
+			'knowledge_coverage_enabled' => ! empty( $s['knowledge_coverage_enabled'] ),
+			'hierarchical_memory_enabled' => ! empty( $s['hierarchical_memory_enabled'] ),
+			'repo_coding_enabled' => ! empty( $s['repo_coding_enabled'] ),
+			'multimodal_enabled' => ! empty( $s['multimodal_enabled'] ),
+			'weight_editor_enabled' => ! empty( $s['weight_editor_enabled'] ),
+			'weight_editor_max_evaluations' => $s['weight_editor_max_evaluations'],
+			'weight_editor_max_ms' => $s['weight_editor_max_ms'],
+			'weight_editor_max_delta' => $s['weight_editor_max_delta'],
+			'chimera_weight_editor_enabled' => ! empty( $s['chimera_weight_editor_enabled'] ),
+			'chimera_weight_branch_budget' => $s['chimera_weight_branch_budget'],
+			'chimera_weight_max_coordinates_per_branch' => $s['chimera_weight_max_coordinates_per_branch'],
+			'failure_curriculum_enabled' => ! empty( $s['failure_curriculum_enabled'] ),
+			'self_consistency_enabled' => ! empty( $s['self_consistency_enabled'] ),
+			'citation_verifier_enabled' => ! empty( $s['citation_verifier_enabled'] ),
+			'golden_regression_enabled' => ! empty( $s['golden_regression_enabled'] ),
+			'red_team_enabled' => ! empty( $s['red_team_enabled'] ),
+			'proof_checker_enabled' => ! empty( $s['proof_checker_enabled'] ),
+			'provenance_manifest_enabled' => ! empty( $s['provenance_manifest_enabled'] ),
+			'diagnostics_enabled' => ! empty( $s['diagnostics_enabled'] ),
+			'multilingual_enabled' => ! empty( $s['multilingual_enabled'] ),
+			'accessibility_enabled' => ! empty( $s['accessibility_enabled'] ),
+			// Identity only while active; disabled = nothing to export.
+			'soul_md'        => $active ? $s['soul_md'] : '',
+			'memory_md'      => $active ? $s['memory_md'] : '',
+			'personality_md' => $active ? $s['personality_md'] : '',
+			'identity'       => $active ? self::identity() : array(),
 		);
 		return $profile;
 	}
+
 }
 
 register_activation_hook( __FILE__, array( 'StanPress_AI', 'activate' ) );

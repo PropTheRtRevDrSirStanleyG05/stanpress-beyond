@@ -259,7 +259,15 @@ memory mode (MAL/MAC/MAG) + JEPA branch on/off + calculator
 grounding on/off + reasoning preset (Off/1B/4B/9B, default 1B) +
 architecture toggles (sleep consolidation, uncertainty router,
 escalation endpoint off-by-default, proof traces, code
-verification, multi-hop retrieval, skill library), persona name/voice (blank name =
+verification loop, code verification by language
+`code_verify_enabled` + `code_verify_max_ms` budget, multi-hop
+retrieval, skill library), frontier toggles (training, WebGPU,
+error taxonomy, knowledge coverage, hierarchical memory, repo
+coding, multimodal, weight editor + budgets, Chimera weight editor
++ branch budget/coordinates), additions toggles (failure
+curriculum, self-consistency, citation verifier, golden
+regression, red team, proof checker, provenance manifest,
+diagnostics, multilingual, accessibility), persona name/voice (blank name =
 Orion-Synthexis), SOUL.md/MEMORY.md/PERSONALITY.md, site name. The
 StanPress host Editor panel is a read-only mirror that syncs from WP
 options on editor boot for export/publish. (BYOK/MCP in the host AI
@@ -278,9 +286,10 @@ ToS support. Exports are purely static files (no server code), all
 asset paths relative (project-pages subpath and custom domain both
 work), `.nojekyll` included for GitHub Pages, and every AI file is
 far under Cloudflare Pages' 25 MiB per-file limit (largest: the lazy
-ML module, ~534 KB raw; core engine ~271 KB (includes the Chimera
-layer + embedded calculator engines); total AI assets ~1.88 MB raw,
-lazy except core). Lazy
+ML module, 536,114 B raw; core engine 327,785 B (includes the Chimera
+layer + embedded calculator engines); total AI assets ~2.7 MB raw,
+lazy except core; the standard-WordPress widget enqueues only the
+4,451 B loader and fetches engine + knowledge on first click). Lazy
 modules (KB fact tables, fluency/intent, symbolic, ML/brain) load
 only when a visitor's question needs them. Brain state persistence
 (IndexedDB/localStorage) is on-device only and clearable via the
@@ -451,3 +460,81 @@ varies (IndexedDB is the primary store).
   fallback); default 8 s session budget bounds depth on slow
   devices — raise evaluations/ms in Plugins for deeper
   sessions.
+
+- 2026-12-26 — **Phase-2 code verification integrated in
+  Orion-Synthexis plugin** (local working-tree changes only, NOT
+  committed/pushed/tagged/released, no version bump; qa/
+  untouched). Two lazy siblings, never in the default payload:
+  stanpress-ai-verify.js (99,778 B: twelve mechanisms — static,
+  types, unit, property, fuzz, differential, mutation, contracts,
+  symbolic, taint, complexity, coverage — plus dependency/license
+  audit, hash-sealed replayable proof traces) and
+  stanpress-ai-verify-langs.js (85,969 B: 18 language adapters).
+  Active internal Pseudo-AI part, not a callable tool; no server
+  execution, no GGUF/Seed, no safety filters (security/resource
+  guards only). Settings in WP Admin -> Plugins through the full
+  plumbing (PHP defaults/sanitize with hidden-field checkbox +
+  inline config codeVerifyEnabled/codeVerifyMaxMs + site_profile,
+  static export config, EditorScreen sync, model/types,
+  libAdapter whitelist, siteSettings restore sanitizer in TS and
+  embedded PHP): code_verify_enabled default ON,
+  code_verify_max_ms default 5000, clamped 100-60000. Export
+  includes both assets only when codeVerificationEnabled AND
+  codeVerifyEnabled are on (stale copies removed on re-publish);
+  PHP registers them as lazy siblings (never enqueues); core
+  ensureModules() lazy-loads them gated by both toggles.
+  Brain.verifyCodeAnswer() runs on fenced code blocks in the
+  code-answer path (KnowledgeBase.answerAsync in chat,
+  finalizeAnswerAsync / MlBrain.finalizeAnswerAsync), bounded by
+  codeVerifyMaxMs across at most 4 blocks, and attaches the
+  fail-closed label/proof to attribution and the proof trace.
+  A Titans/Chimera verified trace is written ONLY for blocks
+  labeled 'verified' (deduped by proof hash) — never for
+  static-verified/unverified/failed. Packaging allowlist
+  16 -> 18 assets; assemble markers cover both. Tests: verify
+  48/48, verify-langs 57/57, verify-integration 11/11,
+  plugin-package 6/6, frontier-integration 4/4, architecture
+  8/8, bughunt-c 34/34 (168/168 across the seven suites,
+  --testTimeout=60000); tsc clean; PHP not linted (no binary).
+
+  Language x mechanism bounds (label ceiling is fail-closed;
+  'verified' additionally requires a passing oracle — unit
+  examples, spec properties, or differential vs a reference —
+  and no failed/budget-exceeded execution mechanism):
+
+  | Language | Execution bound | Mechanisms that can run | Label ceiling |
+  |---|---|---|---|
+  | JavaScript | Worker sandbox in browser (nonce-authenticated, network locked down); Node function-fallback is labeled unverified-sandbox, not a security boundary | all 12 + dependency audit (audit only with a manifest) | verified (oracle required) |
+  | TypeScript | types stripped, then same Worker bound as JavaScript | all 12 + dependency audit (audit only with a manifest) | verified (oracle required) |
+  | SQL | static in the answer path; mini-engine executes only the SELECT/WHERE/GROUP BY/ORDER BY/LIMIT subset via the caller-invoked runSql path, everything else executed:false | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | WebAssembly text (WAT) | structure validation only; caller-supplied binaries are validate/compile-only via the WebAssembly API — never assembled, instantiated, or run | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Python | static-only — no Python runtime ships (no Pyodide/Brython/MicroPython) | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Rust | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | C | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | C++ | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Java | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Kotlin | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | C# | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Go | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | PHP | static-only, nothing executed (never server-side) | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Ruby | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Swift | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Lua | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | HTML/CSS | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Shell (bash) | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+
+  Honest caveats: a normal code answer carries no oracle, so
+  even clean JavaScript/TypeScript is labeled 'unverified'
+  (execution mechanisms may pass; that alone never earns
+  'verified'); a caller-supplied oracle applies to a single
+  block only. Adapter error-severity findings fail a block even
+  when the pipeline alone would pass it. The SQL mini-engine
+  and WASM validate/compile paths are not run in the answer
+  path (static check only, executed:false). Code is capped at
+  64 KiB per block by the pipeline; blocks past the
+  codeVerifyMaxMs budget are 'unverified' with budgetExceeded,
+  never silently passed. Real-browser Worker validation is
+  still pending; the Node fallback cannot preempt synchronous
+  infinite loops and is labeled as such. No benchmark suite
+  was run (protocol: pre-memory preset Off, post-memory 9B,
+  only when ordered).

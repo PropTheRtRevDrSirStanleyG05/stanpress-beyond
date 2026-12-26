@@ -92,8 +92,21 @@ const DENY_OPTION = /(^_transient|^_site_transient|^transient_|^cron$|rewrite_ru
 /** Strings that look like credentials even under an innocent key. */
 const SECRET_VALUE = /^(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 
+/** Core options a restored profile must never set, however innocent
+ * they look: privilege/registration/identity-of-site controls. */
+export const SENSITIVE_OPTIONS = new Set([
+  "default_role", "users_can_register", "admin_email", "new_admin_email",
+  "siteurl", "home", "active_plugins", "active_sitewide_plugins",
+  "template", "stylesheet", "current_theme", "blog_public",
+  "mailserver_url", "mailserver_login", "mailserver_pass", "mailserver_port",
+  "ping_sites", "use_trackback", "default_ping_status",
+  "comment_registration", "require_name_email", "close_comments_for_old_posts",
+  "stanpress_settings_profile_applied", "stanpress_style_profile",
+  "stanpress_inferred_inline_config",
+]);
+
 export function isSecretKey(key: string): boolean {
-  return SECRET_KEY.test(key) || DENY_OPTION.test(key);
+  return SECRET_KEY.test(key) || DENY_OPTION.test(key) || SENSITIVE_OPTIONS.has(key);
 }
 
 /** Recursively drop secret-named keys and credential-looking values.
@@ -119,6 +132,101 @@ export function scrubSettingsValue(value: unknown, key = ""): unknown {
   return value;
 }
 
+const ORION_BOOL_DEFAULTS: Record<string, boolean> = {
+  enabled: false, chat_page: false, widget: false, editor: false,
+  escalation_enabled: false,
+  chimera_enabled: true, jepa_enabled: true,
+  calculator_grounding_enabled: true, sleep_consolidation_enabled: true,
+  uncertainty_router_enabled: true, proof_trace_enabled: true,
+  code_verification_enabled: true, code_verify_enabled: true,
+  multihop_enabled: true,
+  skill_library_enabled: true, frontier_training_enabled: true, failure_curriculum_enabled: true, self_consistency_enabled: true, citation_verifier_enabled: true, golden_regression_enabled: true, red_team_enabled: true, proof_checker_enabled: true, provenance_manifest_enabled: true, diagnostics_enabled: true, multilingual_enabled: true, accessibility_enabled: true,
+  webgpu_enabled: true, error_taxonomy_enabled: true,
+  knowledge_coverage_enabled: true, hierarchical_memory_enabled: true,
+  repo_coding_enabled: true, multimodal_enabled: true,
+  weight_editor_enabled: true, chimera_weight_editor_enabled: true,
+};
+const ORION_NUM_RANGES: Record<string, [number, number, number, boolean]> = {
+  code_verify_max_ms: [5000, 100, 60000, true],
+  weight_editor_max_evaluations: [240, 1, 5000, true],
+  weight_editor_max_ms: [8000, 100, 120000, true],
+  weight_editor_max_delta: [1.0, 0.01, 10, false],
+  chimera_weight_branch_budget: [0.35, 0.01, 10, false],
+  chimera_weight_max_coordinates_per_branch: [512, 1, 8192, true],
+};
+const ORION_STRING_CAPS: Record<string, number> = {
+  site_name: 200, persona_name: 80, persona_voice: 500,
+  soul_md: 20000, memory_md: 20000, personality_md: 20000,
+};
+
+function coerceBool(value: unknown, fallback: boolean): boolean {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) && value !== 0;
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    if (["false", "0", "no", "off", ""].includes(v)) return false;
+    if (["true", "1", "yes", "on"].includes(v)) return true;
+  }
+  return fallback;
+}
+
+/** Validate/coerce restored stanpress_ai_settings through the same
+ * rules as the plugin's sanitize_settings: known keys only,
+ * 'false'/'0'/0 are OFF, numerics clamped (arrays/objects never
+ * reach PHP as numbers), strings capped, escalation URL http(s)
+ * only with credentials/secret query params stripped. Present keys
+ * only, so a partial profile cannot reset absent toggles. */
+export function sanitizeOrionSettings(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return {};
+  const raw = input as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, fallback] of Object.entries(ORION_BOOL_DEFAULTS)) {
+    if (key in raw) out[key] = coerceBool(raw[key], fallback);
+  }
+  for (const [key, [fallback, min, max, integer]] of Object.entries(ORION_NUM_RANGES)) {
+    if (!(key in raw)) continue;
+    const v = raw[key];
+    const n = typeof v === "number" ? v
+      : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+    const clamped = Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+    out[key] = integer ? Math.trunc(clamped) : clamped;
+  }
+  for (const [key, cap] of Object.entries(ORION_STRING_CAPS)) {
+    if (!(key in raw)) continue;
+    const v = raw[key];
+    out[key] = typeof v === "string"
+      ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").slice(0, cap)
+      : "";
+  }
+  if ("chimera_mode" in raw) {
+    const v = typeof raw.chimera_mode === "string" ? raw.chimera_mode.toLowerCase() : "";
+    out.chimera_mode = ["mal", "mac", "mag"].includes(v) ? v : "mal";
+  }
+  if ("reasoning_preset" in raw) {
+    const v = typeof raw.reasoning_preset === "string" ? raw.reasoning_preset.toLowerCase() : "";
+    out.reasoning_preset = ["off", "1b", "4b", "9b"].includes(v) ? v : "1b";
+  }
+  if ("escalation_url" in raw) {
+    let url = "";
+    if (typeof raw.escalation_url === "string" && raw.escalation_url.trim()) {
+      try {
+        const u = new URL(raw.escalation_url.trim());
+        if (u.protocol === "http:" || u.protocol === "https:") {
+          u.username = ""; u.password = "";
+          for (const k of [...u.searchParams.keys()]) {
+            if (/(token|secret|key|auth|password|credential|signature)/i.test(k))
+              u.searchParams.delete(k);
+          }
+          url = u.toString();
+        }
+      } catch { url = ""; }
+    }
+    out.escalation_url = url;
+  }
+  return out;
+}
+
 export function scrubProfile(p: SettingsProfile): SettingsProfile {
   const clean = scrubSettingsValue(p) as SettingsProfile;
   // Whole plugin options whose NAME is secret/denied never survive.
@@ -130,7 +238,22 @@ export function scrubProfile(p: SettingsProfile): SettingsProfile {
     plugins: { ...emptyProfile("captured").plugins, ...(clean.plugins ?? {}) },
     widgets: clean.widgets ?? { sidebars: {}, options: {} },
     seo: clean.seo ?? { og: {}, twitter: {} },
-    orionSynthexis: clean.orionSynthexis ?? { pluginActive: false, settings: {} },
+    orionSynthexis: (() => {
+      const orion = clean.orionSynthexis ?? { pluginActive: false, settings: {} };
+      const settings = sanitizeOrionSettings(orion.settings);
+      // Committed-profile scrub: when the AI is inactive/disabled its
+      // identity files and escalation URL are not public anywhere, so
+      // they must not ride into the repo profile either. When enabled
+      // they are already exported publicly (knowledge.json/identity
+      // files) and are kept so restore can round-trip them.
+      if (!orion.pluginActive || settings.enabled === false) {
+        delete settings.soul_md;
+        delete settings.memory_md;
+        delete settings.personality_md;
+        delete settings.escalation_url;
+      }
+      return { pluginActive: Boolean(orion.pluginActive), settings };
+    })(),
     menus: clean.menus ?? [] };
 }
 
@@ -144,9 +267,10 @@ function sortDeep(value: unknown): unknown {
     const out: Record<string, unknown> = {};
     for (const k of Object.keys(value as Record<string, unknown>).sort()) {
       const v = sortDeep((value as Record<string, unknown>)[k]);
-      if (v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0)
-        && !(v && typeof v === "object" && Object.keys(v as object).length === 0))
-        out[k] = v;
+      // Keep ""/[]/{}: an explicitly cleared setting must serialize,
+      // or restore can never clear the old value and the publish
+      // diff never shows the change. Only undefined is dropped.
+      if (v !== undefined) out[k] = v;
     }
     return out;
   }
@@ -450,8 +574,10 @@ export const PLUGIN_OPTION_PREFIXES: Record<string, string[]> = {
 };
 
 const PHP_SCRUB = `
-$sp_secret = function ($key) {
-  return (bool) preg_match('/(pass(word)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?key|logged[_-]?in|salt|nonce|credential|session|refresh|bearer|ftp_|mailserver_pass)/i', (string) $key)
+$sp_sensitive = ['default_role','users_can_register','admin_email','new_admin_email','siteurl','home','active_plugins','active_sitewide_plugins','template','stylesheet','current_theme','blog_public','mailserver_url','mailserver_login','mailserver_port','ping_sites','comment_registration','require_name_email','stanpress_settings_profile_applied','stanpress_style_profile','stanpress_inferred_inline_config'];
+$sp_secret = function ($key) use ($sp_sensitive) {
+  return in_array((string) $key, $sp_sensitive, true)
+    || (bool) preg_match('/(pass(word)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?key|logged[_-]?in|salt|nonce|credential|session|refresh|bearer|ftp_|mailserver_pass)/i', (string) $key)
     || (bool) preg_match('/(^_transient|^_site_transient|^transient_|^cron$|rewrite_rules|recently_|auto_updater|core_updater|update_core|update_plugins|update_themes|session_tokens)/i', (string) $key);
 };
 $sp_scrub = function ($value, $key = '') use (&$sp_scrub, $sp_secret) {
@@ -592,9 +718,11 @@ echo json_encode([
  *  edited profile cannot smuggle credentials into options. */
 export function buildRestoreSettingsPhp(profile: SettingsProfile): string {
   const payload = b64(JSON.stringify(scrubProfile(profile)));
+  const prefixes = b64(JSON.stringify(PLUGIN_OPTION_PREFIXES));
   return `<?php require '/wordpress/wp-load.php';
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
 $d = json_decode(base64_decode('${payload}'), true);
+$prefix_map = json_decode(base64_decode('${prefixes}'), true) ?: [];
 if (!is_array($d) || ($d['version'] ?? 0) !== ${SETTINGS_PROFILE_VERSION})
   { echo json_encode(['error' => 'bad settings profile']); return; }
 ${PHP_SCRUB}
@@ -611,7 +739,8 @@ $core = [
   'show_on_front' => $site['showOnFront'] ?? null,
 ];
 foreach ($core as $name => $value) {
-  if ($value === null || $value === '') continue;
+  // Explicit '' clears (e.g. tagline); only absent/null is skipped.
+  if ($value === null || is_array($value) || is_object($value)) continue;
   update_option($name, $sp_scrub($value, $name));
   $applied['options']++;
 }
@@ -687,9 +816,27 @@ foreach (($d['widgets']['options'] ?? []) as $name => $value) {
   update_option($name, $sp_scrub($value, $name));
   $applied['widgets']++;
 }
-// Plugin options (scrubbed; denylist re-checked here).
+// Plugin options: allowlist only — an option is restored only when
+// it belongs to an installed plugin (same prefix rules as capture)
+// and passes the secret/sensitive denylist. A hand-edited profile
+// cannot set arbitrary options (default_role, admin_email, ...).
+$installed_prefixes = [];
+foreach (array_keys(get_plugins()) as $file) {
+  $slug = strtok($file, '/');
+  if (!$slug) continue;
+  $installed_prefixes[] = $slug;
+  $installed_prefixes[] = str_replace('-', '_', $slug);
+  foreach (($prefix_map[$slug] ?? []) as $extra) $installed_prefixes[] = $extra;
+}
 foreach (($d['plugins']['options'] ?? []) as $name => $value) {
   if ($sp_secret($name)) continue;
+  if (strpos($name, 'theme_mods_') === 0 || strpos($name, 'widget_') === 0
+    || $name === 'sidebars_widgets' || $name === 'stanpress_ai_settings') continue;
+  $belongs = false;
+  foreach ($installed_prefixes as $pre) {
+    if ($name === $pre || strpos($name, $pre . '_') === 0 || strpos($name, $pre . '-') === 0) { $belongs = true; break; }
+  }
+  if (!$belongs) continue;
   update_option($name, $sp_scrub($value, $name));
   $applied['pluginOptions']++;
 }
@@ -697,9 +844,78 @@ foreach (($d['plugins']['options'] ?? []) as $name => $value) {
 // export by style reconstruction; this keeps it visible/restorable).
 if (!empty($d['plugins']['inlineConfig']))
   update_option('stanpress_inferred_inline_config', $sp_scrub($d['plugins']['inlineConfig']));
-// Orion-Synthexis settings (Plugins screen remains source of truth in WP).
-if (!empty($d['orionSynthexis']['settings']))
-  update_option('stanpress_ai_settings', $sp_scrub($d['orionSynthexis']['settings']));
+// Orion-Synthexis settings (Plugins screen remains source of truth
+// in WP): validated/coerced through the same rules as the plugin's
+// sanitize_settings — known keys only, 'false'/'0'/0 are OFF,
+// numerics clamped with is_numeric guards (arrays cannot TypeError),
+// strings capped, escalation URL http(s) only. Merged over the
+// current option so absent keys keep their live values.
+$sp_ai_bool = function ($v, $fallback) {
+  if ($v === null) return $fallback;
+  if (is_bool($v)) return $v;
+  if (is_numeric($v)) return (float) $v != 0.0;
+  if (is_string($v)) {
+    $t = strtolower(trim($v));
+    if (in_array($t, ['false', '0', 'no', 'off', ''], true)) return false;
+    if (in_array($t, ['true', '1', 'yes', 'on'], true)) return true;
+  }
+  return $fallback;
+};
+if (!empty($d['orionSynthexis']['settings']) && is_array($d['orionSynthexis']['settings'])) {
+  $raw_ai = $d['orionSynthexis']['settings'];
+  $bool_defaults = ['enabled' => false, 'chat_page' => false, 'widget' => false,
+    'editor' => false, 'escalation_enabled' => false, 'chimera_enabled' => true,
+    'jepa_enabled' => true, 'calculator_grounding_enabled' => true,
+    'sleep_consolidation_enabled' => true, 'uncertainty_router_enabled' => true,
+    'proof_trace_enabled' => true, 'code_verification_enabled' => true,
+    'code_verify_enabled' => true,
+    'multihop_enabled' => true, 'skill_library_enabled' => true,
+    'frontier_training_enabled' => true, 'webgpu_enabled' => true, 'failure_curriculum_enabled' => true, 'self_consistency_enabled' => true, 'citation_verifier_enabled' => true, 'golden_regression_enabled' => true, 'red_team_enabled' => true, 'proof_checker_enabled' => true, 'provenance_manifest_enabled' => true, 'diagnostics_enabled' => true, 'multilingual_enabled' => true, 'accessibility_enabled' => true,
+    'error_taxonomy_enabled' => true, 'knowledge_coverage_enabled' => true,
+    'hierarchical_memory_enabled' => true, 'repo_coding_enabled' => true,
+    'multimodal_enabled' => true, 'weight_editor_enabled' => true,
+    'chimera_weight_editor_enabled' => true];
+  $clean_ai = [];
+  foreach ($bool_defaults as $k => $fb) {
+    if (array_key_exists($k, $raw_ai)) $clean_ai[$k] = $sp_ai_bool($raw_ai[$k], $fb);
+  }
+  $num_ranges = ['code_verify_max_ms' => [5000, 100, 60000, true],
+    'weight_editor_max_evaluations' => [240, 1, 5000, true],
+    'weight_editor_max_ms' => [8000, 100, 120000, true],
+    'weight_editor_max_delta' => [1.0, 0.01, 10, false],
+    'chimera_weight_branch_budget' => [0.35, 0.01, 10, false],
+    'chimera_weight_max_coordinates_per_branch' => [512, 1, 8192, true]];
+  foreach ($num_ranges as $k => $r) {
+    if (!array_key_exists($k, $raw_ai)) continue;
+    $n = is_numeric($raw_ai[$k]) ? (float) $raw_ai[$k] : (float) $r[0];
+    $n = max((float) $r[1], min((float) $r[2], $n));
+    $clean_ai[$k] = $r[3] ? (int) $n : $n;
+  }
+  $string_caps = ['site_name' => 200, 'persona_name' => 80, 'persona_voice' => 500,
+    'soul_md' => 20000, 'memory_md' => 20000, 'personality_md' => 20000];
+  foreach ($string_caps as $k => $cap) {
+    if (!array_key_exists($k, $raw_ai)) continue;
+    $v = is_string($raw_ai[$k]) ? $raw_ai[$k] : '';
+    $clean_ai[$k] = function_exists('mb_substr') ? mb_substr($v, 0, $cap) : substr($v, 0, $cap);
+  }
+  if (array_key_exists('chimera_mode', $raw_ai)) {
+    $v = is_string($raw_ai['chimera_mode']) ? strtolower($raw_ai['chimera_mode']) : '';
+    $clean_ai['chimera_mode'] = in_array($v, ['mal', 'mac', 'mag'], true) ? $v : 'mal';
+  }
+  if (array_key_exists('reasoning_preset', $raw_ai)) {
+    $v = is_string($raw_ai['reasoning_preset']) ? strtolower($raw_ai['reasoning_preset']) : '';
+    $clean_ai['reasoning_preset'] = in_array($v, ['off', '1b', '4b', '9b'], true) ? $v : '1b';
+  }
+  if (array_key_exists('escalation_url', $raw_ai)) {
+    $u = is_string($raw_ai['escalation_url']) ? trim($raw_ai['escalation_url']) : '';
+    $scheme = $u !== '' ? strtolower((string) parse_url($u, PHP_URL_SCHEME)) : '';
+    $clean_ai['escalation_url'] = in_array($scheme, ['http', 'https'], true)
+      ? esc_url_raw($u, ['http', 'https']) : '';
+  }
+  $current_ai = get_option('stanpress_ai_settings', []);
+  update_option('stanpress_ai_settings',
+    array_merge(is_array($current_ai) ? $current_ai : [], $clean_ai));
+}
 // Reactivate plugins that were active at capture, when installed.
 // Non-fatal per plugin; backend tooling the user activated stays theirs.
 $plugin_file = function ($slug) {
@@ -718,6 +934,13 @@ foreach (($d['plugins']['active'] ?? []) as $slug) {
 if (!empty($d['orionSynthexis']['pluginActive'])) {
   $file = $plugin_file('stanpress-ai');
   if ($file && !is_plugin_active($file)) activate_plugin($file, '', false, true);
+} elseif (($d['source'] ?? '') !== 'inferred'
+  && array_key_exists('pluginActive', $d['orionSynthexis'] ?? [])
+  && $d['orionSynthexis']['pluginActive'] === false) {
+  // Captured profile says the plugin was deactivated: a stale
+  // profile must not leave it running (and exporting) after restore.
+  $file = $plugin_file('stanpress-ai');
+  if ($file && is_plugin_active($file)) deactivate_plugins($file, true);
 }
 update_option('stanpress_settings_profile_applied', [
   'source' => $d['source'] ?? 'captured', 'applied' => $applied,

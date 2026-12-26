@@ -7608,6 +7608,44 @@
 				: 'reasoning-core=not-loaded',
 		};
 	};
+	/** Phase-2 code verification: delegates to the core Brain
+	 * (lazy verify siblings, bounded by codeVerifyMaxMs,
+	 * fail-closed label; Titans trace only on 'verified').
+	 * Sync finalizeAnswer cannot await it, so the code-answer
+	 * path is finalizeAnswerAsync below. */
+	MlBrain.prototype.verifyCodeAnswer = function (answerText, options) {
+		if (!this.core || !this.core.verifyCodeAnswer) {
+			var hasCode = /```/.test(String(answerText || ''));
+			return Promise.resolve({ enabled: false, blocks: [],
+				verified: false, staticVerified: false,
+				label: hasCode ? 'unverified' : 'no-code',
+				titansTraces: 0,
+				reason: 'core brain unavailable',
+				status: 'code-verify label=' +
+					(hasCode ? 'unverified' : 'no-code') +
+					' (core-unavailable)' });
+		}
+		return this.core.verifyCodeAnswer(answerText, options || {});
+	};
+	MlBrain.prototype.finalizeAnswerAsync = function (
+			query, raw, mechanism, confidence, options) {
+		options = options || {};
+		var result = this.finalizeAnswer(
+			query, raw, mechanism, confidence);
+		if (!/```/.test(String(result.text || ''))) {
+			return Promise.resolve(result);
+		}
+		return this.verifyCodeAnswer(result.text,
+			options.codeVerify || {}).then(function (v) {
+			if (Core && Core.attachCodeVerification) {
+				return Core.attachCodeVerification(result, v);
+			}
+			result.codeVerification = v;
+			result.codeVerifyLabel = v.label;
+			result.attribution += ' ' + v.status;
+			return result;
+		});
+	};
 	/** Chimera Memory Layer weight programming: delegates to
 	 * the core Brain (lazy frontier-weights module, per-branch
 	 * budgets, canary gate + rollback). Explicit/idle only. */

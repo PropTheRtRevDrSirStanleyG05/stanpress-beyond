@@ -142,13 +142,28 @@
 	function crc32(str) {
 		var c = 0xffffffff;
 		var s = String(str == null ? '' : str);
-		for (var i = 0; i < s.length; i++) {
-			c ^= s.charCodeAt(i) & 0xff;
+		var bytes;
+		if (typeof TextEncoder !== 'undefined') {
+			bytes = new TextEncoder().encode(s);
+		} else {
+			var bin = unescape(encodeURIComponent(s));
+			bytes = new Uint8Array(bin.length);
+			for (var b = 0; b < bin.length; b++) bytes[b] = bin.charCodeAt(b);
+		}
+		for (var i = 0; i < bytes.length; i++) {
+			c ^= bytes[i];
 			for (var k = 0; k < 8; k++) {
 				c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
 			}
 		}
 		return (c ^ 0xffffffff) >>> 0;
+	}
+	function isPlainObject(v) {
+		return !!v && typeof v === 'object' && !Array.isArray(v);
+	}
+	function finiteOr(v, dflt) {
+		v = Number(v);
+		return isFinite(v) ? v : dflt;
 	}
 	function f32ToB64(arr) {
 		var bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
@@ -272,37 +287,75 @@
 			});
 		});
 	}
+	var plusStoreLastSavedAt = 0;
+	function plusEnvelope(text) {
+		var savedAt = Math.max(Date.now(), plusStoreLastSavedAt + 1);
+		plusStoreLastSavedAt = savedAt;
+		return JSON.stringify({ magic: 'STANPRESS-PLUS-STORE-1',
+			savedAt: savedAt, body: String(text) });
+	}
+	function plusUnwrap(text) {
+		if (typeof text !== 'string' || !text) return null;
+		try {
+			var outer = JSON.parse(text);
+			if (outer && outer.magic === 'STANPRESS-PLUS-STORE-1') {
+				if (typeof outer.body !== 'string' ||
+					!isFinite(outer.savedAt)) return null;
+				return { body: outer.body, savedAt: Number(outer.savedAt) };
+			}
+		} catch (e) { /* legacy raw value below */ }
+		/* Legacy un-enveloped values are oldest: any enveloped
+		 * value in either backend is newer and wins. */
+		return { body: text, savedAt: 0 };
+	}
 	var PlusStore = {
 		maxBytes: PLUS_MAX_PERSIST_BYTES,
 		/* Bounded: oversize values are refused (fail closed) with
-		 * the measured byte count, never silently truncated. */
+		 * the measured byte count, never silently truncated.
+		 * Writes go to BOTH backends when possible inside a
+		 * timestamp envelope, so a later fallback write can never
+		 * be shadowed by a stale IndexedDB copy (or vice versa). */
 		save: function (key, text, maxBytes) {
 			var bytes = utf8Bytes(text);
-			var cap = maxBytes || PLUS_MAX_PERSIST_BYTES;
+			var cap = isFinite(maxBytes) && maxBytes > 0
+				? maxBytes : PLUS_MAX_PERSIST_BYTES;
 			if (bytes > cap) {
 				return Promise.resolve({
 					ok: false, bytes: bytes, capBytes: cap,
 					reason: 'plus-store value exceeds bounded cap',
 				});
 			}
-			return idbPut(key, text).then(function (ok) {
-				if (ok) return { ok: true, bytes: bytes, backend: 'indexeddb' };
+			var enveloped = plusEnvelope(text);
+			return idbPut(key, enveloped).then(function (idbOk) {
+				var lsOk = false;
 				try {
-					global.localStorage.setItem('stanpress-plus-' + key, text);
-					return { ok: true, bytes: bytes, backend: 'localstorage' };
-				} catch (e) {
-					return { ok: false, bytes: bytes, backend: 'none' };
+					global.localStorage.setItem(
+						'stanpress-plus-' + key, enveloped);
+					lsOk = true;
+				} catch (e) { lsOk = false; }
+				if (idbOk || lsOk) {
+					return { ok: true, bytes: bytes,
+						backend: idbOk && lsOk ? 'indexeddb+localstorage'
+							: idbOk ? 'indexeddb' : 'localstorage' };
 				}
+				return { ok: false, bytes: bytes, backend: 'none' };
 			});
 		},
 		load: function (key) {
-			return idbGet(key).then(function (text) {
-				if (text) return text;
+			return idbGet(key).then(function (idbText) {
+				var lsText = null;
 				try {
-					return (global.localStorage &&
-						global.localStorage.getItem('stanpress-plus-' + key)) || null;
-				} catch (e) { return null; }
-			});
+					lsText = global.localStorage &&
+						global.localStorage.getItem('stanpress-plus-' + key);
+				} catch (e) { lsText = null; }
+				var candidates = [plusUnwrap(idbText), plusUnwrap(lsText)]
+					.filter(Boolean);
+				if (!candidates.length) return null;
+				candidates.sort(function (a, b) {
+					return b.savedAt - a.savedAt;
+				});
+				return candidates[0].body;
+			}).catch(function () { return null; });
 		},
 	};
 
@@ -389,6 +442,30 @@
 				? { query: brain.lastReasoning.query,
 					preset: brain.lastReasoning.preset } : null,
 			consolidatorTraces: deepClone(this.traces),
+			presence: brain ? {
+				calcTraceKeys: 'calcTraceKeys' in brain,
+				plusTraces: 'plusTraces' in brain,
+				skillStats: 'skillStats' in brain,
+				skills: 'skills' in brain,
+				successStats: 'successStats' in brain,
+				plusRouterStats: 'plusRouterStats' in brain,
+				routerStats: 'routerStats' in brain,
+				plusRouter: 'plusRouter' in brain,
+				uncertaintyRouter: 'uncertaintyRouter' in brain,
+				router: 'router' in brain,
+				reasoningPreset: 'reasoningPreset' in brain,
+				calculatorGroundingEnabled:
+					'calculatorGroundingEnabled' in brain,
+				lastReasoning: 'lastReasoning' in brain,
+			} : {},
+			extraStats: brain ? {
+				successStats: brain.successStats
+					? deepClone(brain.successStats) : null,
+				plusRouterStats: brain.plusRouterStats
+					? deepClone(brain.plusRouterStats) : null,
+				routerStats: brain.routerStats
+					? deepClone(brain.routerStats) : null,
+			} : null,
 		};
 		snap.bytes = this.snapshotBytes(snap);
 		return snap;
@@ -407,40 +484,138 @@
 		}));
 		return bytes;
 	};
-	SleepConsolidator.prototype.restore = function (brain, snap, options) {
+	SleepConsolidator.prototype._validateSnapshot = function (snap) {
+		if (!isPlainObject(snap) || snap.version !== PLUS_VERSION) return false;
+		if (snap.chimeraPack != null &&
+			!(snap.chimeraPack instanceof Float32Array) &&
+			!Array.isArray(snap.chimeraPack)) return false;
+		if (snap.chimeraPack) {
+			for (var i = 0; i < snap.chimeraPack.length; i++) {
+				if (!isFinite(snap.chimeraPack[i])) return false;
+			}
+		}
+		if (snap.reasoningState != null &&
+			typeof snap.reasoningState !== 'string') return false;
+		if (!isPlainObject(snap.calcTraceKeys || {})) return false;
+		if (snap.plusTraces != null && !Array.isArray(snap.plusTraces)) {
+			return false;
+		}
+		if (snap.routerState != null &&
+			typeof snap.routerState !== 'string') return false;
+		if (snap.skillStats != null && !isPlainObject(snap.skillStats)) {
+			return false;
+		}
+		if (snap.reasoningPreset != null &&
+			PRESET_ORDER.indexOf(snap.reasoningPreset) === -1) return false;
+		if (snap.calculatorGroundingEnabled != null &&
+			typeof snap.calculatorGroundingEnabled !== 'boolean') return false;
+		if (!Array.isArray(snap.consolidatorTraces || [])) return false;
+		var traces = (snap.plusTraces || [])
+			.concat(snap.consolidatorTraces || []);
+		for (var t = 0; t < traces.length; t++) {
+			if (!isPlainObject(traces[t])) return false;
+		}
+		return true;
+	};
+	SleepConsolidator.prototype._restoreRaw = function (brain, snap, options) {
 		options = options || {};
-		if (!brain || !snap) return false;
 		ensureBrain(brain);
 		if (snap.chimeraPack && brain.chimera) {
 			brain.chimera.loadPack(Float32Array.from(snap.chimeraPack));
+		} else if (snap.chimeraPack && !brain.chimera) {
+			throw new Error('snapshot chimera pack has no chimera layer');
 		}
 		if (snap.reasoningState && brain.reasoningCore) {
 			if (!brain.reasoningCore.loadState(snap.reasoningState)) {
 				throw new Error('snapshot reasoning state rejected');
 			}
+		} else if (snap.reasoningState && !brain.reasoningCore) {
+			throw new Error('snapshot reasoning state has no reasoning core');
 		}
-		brain.calcTraceKeys = deepClone(snap.calcTraceKeys || {});
+		var presence = snap.presence || {};
+		if (presence.calcTraceKeys === false) delete brain.calcTraceKeys;
+		else brain.calcTraceKeys = deepClone(snap.calcTraceKeys || {});
 		if (snap.plusTraces == null) delete brain.plusTraces;
 		else brain.plusTraces = deepClone(snap.plusTraces);
 		var router = routerOf(brain, options.router);
 		if (snap.routerState && router && router.load) {
-			router.load(snap.routerState);
+			if (!router.load(snap.routerState)) {
+				throw new Error('snapshot router state rejected');
+			}
+		} else if (snap.routerState && !router) {
+			/* Router was added after the snapshot was taken (or is
+			 * absent): keep the serialized stats, drop live router
+			 * objects that did not exist at snapshot time below. */
+			brain.plusRouterStats = snap.routerState;
 		}
+		/* Remove router objects added since the snapshot. */
+		['plusRouter', 'uncertaintyRouter', 'router'].forEach(function (k) {
+			if (presence[k] === false && brain[k] &&
+				brain[k] !== options.router) delete brain[k];
+		});
 		if (snap.skillStats) {
-			if (brain.skillStats) brain.skillStats = deepClone(snap.skillStats);
-			else if (brain.skills) brain.skills = deepClone(snap.skillStats);
+			if (presence.skillStats || brain.skillStats) {
+				brain.skillStats = deepClone(snap.skillStats);
+			} else if (brain.skills) {
+				brain.skills = deepClone(snap.skillStats);
+			} else {
+				brain.skillStats = deepClone(snap.skillStats);
+			}
+		} else {
+			/* Stats added during consolidation must not survive
+			 * a rollback to a snapshot that had none. */
+			if (presence.skillStats === false) delete brain.skillStats;
+			if (presence.skills === false && isPlainObject(brain.skills)) {
+				delete brain.skills;
+			}
 		}
-		if (snap.reasoningPreset) brain.reasoningPreset = snap.reasoningPreset;
-		if (snap.calculatorGroundingEnabled != null) {
+		if (snap.extraStats) {
+			['successStats', 'plusRouterStats', 'routerStats']
+				.forEach(function (k) {
+					if (snap.extraStats[k] != null) {
+						brain[k] = deepClone(snap.extraStats[k]);
+					} else if (presence[k] === false &&
+						!(k === 'plusRouterStats' && snap.routerState &&
+							!router)) {
+						delete brain[k];
+					}
+				});
+		}
+		if (presence.reasoningPreset === false) delete brain.reasoningPreset;
+		else if (snap.reasoningPreset) {
+			brain.reasoningPreset = snap.reasoningPreset;
+		}
+		if (presence.calculatorGroundingEnabled === false) {
+			delete brain.calculatorGroundingEnabled;
+		} else if (snap.calculatorGroundingEnabled != null) {
 			brain.calculatorGroundingEnabled =
 				snap.calculatorGroundingEnabled;
 		}
 		/* Cached reasoning was computed from pre-rollback state;
 		 * drop it so the next answer recomputes from restored
 		 * weights instead of replaying a poisoned fold. */
-		brain.lastReasoning = null;
+		if (presence.lastReasoning === false) delete brain.lastReasoning;
+		else brain.lastReasoning = null;
 		this.traces = deepClone(snap.consolidatorTraces || []);
 		return true;
+	};
+	/* Atomic restore: deep-validate first, and if any step throws
+	 * mid-restore, roll back to the exact pre-restore snapshot so
+	 * the brain is never left half-restored. Returns false (never
+	 * throws) on rejection. */
+	SleepConsolidator.prototype.restore = function (brain, snap, options) {
+		if (!brain || !this._validateSnapshot(snap)) return false;
+		var backup = null;
+		try { backup = this.snapshot(brain, options); } catch (e) {}
+		try {
+			return this._restoreRaw(brain, snap, options);
+		} catch (e) {
+			if (backup) {
+				try { this._restoreRaw(brain, backup, options); }
+				catch (e2) { /* backup was live state; best effort */ }
+			}
+			return false;
+		}
 	};
 	/* Serialize a snapshot for on-device persistence (bounded).
 	 * Chimera pack travels as base64 Float32 bytes. */
@@ -456,6 +631,8 @@
 			reasoningPreset: snap.reasoningPreset,
 			calculatorGroundingEnabled: snap.calculatorGroundingEnabled,
 			consolidatorTraces: snap.consolidatorTraces,
+			presence: snap.presence || {},
+			extraStats: snap.extraStats || null,
 		};
 		var body = JSON.stringify(payload);
 		var text = JSON.stringify({
@@ -467,11 +644,43 @@
 	};
 	SleepConsolidator.prototype.deserializeSnapshot = function (text) {
 		try {
+			if (typeof text !== 'string' || !text ||
+				utf8Bytes(text) > Math.max(this.maxPersistBytes,
+					PLUS_MAX_PERSIST_BYTES)) return null;
 			var outer = JSON.parse(text);
-			if (!outer || outer.magic !== 'STANPRESS-PLUS-SNAPSHOT-1') return null;
+			if (!isPlainObject(outer) ||
+				outer.magic !== 'STANPRESS-PLUS-SNAPSHOT-1' ||
+				typeof outer.body !== 'string' ||
+				!isFinite(outer.crc)) return null;
 			if (crc32(outer.body) !== outer.crc) return null;
 			var p = JSON.parse(outer.body);
-			if (p.version !== PLUS_VERSION) return null;
+			if (!isPlainObject(p) || p.version !== PLUS_VERSION) return null;
+			if (p.chimeraPackB64 != null &&
+				typeof p.chimeraPackB64 !== 'string') return null;
+			if (p.reasoningState != null &&
+				typeof p.reasoningState !== 'string') return null;
+			if (p.calcTraceKeys != null &&
+				!isPlainObject(p.calcTraceKeys)) return null;
+			if (p.plusTraces != null && !Array.isArray(p.plusTraces)) {
+				return null;
+			}
+			if (p.routerState != null &&
+				typeof p.routerState !== 'string') return null;
+			if (p.skillStats != null && !isPlainObject(p.skillStats)) {
+				return null;
+			}
+			if (p.reasoningPreset != null &&
+				PRESET_ORDER.indexOf(p.reasoningPreset) === -1) return null;
+			if (p.calculatorGroundingEnabled != null &&
+				typeof p.calculatorGroundingEnabled !== 'boolean') {
+				return null;
+			}
+			if (p.consolidatorTraces != null &&
+				!Array.isArray(p.consolidatorTraces)) return null;
+			if (p.presence != null && !isPlainObject(p.presence)) return null;
+			if (p.extraStats != null && !isPlainObject(p.extraStats)) {
+				return null;
+			}
 			var snap = {
 				version: PLUS_VERSION,
 				chimeraPack: p.chimeraPackB64 ? b64ToF32(p.chimeraPackB64) : null,
@@ -483,7 +692,10 @@
 				reasoningPreset: p.reasoningPreset || null,
 				calculatorGroundingEnabled: p.calculatorGroundingEnabled,
 				consolidatorTraces: p.consolidatorTraces || [],
+				presence: p.presence || {},
+				extraStats: p.extraStats || null,
 			};
+			if (!this._validateSnapshot(snap)) return null;
 			snap.bytes = this.snapshotBytes(snap);
 			return snap;
 		} catch (e) { return null; }
@@ -501,13 +713,24 @@
 	};
 	SleepConsolidator.prototype.loadPersistedSnapshot = function (brain, options) {
 		var self = this;
-		return PlusStore.load('sleep-snapshot').then(function (text) {
-			if (!text) return { ok: false, reason: 'no persisted snapshot' };
-			var snap = self.deserializeSnapshot(text);
-			if (!snap) return { ok: false, reason: 'persisted snapshot rejected' };
-			self.restore(brain, snap, options);
-			return { ok: true, bytes: utf8Bytes(text) };
-		});
+		return Promise.resolve()
+			.then(function () { return PlusStore.load('sleep-snapshot'); })
+			.then(function (text) {
+				if (!text) return { ok: false, reason: 'no persisted snapshot' };
+				var snap = self.deserializeSnapshot(text);
+				if (!snap) {
+					return { ok: false, reason: 'persisted snapshot rejected' };
+				}
+				if (!self.restore(brain, snap, options)) {
+					return { ok: false, reason: 'persisted snapshot restore rejected' };
+				}
+				return { ok: true, bytes: utf8Bytes(text) };
+			})
+			.catch(function (e) {
+				return { ok: false,
+					reason: 'persisted snapshot load failed: ' +
+						String((e && e.message) || e) };
+			});
 	};
 
 	/* Held-out canary scoring. Accepts: a function(brain) ->
@@ -527,8 +750,10 @@
 			if (!canary.length) return null;
 			var total = 0, weight = 0;
 			canary.forEach(function (c) {
-				var w = c && isFinite(c.weight) ? c.weight : 1;
-				total += w * canaryCaseScore(brain, c);
+				var w = c && isFinite(c.weight) && c.weight > 0
+					? Math.min(c.weight, 1e6) : 1;
+				var score = canaryCaseScore(brain, c);
+				total += w * (isFinite(score) ? clamp01(score) : 0);
 				weight += w;
 			});
 			return weight ? clamp01(total / weight) : null;
@@ -538,8 +763,11 @@
 	function normalizeCanaryScore(v) {
 		if (v == null) return null;
 		if (typeof v === 'boolean') return v ? 1 : 0;
-		if (typeof v === 'object' && v.score != null) return clamp01(v.score);
-		return clamp01(v);
+		if (typeof v === 'object') {
+			return v.score != null && isFinite(v.score)
+				? clamp01(v.score) : null;
+		}
+		return isFinite(v) ? clamp01(v) : null;
 	}
 	function canaryCaseScore(brain, c) {
 		if (!c) return 0;
@@ -575,29 +803,34 @@
 	 * decayed-value traces. Pure: input array is not mutated. */
 	SleepConsolidator.prototype.processTraces = function (traces, options) {
 		options = options || {};
-		var now = options.now != null ? options.now : Date.now();
-		var halfLifeMs = options.halfLifeMs || 30 * 24 * 3600 * 1000;
-		var maxAgeMs = options.maxAgeMs || 90 * 24 * 3600 * 1000;
-		var minDecayed = options.minDecayed != null ? options.minDecayed : 0.05;
-		var maxTraces = options.maxTraces || this.maxTraces;
+		var now = isFinite(options.now) ? Number(options.now) : Date.now();
+		var halfLifeMs = isFinite(options.halfLifeMs) && options.halfLifeMs > 0
+			? options.halfLifeMs : 30 * 24 * 3600 * 1000;
+		var maxAgeMs = isFinite(options.maxAgeMs) && options.maxAgeMs >= 0
+			? options.maxAgeMs : 90 * 24 * 3600 * 1000;
+		var minDecayed = isFinite(options.minDecayed)
+			? options.minDecayed : 0.05;
+		var maxTraces = isFinite(options.maxTraces)
+			? Math.max(0, Math.min(100000, Math.floor(options.maxTraces)))
+			: (isFinite(this.maxTraces) ? this.maxTraces : 512);
 		var input = (traces || []).filter(function (t) {
 			return t && typeof t === 'object' && traceKey(t);
 		});
-		var seen = {};
+		var seen = new Map();
 		var deduped = 0;
 		var unique = [];
 		input.forEach(function (t) {
 			var id = traceKey(t) + '\u0000' + traceValue(t);
-			if (seen[id]) { deduped++; return; }
-			seen[id] = true;
+			if (seen.has(id)) { deduped++; return; }
+			seen.set(id, true);
 			unique.push(t);
 		});
-		var byKey = {};
+		var byKey = new Map();
 		var contradictions = [];
 		unique.forEach(function (t) {
 			var key = traceKey(t);
-			var prev = byKey[key];
-			if (!prev) { byKey[key] = t; return; }
+			var prev = byKey.get(key);
+			if (!prev) { byKey.set(key, t); return; }
 			var keepNew = traceTrust(t) > traceTrust(prev) ||
 				(traceTrust(t) === traceTrust(prev) &&
 					traceTime(t, 0) >= traceTime(prev, 0));
@@ -612,9 +845,9 @@
 				reason: traceTrust(kept) !== traceTrust(dropped)
 					? 'higher-trust' : 'newer',
 			});
-			byKey[key] = kept;
+			byKey.set(key, kept);
 		});
-		var resolved = Object.keys(byKey).map(function (k) { return byKey[k]; });
+		var resolved = Array.from(byKey.values());
 		var forgotten = 0;
 		var scored = [];
 		resolved.forEach(function (t) {
@@ -677,7 +910,8 @@
 		options = options || {};
 		var started = nowMs();
 		ensureBrain(brain);
-		var epsilon = options.epsilon != null ? options.epsilon : this.epsilon;
+		var epsilon = isFinite(options.epsilon) ? Math.max(0, options.epsilon)
+			: (isFinite(this.epsilon) ? Math.max(0, this.epsilon) : 0.02);
 		var snap = this.snapshot(brain, options);
 		var report = {
 			committed: false, rolledBack: false,
@@ -712,6 +946,7 @@
 			 * absorbCalcTraces does not retrain them. */
 			this.traces = processed.kept;
 			if (brain) {
+				if (!isPlainObject(brain.calcTraceKeys)) brain.calcTraceKeys = {};
 				brain.plusTraces = deepClone(processed.kept);
 				processed.kept.forEach(function (t) {
 					if (t.source && t.resultText) {
@@ -720,17 +955,29 @@
 				});
 			}
 			report.afterScore = this.evaluateCanary(brain, options.canary);
-			var gate = report.beforeScore == null ||
-				report.afterScore == null ||
-				report.afterScore >= report.beforeScore - epsilon;
+			var canarySupplied = options.canary != null;
+			var canaryMissing = canarySupplied &&
+				(report.beforeScore == null || report.afterScore == null ||
+					!isFinite(report.beforeScore) ||
+					!isFinite(report.afterScore));
+			var gate = !canaryMissing &&
+				(!canarySupplied ||
+					report.afterScore >= report.beforeScore - epsilon);
 			if (gate) {
 				report.committed = true;
-				report.reason = report.beforeScore == null
+				report.reason = !canarySupplied
 					? 'committed (no canary supplied)'
 					: 'committed (canary held: ' +
 						report.beforeScore.toFixed(4) + ' -> ' +
 						report.afterScore.toFixed(4) + ')';
 				this.consolidations++;
+			} else if (canaryMissing) {
+				this.restore(brain, snap, options);
+				report.rolledBack = true;
+				report.reason = 'rolled back (canary supplied but ' +
+					'returned no score: before=' + report.beforeScore +
+					' after=' + report.afterScore + ')';
+				this.rollbacks++;
 			} else {
 				this.restore(brain, snap, options);
 				report.rolledBack = true;
@@ -769,10 +1016,10 @@
 		};
 		if (usingIdle) {
 			id = global.requestIdleCallback(run,
-				{ timeout: options.timeout || 5000 });
+				{ timeout: isFinite(options.timeout) ? Math.max(0, options.timeout) : 5000 });
 		} else {
 			id = setTimeout(function () { run(null); },
-				options.delay != null ? options.delay : 0);
+				isFinite(options.delay) ? Math.max(0, options.delay) : 0);
 		}
 		return function cancel() {
 			cancelled = true;
@@ -793,21 +1040,38 @@
 
 	/* ================= 2. calibrated uncertainty router ================= */
 
+	var ROUTER_MAX_TASK_TYPES = 256;
 	function UncertaintyRouter(options) {
 		options = options || {};
-		this.stats = {}; /* taskType -> preset -> {alpha,beta,latencyEma,n} */
+		/* Null-prototype maps: '__proto__' / 'constructor' task
+		 * types are ordinary keys, never prototype pollution. */
+		this.stats = Object.create(null);
 		this.calibrationScores = []; /* nonconformity, bounded */
-		this.maxCalibration = options.maxCalibration || 512;
-		this.alpha = options.alpha != null ? options.alpha : 0.1;
-		this.targetSuccess = options.targetSuccess != null
-			? options.targetSuccess : 0.75;
+		this.maxCalibration = isFinite(options.maxCalibration)
+			? Math.max(1, Math.min(100000,
+				Math.floor(options.maxCalibration))) : 512;
+		this.maxTaskTypes = isFinite(options.maxTaskTypes)
+			? Math.max(1, Math.min(10000,
+				Math.floor(options.maxTaskTypes)))
+			: ROUTER_MAX_TASK_TYPES;
+		this.alpha = isFinite(options.alpha)
+			? Math.min(0.999, Math.max(0.001, options.alpha)) : 0.1;
+		this.targetSuccess = isFinite(options.targetSuccess)
+			? clamp01(options.targetSuccess) : 0.75;
 		this.outcomes = 0;
 	}
 	UncertaintyRouter.prototype._cell = function (taskType, preset) {
-		var task = String(taskType || 'general');
+		var task = String(taskType == null || taskType === ''
+			? 'general' : taskType).slice(0, 256);
 		var p = normalizePreset(preset);
-		if (!this.stats[task]) this.stats[task] = {};
-		if (!this.stats[task][p]) {
+		if (!Object.prototype.hasOwnProperty.call(this.stats, task)) {
+			var keys = Object.keys(this.stats);
+			while (keys.length >= this.maxTaskTypes && keys.length) {
+				delete this.stats[keys.shift()];
+			}
+			this.stats[task] = Object.create(null);
+		}
+		if (!Object.prototype.hasOwnProperty.call(this.stats[task], p)) {
 			var prior = PRESET_PRIOR_SUCCESS[p];
 			this.stats[task][p] = {
 				alpha: prior * 6, beta: (1 - prior) * 6,
@@ -859,12 +1123,20 @@
 			options = options || {};
 			var cell = this._cell(taskType, preset);
 			if (success) cell.alpha += 1; else cell.beta += 1;
-			cell.n++;
-			this.outcomes++;
+			/* Bound Beta counts: rescale preserving the mean so
+			 * stats never grow without limit. */
+			if (cell.alpha + cell.beta > 10000) {
+				var scaleDown = 5000 / (cell.alpha + cell.beta);
+				cell.alpha = Math.max(0.001, cell.alpha * scaleDown);
+				cell.beta = Math.max(0.001, cell.beta * scaleDown);
+			}
+			cell.n = Math.min(1000000000, (cell.n | 0) + 1);
+			this.outcomes = Math.min(1000000000, this.outcomes + 1);
 			if (latencyMs != null && isFinite(latencyMs) && latencyMs >= 0) {
+				var lat = Math.min(latencyMs, 3600000);
 				cell.latencyEma = cell.n === 1 && options.replaceLatencyPrior
-					? latencyMs
-					: 0.8 * cell.latencyEma + 0.2 * latencyMs;
+					? lat
+					: 0.8 * cell.latencyEma + 0.2 * lat;
 			}
 			var u = options.uncertainty != null ? clamp01(options.uncertainty)
 				: options.confidence != null
@@ -878,7 +1150,7 @@
 				}
 			}
 			return {
-				taskType: String(taskType || 'general'),
+				taskType: String(taskType == null || taskType === '' ? 'general' : taskType).slice(0, 256),
 				preset: normalizePreset(preset),
 				predictedSuccess: this.predictedSuccess(taskType, preset, u),
 				latencyEmaMs: cell.latencyEma, n: cell.n,
@@ -895,15 +1167,16 @@
 	 * configured escalation can take the question instead. */
 	UncertaintyRouter.prototype.choose = function (input) {
 		input = input || {};
-		var taskType = String(input.taskType || 'general');
-		var uncertainty = input.uncertainty == null
-			? 0.5 : clamp01(input.uncertainty);
+		var taskType = String(input.taskType == null ||
+			input.taskType === '' ? 'general' : input.taskType).slice(0, 256);
+		var uncertainty = isFinite(input.uncertainty)
+			? clamp01(input.uncertainty) : 0.5;
 		var ceiling = presetIndex(
 			input.userPreset == null ? '9b' : input.userPreset);
-		var budget = input.latencyBudgetMs != null
-			? input.latencyBudgetMs : Infinity;
-		var target = input.targetSuccess != null
-			? input.targetSuccess : this.targetSuccess;
+		var budget = isFinite(input.latencyBudgetMs)
+			? Math.max(0, input.latencyBudgetMs) : Infinity;
+		var target = isFinite(input.targetSuccess)
+			? clamp01(input.targetSuccess) : this.targetSuccess;
 		var esc = input.escalationConfigured;
 		var escalationAllowed = esc === true ||
 			(!!esc && typeof esc === 'object' &&
@@ -987,24 +1260,64 @@
 	UncertaintyRouter.prototype.load = function (text) {
 		try {
 			var p = typeof text === 'string' ? JSON.parse(text) : text;
-			if (!p || p.version !== PLUS_VERSION || !p.stats ||
-				typeof p.stats !== 'object') return false;
-			/* Validate before mutating (fail closed). */
+			if (!isPlainObject(p) || p.version !== PLUS_VERSION ||
+				!isPlainObject(p.stats)) return false;
+			/* Validate + clamp everything before mutating. */
 			var tasks = Object.keys(p.stats);
+			if (tasks.length > this.maxTaskTypes) return false;
+			var nextStats = Object.create(null);
 			for (var i = 0; i < tasks.length; i++) {
-				var presets = Object.keys(p.stats[tasks[i]] || {});
+				var task = tasks[i];
+				if (!task || task.length > 256 ||
+					!isPlainObject(p.stats[task])) return false;
+				var presets = Object.keys(p.stats[task]);
+				var nextTask = Object.create(null);
 				for (var j = 0; j < presets.length; j++) {
-					var cell = p.stats[tasks[i]][presets[j]];
-					if (!cell || !isFinite(cell.alpha) || !isFinite(cell.beta) ||
-						cell.alpha <= 0 || cell.beta <= 0) return false;
+					var preset = presets[j];
+					if (PRESET_ORDER.indexOf(preset) === -1) return false;
+					var cell = p.stats[task][preset];
+					if (!isPlainObject(cell) || !isFinite(cell.alpha) ||
+						!isFinite(cell.beta) || cell.alpha <= 0 ||
+						cell.beta <= 0 || cell.alpha > 1e6 ||
+						cell.beta > 1e6) return false;
+					if (cell.latencyEma != null &&
+						(!isFinite(cell.latencyEma) ||
+							cell.latencyEma < 0)) return false;
+					if (cell.n != null && (!isFinite(cell.n) || cell.n < 0)) {
+						return false;
+					}
+					nextTask[preset] = {
+						alpha: cell.alpha, beta: cell.beta,
+						latencyEma: cell.latencyEma == null
+							? PRESET_PRIOR_LATENCY_MS[preset]
+							: Math.min(cell.latencyEma, 3600000),
+						n: Math.min(1000000000,
+							Math.floor(cell.n || 0)),
+					};
 				}
+				nextStats[task] = nextTask;
 			}
-			this.stats = deepClone(p.stats);
-			this.calibrationScores = (p.calibrationScores || [])
-				.filter(isFinite).slice(-this.maxCalibration);
-			if (isFinite(p.alpha)) this.alpha = p.alpha;
-			if (isFinite(p.targetSuccess)) this.targetSuccess = p.targetSuccess;
-			this.outcomes = p.outcomes | 0;
+			if (p.calibrationScores != null &&
+				!Array.isArray(p.calibrationScores)) return false;
+			var scores = (p.calibrationScores || [])
+				.filter(function (v) { return isFinite(v); })
+				.map(clamp01).slice(-this.maxCalibration);
+			if (p.alpha != null && !isFinite(p.alpha)) return false;
+			if (p.targetSuccess != null && !isFinite(p.targetSuccess)) {
+				return false;
+			}
+			if (p.outcomes != null &&
+				(!isFinite(p.outcomes) || p.outcomes < 0)) return false;
+			this.stats = nextStats;
+			this.calibrationScores = scores;
+			if (isFinite(p.alpha)) {
+				this.alpha = Math.min(0.999, Math.max(0.001, p.alpha));
+			}
+			if (isFinite(p.targetSuccess)) {
+				this.targetSuccess = clamp01(p.targetSuccess);
+			}
+			this.outcomes = Math.min(1000000000,
+				Math.floor(p.outcomes || 0));
 			return true;
 		} catch (e) { return false; }
 	};
@@ -1037,17 +1350,26 @@
 		}
 		return hashString('no-brain-state');
 	}
+	function sentenceContainsValue(sentence, valueText) {
+		var v = String(valueText || '').trim();
+		if (!v) return false;
+		var escaped = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		/* Whole-token match: verified "2" must not mark a sentence
+		 * containing "12" or "2.5" as verified. */
+		return new RegExp('(^|[^0-9A-Za-z_.])' + escaped +
+			'($|[^0-9A-Za-z_.])').test(sentence);
+	}
 	function splitAnswerSpans(text, calcChecks, citations) {
 		var sentences = String(text || '')
 			.split(/(?<=[.!?])\s+/).map(function (s) { return s.trim(); })
 			.filter(Boolean);
 		if (!sentences.length && text) sentences = [String(text)];
-		var verifiedValues = (calcChecks || []).map(function (c) {
-			return c.resultText;
-		}).filter(Boolean);
+		var verifiedValues = (calcChecks || [])
+			.filter(function (c) { return c && c.verified === true; })
+			.map(function (c) { return c.resultText; }).filter(Boolean);
 		return sentences.map(function (sentence) {
 			var verified = verifiedValues.some(function (v) {
-				return sentence.indexOf(v) !== -1;
+				return sentenceContainsValue(sentence, v);
 			});
 			return {
 				text: sentence,
@@ -1071,10 +1393,27 @@
 			result.text != null ? result.text
 			: input.answer != null ? input.answer : '');
 		var grounding = result.grounding || decision.grounding || {};
-		var calcChecks = (grounding.calculations || []).map(function (t) {
+		var calcChecks = (Array.isArray(grounding.calculations)
+			? grounding.calculations : []).map(function (t) {
+			t = isPlainObject(t) ? t : {};
+			var value = isFinite(t.value) ? Number(t.value) : null;
+			var resultText = t.resultText == null ? '' : String(t.resultText);
+			/* Verified only when actually verified: an explicit
+			 * flag, or calculator-grounding evidence (enabled gate
+			 * with verified numerals / protected values covering
+			 * this result). A bare calculations array supplied by a
+			 * caller is not verification. */
+			var evidence = t.verified === true ||
+				(grounding.enabled !== false && value !== null &&
+					((isFinite(grounding.verifiedNumerals) &&
+						grounding.verifiedNumerals > 0) ||
+					 (Array.isArray(grounding.protectedValues) &&
+						grounding.protectedValues.map(String)
+							.indexOf(resultText) !== -1)));
 			return {
-				source: t.source || '', resultText: t.resultText || '',
-				value: t.value != null ? t.value : null, verified: true,
+				source: t.source == null ? '' : String(t.source),
+				resultText: resultText,
+				value: value, verified: !!evidence,
 			};
 		});
 		var reasoning = decision.reasoning || result.reasoning || null;
@@ -1091,21 +1430,27 @@
 			answerHash: hashString(answerText),
 			citations: citations,
 			calculatorChecks: calcChecks,
-			verifiedNumerals: grounding.verifiedNumerals || 0,
+			verifiedNumerals: isFinite(grounding.verifiedNumerals)
+				? Math.max(0, Math.floor(grounding.verifiedNumerals)) : 0,
 			corrected: grounding.corrected || [],
 			preset: reasoning ? normalizePreset(reasoning.preset)
 				: (input.preset ? normalizePreset(input.preset) : null),
-			passes: reasoning
-				? (reasoning.passesExecuted != null
-					? reasoning.passesExecuted : reasoning.passes || null)
+			passes: reasoning && isFinite(
+					reasoning.passesExecuted != null
+						? reasoning.passesExecuted : reasoning.passes)
+				? Math.max(0, Math.floor(
+					reasoning.passesExecuted != null
+						? reasoning.passesExecuted : reasoning.passes))
 				: null,
 			halt: reasoning
 				? (reasoning.haltReason || reasoning.halted ||
 					reasoning.halt || null) : null,
-			confidence: result.confidence != null ? result.confidence : null,
-			uncertainty: decision.uncertainty != null
-				? decision.uncertainty
-				: (result.uncertainty != null ? result.uncertainty : null),
+			confidence: isFinite(result.confidence)
+				? clamp01(result.confidence) : null,
+			uncertainty: isFinite(decision.uncertainty)
+				? clamp01(decision.uncertainty)
+				: (isFinite(result.uncertainty)
+					? clamp01(result.uncertainty) : null),
 			mechanism: result.mechanism ||
 				(citations.length ? 'extractive-cited'
 					: decision.strategy || 'extractive'),
@@ -1136,7 +1481,10 @@
 		return hashString(canonical(copy));
 	}
 	function verifyProofTrace(trace) {
-		if (!trace || trace.version !== PLUS_VERSION) {
+		if (!isPlainObject(trace) || trace.version !== PLUS_VERSION ||
+			typeof trace.answer !== 'string' ||
+			typeof trace.answerHash !== 'string' ||
+			typeof trace.traceHash !== 'string') {
 			return { ok: false, reason: 'unsupported proof trace version' };
 		}
 		if (hashString(trace.answer || '') !== trace.answerHash) {
@@ -1156,11 +1504,35 @@
 			return { matches: false, deterministic: false,
 				reason: verified.reason };
 		}
-		var result = typeof kb === 'function'
-			? kb(trace.question)
-			: kb && kb.answer ? kb.answer(trace.question) : null;
-		var replayText = result && result.text != null
-			? String(result.text) : '';
+		if (typeof kb !== 'function' && !(kb && kb.answer)) {
+			return { matches: false, deterministic: false,
+				reason: 'no knowledge base supplied for replay',
+				question: trace.question,
+				expectedHash: trace.answerHash, replayHash: null,
+				answerText: trace.answer, replayText: null,
+				traceHash: trace.traceHash };
+		}
+		var result;
+		try {
+			result = typeof kb === 'function'
+				? kb(trace.question) : kb.answer(trace.question);
+		} catch (e) {
+			return { matches: false, deterministic: false,
+				reason: 'replay threw: ' + String((e && e.message) || e),
+				question: trace.question,
+				expectedHash: trace.answerHash, replayHash: null,
+				answerText: trace.answer, replayText: null,
+				traceHash: trace.traceHash };
+		}
+		if (!result || result.text == null) {
+			return { matches: false, deterministic: false,
+				reason: 'replay produced no answer text',
+				question: trace.question,
+				expectedHash: trace.answerHash, replayHash: null,
+				answerText: trace.answer, replayText: null,
+				traceHash: trace.traceHash };
+		}
+		var replayText = String(result.text);
 		var replayHash = hashString(replayText);
 		return {
 			matches: replayText === trace.answer &&
@@ -1171,8 +1543,7 @@
 			replayHash: replayHash,
 			answerText: trace.answer,
 			replayText: replayText,
-			mechanism: result && result.mechanism
-				? result.mechanism : trace.mechanism,
+			mechanism: result.mechanism ? result.mechanism : trace.mechanism,
 			traceHash: trace.traceHash,
 		};
 	}
@@ -1188,7 +1559,8 @@
 		var summary = doc.createElement('summary');
 		summary.textContent = 'Proof trace — ' + (trace.mechanism || '') +
 			' · confidence ' +
-			(trace.confidence == null ? 'n/a' : Number(trace.confidence).toFixed(2)) +
+			(isFinite(trace.confidence)
+				? Number(trace.confidence).toFixed(2) : 'n/a') +
 			(trace.preset ? ' · reasoning preset ' + trace.preset +
 				' (' + trace.passes + ' passes)' : '');
 		details.appendChild(summary);
@@ -1203,7 +1575,8 @@
 		];
 		(trace.calculatorChecks || []).forEach(function (c) {
 			lines.push('Calculator check: ' + c.source + ' = ' +
-				c.resultText + ' (verified)');
+				c.resultText + (c.verified === true
+					? ' (verified)' : ' (unverified)'));
 		});
 		(trace.citations || []).forEach(function (c) {
 			lines.push('Citation: ' + c.title + ' — ' + c.url +
@@ -1344,10 +1717,11 @@
 
 	function Governor(options) {
 		options = options || {};
-		this.latencyEmaMs = options.latencyEmaMs != null
-			? options.latencyEmaMs : null;
+		this.latencyEmaMs = isFinite(options.latencyEmaMs) &&
+			options.latencyEmaMs >= 0 ? options.latencyEmaMs : null;
 		this.latencyCount = 0;
-		this.alpha = options.alpha != null ? options.alpha : 0.2;
+		this.alpha = isFinite(options.alpha)
+			? Math.min(1, Math.max(0, options.alpha)) : 0.2;
 	}
 	Governor.prototype.recordLatency = function (ms) {
 		if (ms == null || !isFinite(ms) || ms < 0) return this.latencyEmaMs;
@@ -1505,7 +1879,8 @@
 		try {
 			adapter = typeof json === 'string' ? JSON.parse(json) : json;
 		} catch (e) { return reject('adapter is not valid JSON'); }
-		if (!adapter || adapter.magic !== 'STANPRESS-PLUS-ADAPTER-1') {
+		if (!isPlainObject(adapter) ||
+			adapter.magic !== 'STANPRESS-PLUS-ADAPTER-1') {
 			return reject('adapter magic mismatch');
 		}
 		if (adapter.version !== PLUS_VERSION) {

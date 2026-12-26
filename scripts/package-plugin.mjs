@@ -24,6 +24,47 @@ export function pluginVersion(phpSource) {
   return m[1];
 }
 
+/** The only JS assets that ship. A new asset must be added here
+ * deliberately; unknown files in assets/ fail packaging instead of
+ * silently riding into the zip. */
+export const PLUGIN_ASSETS = [
+  "editor.js",
+  "stanpress-ai-additions.js",
+  "stanpress-ai-extra.js",
+  "stanpress-ai-loader.js",
+  "stanpress-ai-fluency.js",
+  "stanpress-ai-frontier-code.js",
+  "stanpress-ai-frontier-knowledge.js",
+  "stanpress-ai-frontier-training.js",
+  "stanpress-ai-frontier-weights.js",
+  "stanpress-ai-harness.js",
+  "stanpress-ai-kb.js",
+  "stanpress-ai-ml.js",
+  "stanpress-ai-plus.js",
+  "stanpress-ai-reason.js",
+  "stanpress-ai-reasoning.js",
+  "stanpress-ai-skills.js",
+  "stanpress-ai-symbolic.js",
+  "stanpress-ai-verify-langs.js",
+  "stanpress-ai-verify.js",
+  "stanpress-ai.js",
+];
+
+/** Header Version, STANPRESS_AI_VERSION constant, and readme Stable
+ * tag must agree, or packaging fails closed. */
+export function checkVersionConsistency(phpSource, readmeSource) {
+  const header = pluginVersion(phpSource);
+  const constant = phpSource.match(/define\(\s*'STANPRESS_AI_VERSION',\s*'([^']+)'\s*\)/)?.[1];
+  const stable = readmeSource.match(/^Stable tag:\s*(\S+)/m)?.[1];
+  if (!constant) throw new Error("STANPRESS_AI_VERSION constant not found");
+  if (!stable) throw new Error("readme.txt Stable tag not found");
+  if (header !== constant || header !== stable) {
+    throw new Error(
+      `plugin version mismatch: header ${header}, constant ${constant}, readme Stable tag ${stable}`);
+  }
+  return header;
+}
+
 /** Allowlist of shipped files: [sourcePath, pathInsideZip]. */
 export function pluginFiles() {
   const files = [
@@ -36,8 +77,13 @@ export function pluginFiles() {
     ["knowledge-pack-example/MEMORY.md", `${SLUG}/knowledge-pack-example/MEMORY.md`],
     ["knowledge-pack-example/PERSONALITY.md", `${SLUG}/knowledge-pack-example/PERSONALITY.md`],
   ].map(([src, dest]) => [join(PLUGIN_DIR, src), dest]);
-  for (const name of readdirSync(join(PLUGIN_DIR, "assets")).sort()) {
-    if (name.endsWith(".js")) files.push([join(PLUGIN_DIR, "assets", name), `${SLUG}/assets/${name}`]);
+  const onDisk = readdirSync(join(PLUGIN_DIR, "assets")).sort();
+  const unknown = onDisk.filter((name) => !PLUGIN_ASSETS.includes(name));
+  if (unknown.length) {
+    throw new Error(`unknown plugin asset(s) not in allowlist: ${unknown.join(", ")}`);
+  }
+  for (const name of PLUGIN_ASSETS) {
+    files.push([join(PLUGIN_DIR, "assets", name), `${SLUG}/assets/${name}`]);
   }
   files.push([join(root, "LICENSE"), `${SLUG}/LICENSE`]);
   return files.sort((a, b) => (a[1] < b[1] ? -1 : 1));
@@ -103,7 +149,9 @@ export function buildZip(entries) {
 }
 
 export function packagePlugin(outDir = join(root, "dist")) {
-  const version = pluginVersion(readFileSync(join(PLUGIN_DIR, "stanpress-ai.php"), "utf8"));
+  const version = checkVersionConsistency(
+    readFileSync(join(PLUGIN_DIR, "stanpress-ai.php"), "utf8"),
+    readFileSync(join(PLUGIN_DIR, "readme.txt"), "utf8"));
   const entries = pluginFiles().map(([src, dest]) => {
     if (!statSync(src).isFile()) throw new Error(`missing plugin file: ${relative(root, src)}`);
     return [dest, readFileSync(src)];

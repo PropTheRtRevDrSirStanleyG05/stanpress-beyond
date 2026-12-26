@@ -1,6 +1,6 @@
 [package]
 name = "stanpress-beyond"
-version = "0.1.10"
+version = "0.1.11"
 description = "StanPress Beyond by STANBEYOND — Tauri shell embedding WordPress Playground/Gutenberg to edit static GitHub sites"
 authors = ["Stanley Garland"]
 license = "GPL-2.0-or-later"

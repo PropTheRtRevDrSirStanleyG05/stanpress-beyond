@@ -39,7 +39,11 @@ describe("skills module: asset, disclosures, resident", () => {
     console.log(
       `skills lazy asset bytes=${bytes} residentEstimate=${resident} ` +
       `sandbox=${SK.SKILLS_ASSET_INFO.sandbox}`);
-    expect(bytes).toBeLessThan(64 * 1024);
+    // Cap raised 64→96 KiB in the 2026-12-26 bug hunt: verifier
+    // hardening (host-side comparison, sandbox lockdown, persistence
+    // arbitration) grew the lazy asset to ~93.5 KB. Still lazy-loaded
+    // on chat open only, never default payload.
+    expect(bytes).toBeLessThan(96 * 1024);
     expect(resident).toBeLessThan(128 * 1024);
     expect(SK.SKILLS_ASSET_INFO.lazy).toBe(true);
     expect(SK.SKILLS_ASSET_INFO.clientSide).toBe(true);

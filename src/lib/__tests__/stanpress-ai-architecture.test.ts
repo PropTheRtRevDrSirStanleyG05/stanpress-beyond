@@ -38,7 +38,7 @@ describe("architecture settings export", () => {
     const script = personaConfigScript(
       { personaName: "Orion", personaVoice: "" }, {});
     const json = JSON.parse(
-      script.replace(/^<script>window\.STANPRESS_AI_CONFIG=/, "")
+      script.replace(/^<script[^>]*>window\.STANPRESS_AI_CONFIG=/, "")
         .replace(/;<\/script>$/, ""));
     expect(json.sleepConsolidationEnabled).toBe(true);
     expect(json.uncertaintyRouterEnabled).toBe(true);

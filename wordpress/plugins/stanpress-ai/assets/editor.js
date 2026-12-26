@@ -159,6 +159,16 @@
 			el('p', null, persona().personaName + ' — client-side Chimera+Pseudo-AI.' +
 				(persona().personaVoice ? ' Voice: ' + persona().personaVoice : '') +
 				' Suggestions are never applied without your Accept.'),
+			/* Fixed disclosures (non-removable, same wording as the
+			 * chat page/widget/settings): persona renames keep them. */
+			el('p', { className: 'stanpress-ai-disclosure' },
+				persona().personaName + ' is an Educational AI Technology ' +
+				'developed by STANBEYOND / The Stanley Garland Institute.'),
+			el('p', { className: 'stanpress-ai-privacy-disclosure' },
+				persona().personaName + ' runs locally in your browser. ' +
+				'Your personal Knowledge Packs and chats stay on your device — ' +
+				'the website you are visiting never harvests them to improve ' +
+				'this AI or to help build other AI.'),
 			el('button', {
 				type: 'button', className: 'components-button is-primary',
 				onClick: refresh,

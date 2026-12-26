@@ -98,6 +98,18 @@
 
 	/* ---------------------------------------------------- utilities */
 	function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
+	function clampFinite(v, lo, hi, dflt) {
+		v = Number(v);
+		if (!isFinite(v)) return dflt;
+		return Math.max(lo, Math.min(hi, v));
+	}
+	function setOwn(obj, key, value) {
+		Object.defineProperty(obj, key, {
+			value: value, enumerable: true,
+			writable: true, configurable: true,
+		});
+		return obj;
+	}
 	function byteLength(text) {
 		if (typeof TextEncoder !== 'undefined') {
 			return new TextEncoder().encode(String(text)).length;
@@ -217,9 +229,14 @@
 		while (b < m) { out.push({ t: '+', line: bLines[b] }); b++; }
 		return out;
 	}
+	function sanitizeDiffPath(path) {
+		return String(path == null ? '' : path)
+			.replace(/\r/g, '\\r').replace(/\n/g, '\\n')
+			.replace(/[\u0000-\u001f\u007f]/g, '?');
+	}
 	function generateUnifiedDiff(path, before, after, context) {
 		if (before === after) return '';
-		var ctx = context == null ? 3 : clamp(context, 0, 10);
+		var ctx = Math.floor(clampFinite(context, 0, 10, 3));
 		var aLines = String(before == null ? '' : before).split('\n');
 		var bLines = String(after == null ? '' : after).split('\n');
 		var ops = diffOps(aLines, bLines);
@@ -245,7 +262,8 @@
 			else { hunks.push([start, end]); start = s; end = e; }
 		}
 		hunks.push([start, end]);
-		var out = ['--- a/' + path, '+++ b/' + path];
+		var safePath = sanitizeDiffPath(path);
+		var out = ['--- a/' + safePath, '+++ b/' + safePath];
 		hunks.forEach(function (h) {
 			var slice = ops.slice(h[0], h[1] + 1);
 			var aCount = slice.filter(function (o) {
@@ -261,15 +279,15 @@
 		return out.join('\n') + '\n';
 	}
 	function generateRepoDiff(beforeFiles, afterFiles) {
-		var paths = {};
+		var paths = new Set();
 		Object.keys(beforeFiles || {}).forEach(function (p) {
-			paths[p] = true;
+			paths.add(p);
 		});
 		Object.keys(afterFiles || {}).forEach(function (p) {
-			paths[p] = true;
+			paths.add(p);
 		});
 		var parts = [], changed = [];
-		Object.keys(paths).sort().forEach(function (p) {
+		Array.from(paths).sort().forEach(function (p) {
 			var d = generateUnifiedDiff(p,
 				(beforeFiles || {})[p], (afterFiles || {})[p]);
 			if (d) { parts.push(d); changed.push(p); }
@@ -313,15 +331,28 @@
 		}
 		return out.join('');
 	}
-	function generateMutationsInternal(code) {
+	function mutationCap(code, limit) {
+		var byBytes = Math.floor(4194304 / Math.max(1, code.length + 64));
+		var cap = Math.max(16, Math.min(1024, byBytes));
+		if (isFinite(limit)) {
+			cap = Math.min(cap, Math.max(0, Math.floor(limit)));
+		}
+		return cap;
+	}
+	function generateMutationsInternal(code, limit) {
+		code = String(code == null ? '' : code);
+		var cap = mutationCap(code, limit);
 		var masked = maskCode(code);
-		var candidates = [], seen = {};
-		seen[code] = true;
+		var candidates = [], seen = new Set();
+		seen.add(fnvHex(code) + ':' + code.length);
 		function add(mutated, repair) {
-			if (!mutated || seen[mutated]) return;
-			seen[mutated] = true;
+			if (!mutated || candidates.length >= cap) return;
+			var key = fnvHex(mutated) + ':' + mutated.length;
+			if (seen.has(key)) return;
+			seen.add(key);
 			candidates.push({ code: mutated, repair: repair });
 		}
+		function full() { return candidates.length >= cap; }
 		function replaceAt(idx, len, text) {
 			return code.slice(0, idx) + text + code.slice(idx + len);
 		}
@@ -329,6 +360,7 @@
 		 * one-line bodies. */
 		var lines = code.split('\n'), offset = 0;
 		lines.forEach(function (line) {
+			if (full()) return;
 			var m = line.match(/^(\s*)([A-Za-z_$][\w$.]*(?:\s*\([^)]*\))?(?:\s*[-+*/%]\s*[\w$.]+(?:\s*\([^)]*\))?)+)\s*;?\s*$/);
 			if (m && !/\breturn\b/.test(line) && line.indexOf('=') === -1) {
 				add(replaceAt(offset + m[1].length, 0, 'return '),
@@ -338,14 +370,14 @@
 			offset += line.length + 1;
 		});
 		var reBare = /\{\s*([A-Za-z_$][\w$.]*(?:\s*\([^)]*\))?(?:\s*[-+*/%]\s*[\w$.]+(?:\s*\([^)]*\))?)+)\s*;?\s*\}/g, mB;
-		while ((mB = reBare.exec(masked)) !== null) {
+		while (!full() && (mB = reBare.exec(masked)) !== null) {
 			add(replaceAt(mB.index + mB[0].indexOf(mB[1]), 0, 'return '),
 				'add missing return before "' +
 				mB[1].trim().slice(0, 40) + '"');
 		}
 		/* Arithmetic operator swaps. */
 		var reArith = /[-+*/%]/g, mA;
-		while ((mA = reArith.exec(masked)) !== null) {
+		while (!full() && (mA = reArith.exec(masked)) !== null) {
 			var idx = mA.index, op = mA[0];
 			var before = masked[idx - 1] || '', after = masked[idx + 1] || '';
 			if (before === op || after === op || after === '=' ||
@@ -355,7 +387,7 @@
 			if ((op === '+' || op === '-') &&
 				!/[\w$)\]]/.test(prevNonSpace)) continue;
 			['+', '-', '*', '/', '%'].forEach(function (alt) {
-				if (alt === op) return;
+				if (alt === op || full()) return;
 				add(replaceAt(idx, 1, alt),
 					"operator '" + op + "' -> '" + alt +
 					"' at offset " + idx);
@@ -369,7 +401,7 @@
 			'!=': ['==', '!=='], '!==': ['===', '!='],
 		};
 		var reCmp = /===|!==|==|!=|<=|>=|<|>/g, mC;
-		while ((mC = reCmp.exec(masked)) !== null) {
+		while (!full() && (mC = reCmp.exec(masked)) !== null) {
 			if ((mC[0] === '<' && masked[mC.index + 1] === '<') ||
 				(mC[0] === '>' && masked[mC.index + 1] === '>')) continue;
 			(function (i2, op2) {
@@ -382,7 +414,7 @@
 		}
 		/* Logical flips. */
 		var reLog = /&&|\|\|/g, mL;
-		while ((mL = reLog.exec(masked)) !== null) {
+		while (!full() && (mL = reLog.exec(masked)) !== null) {
 			var altLog = mL[0] === '&&' ? '||' : '&&';
 			add(replaceAt(mL.index, 2, altLog),
 				"logical '" + mL[0] + "' -> '" + altLog +
@@ -390,7 +422,7 @@
 		}
 		/* Off-by-one numeric literals. */
 		var reNum = /\b\d+(?:\.\d+)?\b/g, mN;
-		while ((mN = reNum.exec(masked)) !== null) {
+		while (!full() && (mN = reNum.exec(masked)) !== null) {
 			(function (i2, text) {
 				var val = parseFloat(text);
 				var isInt = text.indexOf('.') === -1;
@@ -406,7 +438,9 @@
 		}
 		return candidates;
 	}
-	function missingExportMutations(code) {
+	function missingExportMutations(code, limit) {
+		code = String(code == null ? '' : code);
+		var cap = mutationCap(code, limit);
 		var masked = maskCode(code);
 		var declared = [], seenDecl = {};
 		var reDecl = /(?:^|\n)\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)|(?:^|\n)\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|class\b)|(?:^|\n)\s*class\s+([A-Za-z_$][\w$]*)/g, m;
@@ -434,7 +468,7 @@
 			.test(masked) || Object.keys(exported).length > 0;
 		var out = [];
 		declared.forEach(function (name) {
-			if (exported[name]) return;
+			if (exported[name] || out.length >= cap) return;
 			out.push({
 				code: code.replace(/\s*$/, '\n') +
 					'module.exports.' + name + ' = ' + name + ';\n',
@@ -444,7 +478,7 @@
 			});
 		});
 		if (!hasAnyExport && declared.length === 1 &&
-			!exported[declared[0]]) {
+			!exported[declared[0]] && out.length < cap) {
 			out.push({
 				code: code.replace(/\s*$/, '\n') +
 					'module.exports = ' + declared[0] + ';\n' +
@@ -457,17 +491,21 @@
 		}
 		return out;
 	}
-	function extensionMutations(code) {
+	function extensionMutations(code, limit) {
+		code = String(code == null ? '' : code);
+		var cap = mutationCap(code, limit);
 		var masked = maskCode(code);
-		var out = [], seen = {};
-		seen[code] = true;
+		var out = [], seen = new Set();
+		seen.add(fnvHex(code) + ':' + code.length);
 		function add(mutated, repair, kind) {
-			if (!mutated || seen[mutated]) return;
-			seen[mutated] = true;
+			if (!mutated || out.length >= cap) return;
+			var key = fnvHex(mutated) + ':' + mutated.length;
+			if (seen.has(key)) return;
+			seen.add(key);
 			out.push({ code: mutated, repair: repair, kind: kind });
 		}
 		var reBool = /\b(true|false)\b/g, m;
-		while ((m = reBool.exec(masked)) !== null) {
+		while (out.length < cap && (m = reBool.exec(masked)) !== null) {
 			var alt = m[0] === 'true' ? 'false' : 'true';
 			add(code.slice(0, m.index) + alt +
 				code.slice(m.index + m[0].length),
@@ -475,7 +513,7 @@
 				' at offset ' + m.index, 'boolean-flip');
 		}
 		var reInc = /\+\+|--/g;
-		while ((m = reInc.exec(masked)) !== null) {
+		while (out.length < cap && (m = reInc.exec(masked)) !== null) {
 			var altInc = m[0] === '++' ? '--' : '++';
 			add(code.slice(0, m.index) + altInc +
 				code.slice(m.index + 2),
@@ -484,27 +522,31 @@
 		}
 		return out;
 	}
-	function mutationsForFile(code, preferExportFirst) {
+	function mutationsForFile(code, preferExportFirst, limit) {
+		code = String(code == null ? '' : code);
+		var cap = mutationCap(code, limit);
 		var skills = global.StanPressAISkills;
 		var base, source;
 		if (skills && skills.CodeVerifier &&
 			typeof skills.CodeVerifier.generateMutations === 'function') {
-			base = skills.CodeVerifier.generateMutations(code);
+			base = skills.CodeVerifier.generateMutations(code, cap);
 			source = 'stanpress-ai-skills';
 		} else {
-			base = generateMutationsInternal(code);
+			base = generateMutationsInternal(code, cap);
 			source = 'internal-fallback';
 		}
-		var exportsMut = missingExportMutations(code);
-		var ext = extensionMutations(code);
+		var exportsMut = missingExportMutations(code, cap);
+		var ext = extensionMutations(code, cap);
 		var all = preferExportFirst
 			? exportsMut.concat(base, ext)
 			: base.concat(ext, exportsMut);
-		var seen = {}, deduped = [];
-		seen[code] = true;
+		var seen = new Set(), deduped = [];
+		seen.add(fnvHex(code) + ':' + code.length);
 		all.forEach(function (mut) {
-			if (!mut || !mut.code || seen[mut.code]) return;
-			seen[mut.code] = true;
+			if (!mut || !mut.code || deduped.length >= cap) return;
+			var key = fnvHex(mut.code) + ':' + mut.code.length;
+			if (seen.has(key)) return;
+			seen.add(key);
 			deduped.push({
 				code: mut.code, repair: mut.repair,
 				kind: mut.kind || 'mutation',
@@ -524,26 +566,108 @@
 	var SHADOW_NAMES = ['fetch', 'XMLHttpRequest', 'WebSocket',
 		'importScripts', 'Worker', 'document', 'window', 'localStorage',
 		'sessionStorage', 'indexedDB', 'navigator', 'location',
-		'globalThis', 'self', 'require', 'process'];
+		'globalThis', 'self', 'process', 'Buffer',
+		'BroadcastChannel', 'EventSource', 'caches'];
 	var NETWORK_ERROR = 'network disabled in code sandbox';
+	var FALLBACK_WARNING = 'unverified-sandbox: function-fallback ' +
+		'is not a security boundary';
+	function sandboxMarker(sandbox) {
+		return {
+			sandboxVerified: sandbox === 'worker',
+			sandboxSecurityBoundary: sandbox === 'worker',
+			sandboxWarning: sandbox === 'function-fallback'
+				? FALLBACK_WARNING : null,
+		};
+	}
+	/* Self-contained harness (serialized into Worker/fallback).
+	 * Per-module frozen assert/expect/console/test copies: a
+	 * candidate module cannot neuter the assertions the test
+	 * module will use, and test registration is only enabled
+	 * while loading a test file. Expected values live in the
+	 * test files themselves; the harness comparator is closure-
+	 * private and unreachable from candidate scope. */
 	function repoHarnessMain(__files, __testPaths, console, __shadow) {
 		var SHADOW = ['fetch', 'XMLHttpRequest', 'WebSocket',
 			'importScripts', 'Worker', 'document', 'window',
 			'localStorage', 'sessionStorage', 'indexedDB', 'navigator',
-			'location', 'globalThis', 'self', 'require', 'process'];
+			'location', 'globalThis', 'self', 'process',
+			'Buffer', 'BroadcastChannel', 'EventSource', 'caches'];
 		var shadowVals = SHADOW.map(function (name) {
 			return __shadow ? __shadow[name] : undefined;
 		});
+		var files = Object.create(null);
+		Object.keys(__files || {}).forEach(function (p) {
+			files[p] = String(__files[p]);
+		});
+		Object.freeze(files);
+		var testPathSet = new Set(__testPaths || []);
 		var results = [];
 		var registry = [];
 		var assertionCount = 0;
 		var describeStack = [];
-		function deepEqual(a, b) {
+		var asyncErrors = [];
+		function deepEqual(a, b, seen) {
 			if (a === b) return true;
 			if (typeof a === 'number' && typeof b === 'number' &&
 				a !== a && b !== b) return true;
 			if (!a || !b || typeof a !== 'object' ||
 				typeof b !== 'object') return false;
+			seen = seen || new Map();
+			if (seen.get(a) === b) return true;
+			seen.set(a, b);
+			var tagA = Object.prototype.toString.call(a);
+			var tagB = Object.prototype.toString.call(b);
+			if (tagA === '[object Date]' || tagB === '[object Date]') {
+				return tagA === tagB && a.getTime() === b.getTime();
+			}
+			if (tagA === '[object RegExp]' ||
+				tagB === '[object RegExp]') {
+				return tagA === tagB && a.source === b.source &&
+					a.flags === b.flags;
+			}
+			if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+				if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b) ||
+					a.length !== b.length) return false;
+				for (var ti = 0; ti < a.length; ti++) {
+					if (!deepEqual(a[ti], b[ti], seen)) return false;
+				}
+				return true;
+			}
+			if (tagA === '[object Map]' || tagB === '[object Map]') {
+				if (tagA !== tagB || a.size !== b.size) return false;
+				var bEntries = Array.from(b.entries());
+				var used = new Array(bEntries.length).fill(false);
+				for (var entry of a.entries()) {
+					var found = false;
+					for (var mi = 0; mi < bEntries.length; mi++) {
+						if (used[mi]) continue;
+						if (deepEqual(entry[0], bEntries[mi][0],
+								new Map(seen)) &&
+							deepEqual(entry[1], bEntries[mi][1],
+								new Map(seen))) {
+							used[mi] = true; found = true; break;
+						}
+					}
+					if (!found) return false;
+				}
+				return true;
+			}
+			if (tagA === '[object Set]' || tagB === '[object Set]') {
+				if (tagA !== tagB || a.size !== b.size) return false;
+				var bVals = Array.from(b.values());
+				var usedS = new Array(bVals.length).fill(false);
+				for (var val of a.values()) {
+					var foundS = false;
+					for (var si = 0; si < bVals.length; si++) {
+						if (usedS[si]) continue;
+						if (deepEqual(val, bVals[si], new Map(seen))) {
+							usedS[si] = true; foundS = true; break;
+						}
+					}
+					if (!foundS) return false;
+				}
+				return true;
+			}
 			if (Array.isArray(a) !== Array.isArray(b)) return false;
 			var ka = Object.keys(a), kb = Object.keys(b);
 			if (ka.length !== kb.length) return false;
@@ -551,105 +675,204 @@
 				if (!Object.prototype.hasOwnProperty.call(b, ka[i])) {
 					return false;
 				}
-				if (!deepEqual(a[ka[i]], b[ka[i]])) return false;
+				if (!deepEqual(a[ka[i]], b[ka[i]], seen)) return false;
 			}
 			return true;
 		}
 		function repr(v) {
 			try {
-				var s = JSON.stringify(v);
+				if (typeof v === 'bigint') return String(v) + 'n';
+				var seen = new WeakSet();
+				var s = JSON.stringify(v, function (k, val) {
+					if (typeof val === 'bigint') return String(val) + 'n';
+					if (val && typeof val === 'object') {
+						if (seen.has(val)) return '[circular]';
+						seen.add(val);
+					}
+					return val;
+				});
 				if (s === undefined) s = String(v);
-			} catch (e) { s = String(v); }
+			} catch (e) {
+				try { s = String(v); } catch (e2) { s = '[unprintable]'; }
+			}
 			return s.length > 500 ? s.slice(0, 500) + '...' : s;
 		}
 		function fail(msg) { throw new Error(msg); }
-		function assert(cond, msg) {
-			assertionCount++;
-			if (!cond) fail(msg || 'assertion failed');
+		function harden(fn) {
+			try {
+				Object.defineProperty(fn, 'constructor', {
+					value: undefined, writable: false,
+					configurable: false,
+				});
+			} catch (e) {}
+			return fn;
 		}
-		assert.ok = assert;
-		assert.equal = function (a, b, msg) {
-			assertionCount++;
-			if (a != b) fail(msg || ('expected ' + repr(a) +
-				' == ' + repr(b)));
-		};
-		assert.strictEqual = function (a, b, msg) {
-			assertionCount++;
-			if (a !== b) fail(msg || ('expected ' + repr(a) +
-				' === ' + repr(b)));
-		};
-		assert.notStrictEqual = function (a, b, msg) {
-			assertionCount++;
-			if (a === b) fail(msg || ('expected ' + repr(a) +
-				' !== ' + repr(b)));
-		};
-		assert.deepEqual = function (a, b, msg) {
-			assertionCount++;
-			if (!deepEqual(a, b)) fail(msg || ('expected ' + repr(a) +
-				' to deep-equal ' + repr(b)));
-		};
-		assert.throws = function (fn, msg) {
-			assertionCount++;
-			try { fn(); } catch (e) { return; }
-			fail(msg || 'expected function to throw');
-		};
-		function expect(actual) {
-			function check(cond, msg) {
+		function makeAssert() {
+			function assert(cond, msg) {
 				assertionCount++;
-				if (!cond) fail(msg);
+				if (!cond) fail(msg || 'assertion failed');
 			}
-			return {
-				toBe: function (b) {
-					check(actual === b, 'expected ' + repr(actual) +
-						' to be ' + repr(b));
-				},
-				toEqual: function (b) {
-					check(deepEqual(actual, b), 'expected ' +
-						repr(actual) + ' to equal ' + repr(b));
-				},
-				toBeCloseTo: function (b, digits) {
-					var tol = Math.pow(10, -(digits == null ? 2 : digits)) / 2;
-					check(Math.abs(actual - b) <= tol, 'expected ' +
-						repr(actual) + ' to be close to ' + repr(b));
-				},
-				toBeTruthy: function () {
-					check(!!actual, 'expected ' + repr(actual) +
-						' to be truthy');
-				},
-				toBeFalsy: function () {
-					check(!actual, 'expected ' + repr(actual) +
-						' to be falsy');
-				},
-				toContain: function (b) {
-					check(actual != null &&
-						actual.indexOf && actual.indexOf(b) !== -1,
-						'expected ' + repr(actual) +
-						' to contain ' + repr(b));
-				},
-				toBeGreaterThan: function (b) {
-					check(actual > b, 'expected ' + repr(actual) +
-						' > ' + repr(b));
-				},
-				toBeLessThan: function (b) {
-					check(actual < b, 'expected ' + repr(actual) +
-						' < ' + repr(b));
-				},
-				toThrow: function () {
-					assertionCount++;
-					try { actual(); } catch (e) { return; }
-					fail('expected function to throw');
-				},
+			assert.ok = assert;
+			assert.equal = function (a, b, msg) {
+				assertionCount++;
+				if (a != b) fail(msg || ('expected ' + repr(a) +
+					' == ' + repr(b)));
 			};
+			assert.strictEqual = function (a, b, msg) {
+				assertionCount++;
+				if (a !== b) fail(msg || ('expected ' + repr(a) +
+					' === ' + repr(b)));
+			};
+			assert.notStrictEqual = function (a, b, msg) {
+				assertionCount++;
+				if (a === b) fail(msg || ('expected ' + repr(a) +
+					' !== ' + repr(b)));
+			};
+			assert.deepEqual = function (a, b, msg) {
+				assertionCount++;
+				if (!deepEqual(a, b)) fail(msg || ('expected ' + repr(a) +
+					' to deep-equal ' + repr(b)));
+			};
+			assert.deepStrictEqual = assert.deepEqual;
+			assert.throws = function (fn, msg) {
+				assertionCount++;
+				try { fn(); } catch (e) { return; }
+				fail(msg || 'expected function to throw');
+			};
+			harden(assert);
+			Object.keys(assert).forEach(function (k) { harden(assert[k]); });
+			return Object.freeze(assert);
 		}
-		function test(name, fn) {
-			registry.push({
-				name: describeStack.concat([String(name)]).join(' > '),
-				fn: fn,
+		function makeExpect() {
+			function expect(actual) {
+				function check(cond, msg) {
+					assertionCount++;
+					if (!cond) fail(msg);
+				}
+				return Object.freeze({
+					toBe: function (b) {
+						check(actual === b, 'expected ' + repr(actual) +
+							' to be ' + repr(b));
+					},
+					toEqual: function (b) {
+						check(deepEqual(actual, b), 'expected ' +
+							repr(actual) + ' to equal ' + repr(b));
+					},
+					toBeCloseTo: function (b, digits) {
+						var tol = Math.pow(10,
+							-(digits == null ? 2 : digits)) / 2;
+						check(Math.abs(actual - b) <= tol,
+							'expected ' + repr(actual) +
+							' to be close to ' + repr(b));
+					},
+					toBeTruthy: function () {
+						check(!!actual, 'expected ' + repr(actual) +
+							' to be truthy');
+					},
+					toBeFalsy: function () {
+						check(!actual, 'expected ' + repr(actual) +
+							' to be falsy');
+					},
+					toContain: function (b) {
+						check(actual != null && actual.indexOf &&
+							actual.indexOf(b) !== -1,
+							'expected ' + repr(actual) +
+							' to contain ' + repr(b));
+					},
+					toBeGreaterThan: function (b) {
+						check(actual > b, 'expected ' + repr(actual) +
+							' > ' + repr(b));
+					},
+					toBeLessThan: function (b) {
+						check(actual < b, 'expected ' + repr(actual) +
+							' < ' + repr(b));
+					},
+					toThrow: function () {
+						assertionCount++;
+						try { actual(); } catch (e) { return; }
+						fail('expected function to throw');
+					},
+				});
+			}
+			return Object.freeze(harden(expect));
+		}
+		function makeConsole() {
+			var stub = {};
+			['log', 'info', 'warn', 'error'].forEach(function (level) {
+				stub[level] = function () {
+					if (console && console[level]) {
+						console[level].apply(null, arguments);
+					}
+				};
+				harden(stub[level]);
 			});
+			try {
+				Object.defineProperty(stub, 'constructor', {
+					value: undefined, writable: false,
+					configurable: false,
+				});
+			} catch (e) {}
+			return Object.freeze(stub);
 		}
-		function describe(name, fn) {
-			describeStack.push(String(name));
-			try { fn(); } finally { describeStack.pop(); }
+		function makeTest(isTestFile) {
+			function test(name, fn) {
+				if (!isTestFile) {
+					throw new Error(
+						'test registration is only allowed in test files');
+				}
+				registry.push({
+					name: describeStack.concat([String(name)]).join(' > '),
+					fn: fn,
+				});
+			}
+			return Object.freeze(harden(test));
+		}
+		function makeDescribe(isTestFile) {
+			function describe(name, fn) {
+				if (!isTestFile) {
+					throw new Error(
+						'test registration is only allowed in test files');
+				}
+				describeStack.push(String(name));
+				try { fn(); } finally { describeStack.pop(); }
+			}
+			return Object.freeze(harden(describe));
+		}
+		var TrackedPromise = (function () {
+			function Tracked(executor) {
+				var p = new Promise(executor);
+				p.catch(function (e) {
+					asyncErrors.push(String((e && e.message) || e));
+				});
+				return p;
+			}
+			Tracked.resolve = function (v) { return Promise.resolve(v); };
+			Tracked.reject = function (e) {
+				var p = Promise.reject(e);
+				p.catch(function (err) {
+					asyncErrors.push(String((err && err.message) || err));
+				});
+				return p;
+			};
+			Tracked.all = function (v) { return Promise.all(v); };
+			Tracked.race = function (v) { return Promise.race(v); };
+			Tracked.allSettled = function (v) {
+				return Promise.allSettled(v);
+			};
+			Tracked.any = function (v) { return Promise.any(v); };
+			Tracked.prototype = Promise.prototype;
+			return Tracked;
+		})();
+		function trackedTimer(fn, ms, repeat) {
+			var args = Array.prototype.slice.call(arguments, 3);
+			var wrapped = function () {
+				try { return fn.apply(null, args); }
+				catch (e) {
+					asyncErrors.push(String((e && e.message) || e));
+				}
+			};
+			return repeat && typeof setInterval !== 'undefined'
+				? setInterval(wrapped, ms) : setTimeout(wrapped, ms);
 		}
 		function interop(mod) {
 			return mod && mod.__esModule ? mod.default
@@ -742,18 +965,28 @@
 				norm + '/index.js', norm + '.json'];
 			for (var i = 0; i < candidates.length; i++) {
 				if (Object.prototype.hasOwnProperty.call(
-					__files, candidates[i])) return candidates[i];
+						files, candidates[i])) return candidates[i];
 			}
 			throw new Error('cannot find module "' + spec +
 				'" from "' + fromPath + '" in virtual repo');
 		}
-		var cache = {};
+		var cache = new Map();
 		function loadModule(path) {
-			if (cache[path]) return cache[path].exports;
+			if (cache.has(path)) return cache.get(path).exports;
 			var mod = { exports: {} };
-			cache[path] = mod;
+			try {
+				Object.defineProperty(mod, 'constructor', {
+					value: undefined, writable: false,
+					configurable: false,
+				});
+				Object.defineProperty(mod.exports, 'constructor', {
+					value: undefined, writable: false,
+					configurable: false,
+				});
+			} catch (e) {}
+			cache.set(path, mod);
 			if (/\.json$/.test(path)) {
-				mod.exports = JSON.parse(__files[path]);
+				mod.exports = JSON.parse(files[path]);
 				return mod.exports;
 			}
 			var dirname = path.indexOf('/') === -1 ? '.'
@@ -761,15 +994,51 @@
 			function localRequire(spec) {
 				return loadModule(resolvePath(path, spec));
 			}
-			var body = transformEsm(__files[path]) +
-				'\n//# sourceURL=virtual-repo/' + path;
+			harden(localRequire);
+			Object.freeze(localRequire);
+			var body = '"use strict";\n' + transformEsm(files[path]) +
+				'\n//# sourceURL=virtual-repo/' +
+				String(path).replace(/[\r\n]/g, '');
+			var isTestFile = testPathSet.has(path);
 			var params = SHADOW.concat(['module', 'exports', 'require',
 				'console', 'assert', 'test', 'it', 'describe', 'expect',
-				'__interop', '__filename', '__dirname']);
+				'__interop', '__filename', '__dirname',
+				'constructor', 'Function', 'Promise', 'setTimeout',
+				'setInterval', 'clearTimeout', 'clearInterval',
+				'queueMicrotask']);
+			var blocked = __shadow && __shadow.fetch;
 			var fn = new Function(params.join(','), body);
-			fn.apply(null, shadowVals.concat([mod, mod.exports,
-				localRequire, console, assert, test, test, describe,
-				expect, interop, path, dirname]));
+			var testFn = makeTest(isTestFile);
+			fn.apply(Object.freeze(Object.create(null)),
+				shadowVals.concat([mod, mod.exports,
+					localRequire, makeConsole(), makeAssert(),
+					testFn, testFn, makeDescribe(isTestFile),
+					makeExpect(), interop, path, dirname,
+					undefined, blocked, TrackedPromise,
+					function (f, ms) {
+						return trackedTimer.apply(null,
+							[f, ms, false].concat(
+								Array.prototype.slice.call(arguments, 2)));
+					},
+					function (f, ms) {
+						return trackedTimer.apply(null,
+							[f, ms, true].concat(
+								Array.prototype.slice.call(arguments, 2)));
+					},
+					clearTimeout,
+					typeof clearInterval !== 'undefined'
+						? clearInterval : clearTimeout,
+					function (f) {
+						var q = typeof queueMicrotask !== 'undefined'
+							? queueMicrotask
+							: function (g) { Promise.resolve().then(g); };
+						q(function () {
+							try { f(); } catch (e) {
+								asyncErrors.push(
+									String((e && e.message) || e));
+							}
+						});
+					}]));
 			return mod.exports;
 		}
 		return (async function () {
@@ -804,7 +1073,9 @@
 				var entry = registry[ri];
 				var started = Date.now();
 				try {
-					await entry.fn({ assert: assert, expect: expect });
+					await entry.fn({
+						assert: makeAssert(), expect: makeExpect(),
+					});
 					results.push({ name: entry.name, pass: true,
 						error: null,
 						durationMs: Date.now() - started });
@@ -815,12 +1086,21 @@
 				}
 			}
 			return { results: results, testCount: registry.length,
-				assertionCount: assertionCount };
+				assertionCount: assertionCount,
+				asyncErrors: asyncErrors };
 		})();
 	}
-	function harnessBody() {
-		return 'return (' + repoHarnessMain.toString() +
-			')(__files, __testPaths, console, __shadow);';
+	var harnessCounter = 0;
+	function harnessToken() {
+		harnessCounter++;
+		return harnessCounter.toString(36) + Math.floor(
+			Math.random() * 0xffffffff).toString(36);
+	}
+	function harnessBody(token) {
+		var T = '__h' + token + '_';
+		return '"use strict";return (' + repoHarnessMain.toString() +
+			')(' + T + 'files,' + T + 'testPaths,console,' +
+			T + 'shadow);';
 	}
 	function consoleStub(logs) {
 		function push(level) {
@@ -834,25 +1114,44 @@
 				logs.push(level + ': ' + parts.join(' ').slice(0, 500));
 			};
 		}
-		return { log: push('log'), info: push('info'),
+		var stub = { log: push('log'), info: push('info'),
 			warn: push('warn'), error: push('error') };
+		try {
+			Object.defineProperty(stub, 'constructor', {
+				value: undefined, writable: false, configurable: false,
+			});
+			Object.freeze(stub);
+		} catch (e) {}
+		return stub;
 	}
 	function shadowValues() {
 		function blocked() { throw new Error(NETWORK_ERROR); }
-		function BlockedCtor() { throw new Error(NETWORK_ERROR); }
-		return [blocked, BlockedCtor, BlockedCtor, blocked, BlockedCtor,
-			undefined, undefined, undefined, undefined, undefined,
-			undefined, undefined, undefined, undefined, undefined,
-			undefined];
+		try {
+			Object.defineProperty(blocked, 'constructor', {
+				value: undefined, writable: false, configurable: false,
+			});
+			Object.freeze(blocked);
+		} catch (e) {}
+		var byName = {
+			fetch: blocked, XMLHttpRequest: blocked, WebSocket: blocked,
+			importScripts: blocked, Worker: blocked,
+			BroadcastChannel: blocked, EventSource: blocked,
+		};
+		return SHADOW_NAMES.map(function (name) {
+			return Object.prototype.hasOwnProperty.call(byName, name)
+				? byName[name] : undefined;
+		});
 	}
 	function shadowObject() {
-		var vals = shadowValues(), obj = {};
+		var vals = shadowValues(), obj = Object.create(null);
 		SHADOW_NAMES.forEach(function (name, i) { obj[name] = vals[i]; });
-		return obj;
+		return Object.freeze(obj);
 	}
 	function summarizeRun(out, sandbox, logs, timedOut, error) {
 		var results = (out && out.results) || [];
-		var ok = !error && results.length > 0 &&
+		var asyncErrors = (out && out.asyncErrors) || [];
+		var ok = !error && !timedOut && !asyncErrors.length &&
+			results.length > 0 &&
 			results.every(function (r) { return r.pass; });
 		var firstErr = error || null;
 		results.forEach(function (r) {
@@ -860,9 +1159,17 @@
 				firstErr = r.name + ': ' + (r.error || 'failed');
 			}
 		});
+		if (!firstErr && asyncErrors.length) {
+			firstErr = 'unhandled async error: ' + asyncErrors[0];
+		}
+		var marker = sandboxMarker(sandbox);
 		return {
-			ok: ok, sandbox: sandbox, results: results, logs: logs,
-			timedOut: !!timedOut,
+			ok: ok, sandbox: sandbox,
+			sandboxVerified: marker.sandboxVerified,
+			sandboxSecurityBoundary: marker.sandboxSecurityBoundary,
+			sandboxWarning: marker.sandboxWarning,
+			results: results, logs: logs,
+			timedOut: !!timedOut, asyncErrors: asyncErrors,
 			testCount: (out && out.testCount) || results.length,
 			assertionCount: (out && out.assertionCount) || 0,
 			passed: results.filter(function (r) { return r.pass; }).length,
@@ -870,16 +1177,52 @@
 		};
 	}
 	function runFunctionFallback(files, testPaths, timeoutMs) {
+		timeoutMs = clampFinite(timeoutMs, 10, 10000, DEFAULT_TIMEOUT_MS);
 		var logs = [];
+		var token = harnessToken();
+		var T = '__h' + token + '_';
 		var run;
+		var unhandled = [];
+		var onUnhandled = null;
 		try {
-			var fn = new Function(SHADOW_NAMES.concat(
-				['__files', '__testPaths', 'console', '__shadow'])
-				.join(','), harnessBody());
-			run = Promise.resolve(fn.apply(null,
-				shadowValues().concat([files, testPaths,
-					consoleStub(logs), shadowObject()])));
+			if (typeof global.addEventListener === 'function') {
+				onUnhandled = function (ev) {
+					unhandled.push(String(
+						(ev && ev.reason && ev.reason.message) ||
+						(ev && ev.reason) || 'unhandled rejection'));
+					if (ev && ev.preventDefault) ev.preventDefault();
+				};
+				global.addEventListener('unhandledrejection', onUnhandled);
+			} else if (global.process &&
+				typeof global.process.on === 'function') {
+				onUnhandled = function (reason) {
+					unhandled.push(String(
+						(reason && reason.message) || reason));
+				};
+				global.process.on('unhandledRejection', onUnhandled);
+			}
+		} catch (e) { onUnhandled = null; }
+		function cleanup() {
+			try {
+				if (onUnhandled &&
+					typeof global.removeEventListener === 'function') {
+					global.removeEventListener(
+						'unhandledrejection', onUnhandled);
+				} else if (onUnhandled && global.process &&
+					global.process.removeListener) {
+					global.process.removeListener(
+						'unhandledRejection', onUnhandled);
+				}
+			} catch (e) {}
+		}
+		try {
+			var fn = new Function(
+				T + 'files,' + T + 'testPaths,console,' + T + 'shadow',
+				harnessBody(token));
+			run = Promise.resolve(fn(files, testPaths,
+				consoleStub(logs), shadowObject()));
 		} catch (e) {
+			cleanup();
 			return Promise.resolve(summarizeRun(null,
 				'function-fallback', logs, false,
 				String((e && e.message) || e)));
@@ -889,63 +1232,108 @@
 			var timer = setTimeout(function () {
 				if (settled) return;
 				settled = true;
+				cleanup();
 				resolve(summarizeRun(null, 'function-fallback', logs,
 					true, 'timeout after ' + timeoutMs + 'ms'));
 			}, timeoutMs);
-			run.then(function (out) {
+			function done(out, error) {
 				if (settled) return;
-				settled = true;
-				clearTimeout(timer);
-				resolve(summarizeRun(out, 'function-fallback', logs,
-					false, null));
-			}, function (e) {
-				if (settled) return;
-				settled = true;
-				clearTimeout(timer);
-				resolve(summarizeRun(null, 'function-fallback', logs,
-					false, String((e && e.message) || e)));
-			});
+				setTimeout(function () {
+					if (settled) return;
+					settled = true;
+					clearTimeout(timer);
+					cleanup();
+					if (unhandled.length && out) {
+						out.asyncErrors = (out.asyncErrors || [])
+							.concat(unhandled);
+					} else if (unhandled.length && !error) {
+						error = 'unhandled async error: ' + unhandled[0];
+					}
+					resolve(summarizeRun(out, 'function-fallback',
+						logs, false, error));
+				}, 0);
+			}
+			run.then(function (out) { done(out, null); },
+				function (e) {
+					done(null, String((e && e.message) || e));
+				});
 		});
 	}
-	var WORKER_BOOTSTRAP =
-		'var __blocked=function(){throw new Error(' +
-		JSON.stringify(NETWORK_ERROR) + ');};\n' +
-		'var __BlockedCtor=function(){throw new Error(' +
-		JSON.stringify(NETWORK_ERROR) + ');};\n' +
-		'try{self.fetch=__blocked;}catch(e){}\n' +
-		'try{self.XMLHttpRequest=__BlockedCtor;}catch(e){}\n' +
-		'try{self.WebSocket=__BlockedCtor;}catch(e){}\n' +
-		'try{self.importScripts=__blocked;}catch(e){}\n' +
-		'try{self.Worker=__BlockedCtor;}catch(e){}\n' +
-		'self.onmessage=function(ev){\n' +
-		'var d=ev.data||{};var logs=[];\n' +
+	var WORKER_BOOTSTRAP = [
+		'(function(){',
+		'var origPost=self.postMessage.bind(self);',
+		'var origAdd=self.addEventListener?self.addEventListener.bind(self):null;',
+		'var blocked=function(){throw new Error(' +
+			JSON.stringify(NETWORK_ERROR) + ');};',
+		'var BlockedCtor=function(){throw new Error(' +
+			JSON.stringify(NETWORK_ERROR) + ');};',
+		'function lock(obj,name,value){try{' +
+			'Object.defineProperty(obj,name,{value:value,' +
+			'writable:false,configurable:false});}' +
+			'catch(e){try{obj[name]=value;}catch(e2){}}}',
+		'var asyncErrors=[];',
+		'if(origAdd){origAdd("unhandledrejection",function(ev){' +
+			'asyncErrors.push(String((ev.reason&&ev.reason.message)||ev.reason));' +
+			'if(ev.preventDefault)ev.preventDefault();});}',
+		'lock(self,"fetch",blocked);',
+		'lock(self,"XMLHttpRequest",BlockedCtor);',
+		'lock(self,"WebSocket",BlockedCtor);',
+		'lock(self,"importScripts",blocked);',
+		'lock(self,"Worker",BlockedCtor);',
+		'lock(self,"indexedDB",undefined);',
+		'lock(self,"caches",undefined);',
+		'lock(self,"BroadcastChannel",BlockedCtor);',
+		'lock(self,"EventSource",BlockedCtor);',
+		'try{lock(self.navigator,"sendBeacon",blocked);}catch(e){}',
+		'lock(self,"postMessage",blocked);',
+		'lock(self,"addEventListener",blocked);',
+		'lock(self,"removeEventListener",blocked);',
+		'lock(self,"close",blocked);',
+		'var handler=function(ev){',
+		'var d=ev.data||{};var logs=[];var nonce=d.nonce;',
 		'var con={log:function(){if(logs.length<50)' +
-		'logs.push("log: "+Array.prototype.join.call(arguments," ").slice(0,500));},' +
-		'info:function(){},warn:function(){},error:function(){}};\n' +
-		'var names=' + JSON.stringify(SHADOW_NAMES) + ';\n' +
-		'var vals=[__blocked,__BlockedCtor,__BlockedCtor,__blocked,' +
-		'__BlockedCtor,undefined,undefined,undefined,undefined,' +
-		'undefined,undefined,undefined,undefined,undefined,undefined,' +
-		'undefined];\n' +
-		'var shadow={};names.forEach(function(n,i){shadow[n]=vals[i];});\n' +
-		'Promise.resolve().then(function(){\n' +
-		'var fn=new Function(names.concat(["__files","__testPaths",' +
-		'"console","__shadow"]).join(","),d.body);\n' +
-		'return fn.apply(null,vals.concat([d.files,d.testPaths,con,shadow]));\n' +
-		'}).then(function(out){\n' +
-		'self.postMessage({out:out,logs:logs,error:null});\n' +
-		'},function(e){\n' +
-		'self.postMessage({out:null,logs:logs,' +
-		'error:String((e&&e.message)||e)});\n' +
-		'});};';
+			'logs.push("log: "+Array.prototype.join.call(arguments," ")' +
+			'.slice(0,500));},info:function(){},warn:function(){},' +
+			'error:function(){}};',
+		'try{Object.defineProperty(con,"constructor",' +
+			'{value:undefined,writable:false,configurable:false});' +
+			'Object.freeze(con);}catch(e){}',
+		'var names=' + JSON.stringify(SHADOW_NAMES) + ';',
+		'var byName={fetch:blocked,XMLHttpRequest:BlockedCtor,' +
+			'WebSocket:BlockedCtor,importScripts:blocked,' +
+			'Worker:BlockedCtor,BroadcastChannel:BlockedCtor,' +
+			'EventSource:BlockedCtor};',
+		'var shadow={};names.forEach(function(n){shadow[n]=' +
+			'Object.prototype.hasOwnProperty.call(byName,n)?byName[n]:undefined;});',
+		'Promise.resolve().then(function(){',
+		'var fn=new Function(d.paramNames.join(","),d.body);',
+		'return fn(d.files,d.testPaths,con,shadow);',
+		'}).then(function(out){',
+		'out=out||{};out.asyncErrors=(out.asyncErrors||[]).concat(asyncErrors);',
+		'origPost({nonce:nonce,out:out,logs:logs,error:null});',
+		'},function(e){',
+		'origPost({nonce:nonce,out:null,logs:logs,' +
+			'error:String((e&&e.message)||e)});',
+		'});};',
+		/* Register via captured addEventListener BEFORE locking:
+		 * defining onmessage as a data property shadows the IDL
+		 * event handler and message dispatch never calls it
+		 * (real-browser bug, 2026-12-26). Then lock onmessage
+		 * itself so candidate code cannot replace the handler. */
+		'if(origAdd){origAdd("message",handler);}',
+		'lock(self,"onmessage",blocked);',
+		'})();',
+	].join('\n');
 	function workerAvailable() {
 		return typeof Worker !== 'undefined' &&
 			typeof Blob !== 'undefined' &&
 			typeof URL !== 'undefined' && !!URL.createObjectURL;
 	}
 	function runWorker(files, testPaths, timeoutMs) {
+		timeoutMs = clampFinite(timeoutMs, 10, 10000, DEFAULT_TIMEOUT_MS);
 		return new Promise(function (resolve) {
 			var url = null, worker = null, settled = false;
+			var nonce = harnessToken() + harnessToken();
 			function finish(out) {
 				if (settled) return;
 				settled = true;
@@ -971,6 +1359,7 @@
 			}
 			worker.onmessage = function (ev) {
 				var d = ev.data || {};
+				if (d.nonce !== nonce) return;
 				finish(summarizeRun(d.out, 'worker', d.logs || [],
 					false, d.error || null));
 			};
@@ -981,8 +1370,15 @@
 				finish(err);
 			};
 			try {
-				worker.postMessage({ body: harnessBody(), files: files,
-					testPaths: testPaths });
+				var token = harnessToken();
+				var T = '__h' + token + '_';
+				worker.postMessage({
+					nonce: nonce,
+					paramNames: [T + 'files', T + 'testPaths',
+						'console', T + 'shadow'],
+					body: harnessBody(token),
+					files: files, testPaths: testPaths,
+				});
 			} catch (e) {
 				var postErr = summarizeRun(null, 'worker', [], false,
 					String((e && e.message) || e));
@@ -992,7 +1388,16 @@
 		});
 	}
 	function runRepoSandbox(files, testPaths, timeoutMs, sandboxPref) {
-		var pref = sandboxPref || 'auto';
+		var pref = sandboxPref == null ? 'auto' : sandboxPref;
+		if (pref !== 'auto' && pref !== 'worker' &&
+			pref !== 'function-fallback') {
+			var bad = summarizeRun(null, 'none', [], false,
+				'invalid sandbox preference: ' + String(pref));
+			bad.sandboxWarning = 'invalid sandbox preference: ' +
+				String(pref);
+			return Promise.resolve(bad);
+		}
+		timeoutMs = clampFinite(timeoutMs, 10, 10000, DEFAULT_TIMEOUT_MS);
 		if (pref === 'function-fallback' ||
 			(pref === 'auto' && !workerAvailable())) {
 			return runFunctionFallback(files, testPaths, timeoutMs);
@@ -1017,14 +1422,25 @@
 	function copyFiles(files) {
 		var out = {};
 		Object.keys(files || {}).forEach(function (p) {
-			out[p] = files[p];
+			setOwn(out, p, files[p]);
 		});
 		return out;
 	}
 	function repoHash(files) {
-		return fnvHex(Object.keys(files).sort().map(function (p) {
-			return p + '\0' + files[p];
-		}).join('\0'));
+		/* Streaming bounded hash: no giant joined string. */
+		var h = 0x811c9dc5;
+		var paths = Object.keys(files).sort();
+		for (var i = 0; i < paths.length; i++) {
+			var content = String(files[paths[i]]);
+			var text = paths[i] + '\0' + content.length + '\0' +
+				fnvHex(content) + '\0' + content;
+			var limit = Math.min(text.length, 262144);
+			for (var j = 0; j < limit; j++) {
+				h ^= text.charCodeAt(j);
+				h = Math.imul(h, 0x01000193) >>> 0;
+			}
+		}
+		return ('0000000' + h.toString(16)).slice(-8);
 	}
 	function isTestPath(p) {
 		return /(^|\/)(test|tests|__tests__)\//.test(p) ||
@@ -1062,22 +1478,32 @@
 			task.files || {};
 		var originalFiles = {};
 		Object.keys(inputFiles).forEach(function (p) {
-			originalFiles[p] = String(inputFiles[p]);
+			setOwn(originalFiles, p, String(inputFiles[p]));
 		});
-		var timeoutMs = clamp(typeof opts.timeoutMs === 'number'
-			? opts.timeoutMs : DEFAULT_TIMEOUT_MS, 10, 10000);
-		var totalMs = clamp(typeof opts.totalMs === 'number'
-			? opts.totalMs : DEFAULT_TOTAL_MS, timeoutMs, 120000);
-		var maxRepairs = clamp(typeof opts.maxRepairs === 'number'
-			? opts.maxRepairs
-			: (typeof task.maxRepairs === 'number' ? task.maxRepairs
-				: DEFAULT_MAX_REPAIRS), 0, MAX_REPAIRS_CAP);
-		var maxIterations = clamp(typeof opts.maxIterations === 'number'
-			? opts.maxIterations : DEFAULT_MAX_ITERATIONS,
-			1, MAX_ITERATIONS_CAP);
+		var timeoutMs = clampFinite(opts.timeoutMs, 10, 10000,
+			DEFAULT_TIMEOUT_MS);
+		var totalMs = clampFinite(
+			opts.totalMs != null ? opts.totalMs : opts.totalTimeoutMs,
+			timeoutMs, 120000, DEFAULT_TOTAL_MS);
+		var maxRepairs = Math.floor(clampFinite(
+			opts.maxRepairs != null ? opts.maxRepairs : task.maxRepairs,
+			0, MAX_REPAIRS_CAP, DEFAULT_MAX_REPAIRS));
+		var maxIterations = Math.floor(clampFinite(
+			opts.maxIterations, 1, MAX_ITERATIONS_CAP,
+			DEFAULT_MAX_ITERATIONS));
 		function finish(fields) {
 			fields.durationMs = roundTo(nowMs() - started, 3);
 			fields.label = fields.verified ? 'verified' : 'unverified';
+			fields.verificationLabel = fields.verified &&
+				fields.sandbox === 'function-fallback'
+				? 'verified (unverified-sandbox)' : fields.label;
+			var marker = sandboxMarker(fields.sandbox || 'none');
+			fields.sandboxVerified = marker.sandboxVerified;
+			fields.sandboxSecurityBoundary =
+				marker.sandboxSecurityBoundary;
+			if (fields.sandboxWarning == null) {
+				fields.sandboxWarning = marker.sandboxWarning;
+			}
 			fields.mechanism = 'repo-coding-loop';
 			return fields;
 		}
@@ -1103,7 +1529,7 @@
 		for (var pi = 0; pi < paths.length; pi++) {
 			var p = paths[pi];
 			if (!p || p.charAt(0) === '/' || p.indexOf('..') !== -1 ||
-				p.indexOf('\0') !== -1) {
+				/[\u0000-\u001f\u007f]/.test(p)) {
 				return unverifiedEarly('unsafe repo path: ' + p);
 			}
 			var bytes = byteLength(originalFiles[p]);
@@ -1124,6 +1550,23 @@
 			task.tests || null;
 		var execFiles = copyFiles(originalFiles);
 		var testPaths = [];
+		var testCollision = null;
+		function addTestContent(tp, content) {
+			var text = String(content);
+			var exists = Object.prototype.hasOwnProperty.call(
+				originalFiles, tp);
+			if (exists && originalFiles[tp] !== text) {
+				testCollision = 'testFiles entry collides with ' +
+					'existing path: ' + tp;
+				return;
+			}
+			if (!exists && !isTestPath(tp)) {
+				testCollision = 'testFiles content path is not a ' +
+					'test path: ' + tp;
+				return;
+			}
+			setOwn(execFiles, tp, text);
+		}
 		if (Array.isArray(testSpec)) {
 			for (var ti = 0; ti < testSpec.length; ti++) {
 				var entry = testSpec[ti];
@@ -1132,8 +1575,8 @@
 				} else if (entry && entry.path) {
 					testPaths.push(entry.path);
 					if (entry.content != null || entry.code != null) {
-						execFiles[entry.path] =
-							String(entry.content != null
+						addTestContent(entry.path,
+							entry.content != null
 								? entry.content : entry.code);
 					}
 				}
@@ -1141,7 +1584,18 @@
 		} else if (testSpec && typeof testSpec === 'object') {
 			Object.keys(testSpec).forEach(function (tp) {
 				testPaths.push(tp);
-				execFiles[tp] = String(testSpec[tp]);
+				addTestContent(tp, testSpec[tp]);
+			});
+		}
+		if (testCollision) return unverifiedEarly(testCollision);
+		if (opts.sandbox != null && opts.sandbox !== 'auto' &&
+			opts.sandbox !== 'worker' &&
+			opts.sandbox !== 'function-fallback') {
+			var badPref = unverifiedEarly(
+				'invalid sandbox preference: ' + String(opts.sandbox));
+			return badPref.then(function (out) {
+				out.sandboxWarning = out.error;
+				return out;
 			});
 		}
 		if (!testPaths.length) {
@@ -1171,7 +1625,8 @@
 		var editable = Array.isArray(editableSpec)
 			? editableSpec.filter(function (ep) {
 				return Object.prototype.hasOwnProperty.call(
-					originalFiles, ep);
+						originalFiles, ep) &&
+					testPaths.indexOf(ep) === -1 && !isTestPath(ep);
 			})
 			: paths.filter(function (ep) {
 				return testPaths.indexOf(ep) === -1 && !isTestPath(ep) &&
@@ -1202,6 +1657,7 @@
 				repairDetails: repairs,
 				attempts: attempts, repairsTried: repairsTried,
 				iterations: iterations, sandbox: run.sandbox,
+				sandboxWarning: run.sandboxWarning || null,
 				results: run.results, logs: run.logs,
 				timedOut: false, error: null, failingOutput: '',
 				testCount: run.testCount,
@@ -1254,20 +1710,27 @@
 				}
 				iterationsUsed = iteration;
 				var frontier = [];
+				var frontierCap = Math.max(0, Math.min(256,
+					maxRepairs - repairsTried));
 				best.slice(0, 3).forEach(function (parent) {
 					editable.forEach(function (ep) {
+						if (frontier.length >= frontierCap) return;
 						var generated = mutationsForFile(
-							parent.files[ep], preferExportFirst);
+							parent.files[ep], preferExportFirst,
+							frontierCap - frontier.length);
 						mutationSource = generated.source;
 						generated.mutations.forEach(function (mut) {
-							if (byteLength(mut.code) > FILE_BYTES_CAP) {
+							if (frontier.length >= frontierCap ||
+								byteLength(mut.code) > FILE_BYTES_CAP) {
 								return;
 							}
 							var candFiles = copyFiles(parent.files);
-							candFiles[ep] = mut.code;
+							setOwn(candFiles, ep, mut.code);
 							var candExec = copyFiles(execFiles);
 							Object.keys(candFiles).forEach(function (cp) {
-								candExec[cp] = candFiles[cp];
+								if (testPaths.indexOf(cp) === -1) {
+									setOwn(candExec, cp, candFiles[cp]);
+								}
 							});
 							if (tried[repoHash(candExec)]) return;
 							frontier.push({
@@ -1365,7 +1828,8 @@
 	}
 	function parseTypedCell(raw) {
 		if (raw == null) return null;
-		if (typeof raw === 'number' || typeof raw === 'boolean') return raw;
+		if (typeof raw === 'number') return isFinite(raw) ? raw : null;
+		if (typeof raw === 'boolean') return raw;
 		var s = String(raw).trim();
 		if (s === '' || s === '-' || /^n\/?a$/i.test(s)) return null;
 		if (/^(true|false)$/i.test(s)) return /^true$/i.test(s);
@@ -1375,19 +1839,25 @@
 			.replace(/%$/, '').trim();
 		if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(cleaned)) {
 			var n = parseFloat(cleaned);
+			if (!isFinite(n)) return null;
 			return negParen ? -n : n;
 		}
 		return s;
 	}
 	function tableFromGrid(grid, opts, provenance) {
 		opts = opts || {};
-		var rowsRaw = grid.filter(function (r) {
-			return r && r.some(function (c) {
+		var truncated = Array.isArray(grid) && grid.length > 1000;
+		var rowsRaw = (Array.isArray(grid) ? grid.slice(0, 1000) : [])
+			.filter(function (r) {
+			return Array.isArray(r) && r.some(function (c) {
 				return String(c == null ? '' : c).trim() !== '';
 			});
 		}).map(function (r) {
-			return r.map(function (c) {
-				return c == null ? '' : String(c).trim();
+			if (r.length > 100) truncated = true;
+			return r.slice(0, 100).map(function (c) {
+				var text = c == null ? '' : String(c).trim();
+				if (text.length > 1000) truncated = true;
+				return text.slice(0, 1000);
 			});
 		});
 		if (!rowsRaw.length) {
@@ -1401,8 +1871,9 @@
 		var ragged = rowsRaw.some(function (r) {
 			return r.length !== width;
 		});
+		var paddedCells = 0;
 		rowsRaw = rowsRaw.map(function (r) {
-			while (r.length < width) r.push('');
+			while (r.length < width) { r.push(''); paddedCells++; }
 			return r;
 		});
 		var firstNumeric = rowsRaw[0].filter(function (c) {
@@ -1431,9 +1902,12 @@
 		var rows = dataRaw.map(function (r) {
 			return r.map(parseTypedCell);
 		});
+		var duplicateHeaders = headers.filter(function (h, i) {
+			return headers.indexOf(h) !== i;
+		});
 		var records = rows.map(function (r) {
 			var rec = {};
-			headers.forEach(function (h, i) { rec[h] = r[i]; });
+			headers.forEach(function (h, i) { setOwn(rec, h, r[i]); });
 			return rec;
 		});
 		var calc = opts.calc || opts.calculator || null;
@@ -1493,7 +1967,12 @@
 			records: records, columns: columns, checks: checks,
 			rowCount: rows.length, columnCount: width,
 			hasHeader: hasHeader, totalRowIndex: totalRowIndex,
-			confidence: ragged ? 0.7 : 0.95,
+			ragged: ragged, paddedCells: paddedCells,
+			duplicateHeaders: duplicateHeaders,
+			truncated: truncated,
+			confidence: !rows.length ? 0
+				: (ragged || truncated || duplicateHeaders.length
+					? 0.7 : 0.95),
 			provenance: provenance,
 		};
 	}
@@ -1515,7 +1994,7 @@
 			return tableFromGrid(input.rows || input.grid, opts,
 				{ source: 'grid-object' });
 		}
-		var text = String(input == null ? '' : input);
+		var text = String(input == null ? '' : input).slice(0, 1048576);
 		if (/<table[\s>]/i.test(text)) {
 			var grid = [];
 			var trRe = /<tr[^>]*>([\s\S]*?)<\/tr>/gi, tr;
@@ -1599,35 +2078,52 @@
 
 	/* ============================================ chart encoder */
 	function chartFromSeries(values, labels, opts, provenance) {
-		var nums = values.map(function (v) {
+		var truncated = values.length > 10000;
+		var capped = values.slice(0, 10000);
+		var nums = capped.map(function (v) {
 			return typeof v === 'object' && v !== null ? v.value : v;
 		}).map(Number);
+		var finite = nums.filter(isNum);
+		var invalidCount = nums.length - finite.length;
 		var points = nums.map(function (v, i) {
 			return {
-				label: labels && labels[i] != null
+				label: (labels && labels[i] != null
 					? String(labels[i])
-					: (values[i] && values[i].label != null
-						? String(values[i].label) : String(i + 1)),
-				value: v, confidence: 0.99,
+					: (capped[i] && capped[i].label != null
+						? String(capped[i].label) : String(i + 1)))
+					.slice(0, 256),
+				value: isFinite(v) ? v : null,
+				confidence: isFinite(v) ? 0.99 : 0,
 			};
 		});
 		var calc = opts.calc || opts.calculator || null;
 		return {
 			kind: 'chart', chartType: 'series', points: points,
-			bars: points, values: nums,
+			bars: points,
+			values: points.map(function (pt) { return pt.value; }),
 			labels: points.map(function (p) { return p.label; }),
-			maxValue: nums.length ? Math.max.apply(null, nums) : null,
-			minValue: nums.length ? Math.min.apply(null, nums) : null,
-			scaleKnown: true, confidence: 0.99,
-			checks: numericChecks(nums, calc, 'chart-values'),
+			maxValue: finite.length ? Math.max.apply(null, finite)
+				: null,
+			minValue: finite.length ? Math.min.apply(null, finite)
+				: null,
+			invalidCount: invalidCount, truncated: truncated,
+			error: !nums.length ? 'no chart values'
+				: (!finite.length ? 'no finite chart values' : null),
+			scaleKnown: finite.length > 0,
+			confidence: !nums.length ? 0
+				: roundTo(0.99 * finite.length / nums.length *
+					(truncated ? 0.9 : 1), 4),
+			checks: numericChecks(finite, calc, 'chart-values'),
 			provenance: provenance,
 		};
 	}
 	function chartFromPixels(image, opts) {
 		opts = opts || {};
-		var width = image.width | 0, height = image.height | 0;
+		var width = image.width, height = image.height;
 		var data = image.data;
-		if (!width || !height || !data ||
+		if (!Number.isInteger(width) || !Number.isInteger(height) ||
+			width <= 0 || height <= 0 || !data ||
+			typeof data.length !== 'number' ||
 			data.length < width * height * 4) {
 			throw new Error('chart pixel input needs ImageData-like ' +
 				'{width, height, data} RGBA');
@@ -1637,10 +2133,11 @@
 				PIXEL_CAP);
 		}
 		var plot = opts.plotArea || {};
-		var x0 = clamp(plot.x0 || 0, 0, width - 1);
-		var y0 = clamp(plot.y0 || 0, 0, height - 1);
-		var x1 = clamp(plot.x1 == null ? width : plot.x1, x0 + 1, width);
-		var y1 = clamp(plot.y1 == null ? height : plot.y1, y0 + 1, height);
+		var x0 = Math.floor(clampFinite(plot.x0, 0, width - 1, 0));
+		var y0 = Math.floor(clampFinite(plot.y0, 0, height - 1, 0));
+		var x1 = Math.floor(clampFinite(plot.x1, x0 + 1, width, width));
+		var y1 = Math.floor(clampFinite(plot.y1, y0 + 1, height,
+			height));
 		function px(x, y) {
 			var i = (y * width + x) * 4;
 			return [data[i], data[i + 1], data[i + 2], data[i + 3]];
@@ -1653,8 +2150,11 @@
 				return a + p[c];
 			}, 0) / corners.length;
 		});
-		var threshold = opts.threshold == null ? 60 : opts.threshold;
-		var barColor = opts.barColor || null;
+		var threshold = clampFinite(opts.threshold, 0, 1000, 60);
+		var barColor = Array.isArray(opts.barColor) &&
+			opts.barColor.length >= 3 &&
+			opts.barColor.slice(0, 3).every(isNum)
+			? opts.barColor : null;
 		function isForeground(x, y) {
 			var p = px(x, y);
 			if (p[3] < 10) return false;
@@ -1663,7 +2163,7 @@
 					Math.pow(p[0] - barColor[0], 2) +
 					Math.pow(p[1] - barColor[1], 2) +
 					Math.pow(p[2] - barColor[2], 2));
-				return d <= (opts.colorTolerance || 90);
+				return d <= clampFinite(opts.colorTolerance, 0, 1000, 90);
 			}
 			var dist = Math.sqrt(
 				Math.pow(p[0] - bg[0], 2) +
@@ -1741,9 +2241,9 @@
 					Math.max(2, medianW * 0.3);
 			});
 		}
-		var maxValue = opts.maxValue != null ? opts.maxValue
-			: (opts.yAxisMax != null ? opts.yAxisMax
-				: (opts.scaleMax != null ? opts.scaleMax : null));
+		var maxValue = [opts.maxValue, opts.yAxisMax, opts.scaleMax]
+			.filter(isNum)[0];
+		if (maxValue === undefined) maxValue = null;
 		var labels = opts.labels || [];
 		var bars = groups.map(function (g, i) {
 			var sorted = g.heights.slice().sort(function (a, b) {
@@ -1886,13 +2386,13 @@
 	 */
 	function renderBitmapText(text, opts) {
 		opts = opts || {};
-		var scale = clamp(opts.scale || 1, 1, 8) | 0;
-		var spacing = opts.spacing == null ? scale
-			: clamp(opts.spacing, 0, 32) | 0;
-		var lineSpacing = opts.lineSpacing == null ? scale
-			: clamp(opts.lineSpacing, 0, 32) | 0;
-		var lines = String(text == null ? '' : text)
-			.toUpperCase().split('\n');
+		var scale = Math.floor(clampFinite(opts.scale, 1, 8, 1));
+		var spacing = Math.floor(clampFinite(opts.spacing, 0, 32, scale));
+		var lineSpacing = Math.floor(clampFinite(
+			opts.lineSpacing, 0, 32, scale));
+		var lines = String(text == null ? '' : text).slice(0, 10000)
+			.toUpperCase().split('\n').slice(0, 100)
+			.map(function (line) { return line.slice(0, 500); });
 		var rows = [];
 		lines.forEach(function (line, li) {
 			if (li > 0) {
@@ -1926,28 +2426,45 @@
 		if (input && Array.isArray(input.rows)) input = input.rows;
 		if (Array.isArray(input)) {
 			if (!input.length) return [];
+			if (input.length > 4096) {
+				throw new Error('OCR bitmap exceeds row cap 4096');
+			}
 			if (typeof input[0] === 'string') {
 				return input.map(function (row) {
-					return String(row).split('').map(function (c) {
+					var text = String(row);
+					if (text.length > 4096) {
+						throw new Error('OCR bitmap exceeds column cap 4096');
+					}
+					return text.split('').map(function (c) {
 						return (c === '#' || c === '1' || c === '*' ||
 							c === 'X' || c === 'x') ? 1 : 0;
 					});
 				});
 			}
 			return input.map(function (row) {
+				if (!row || typeof row.length !== 'number' ||
+					row.length > 4096) {
+					throw new Error('OCR bitmap row invalid or too wide');
+				}
 				return Array.prototype.map.call(row, function (v) {
 					return v ? 1 : 0;
 				});
 			});
 		}
 		if (input && input.width && input.height && input.data) {
-			var width = input.width | 0, height = input.height | 0;
+			var width = input.width, height = input.height;
+			if (!Number.isInteger(width) ||
+				!Number.isInteger(height) || width <= 0 || height <= 0 ||
+				typeof input.data.length !== 'number' ||
+				input.data.length < width * height * 4) {
+				throw new Error('OCR pixel input needs valid ImageData-like ' +
+					'{width, height, data} RGBA');
+			}
 			if (width * height > PIXEL_CAP) {
 				throw new Error('OCR pixel input exceeds pixel cap ' +
 					PIXEL_CAP);
 			}
-			var threshold = opts.threshold == null ? 128
-				: opts.threshold;
+			var threshold = clampFinite(opts.threshold, 0, 255, 128);
 			function lum(x, y) {
 				var i = (y * width + x) * 4;
 				if (input.data[i + 3] < 10) return 255;
@@ -2182,27 +2699,33 @@
 	 */
 	function extractDocumentStructure(input, opts) {
 		opts = opts || {};
-		var text = String(input == null ? '' : input);
+		var rawText = String(input == null ? '' : input);
+		var truncated = rawText.length > 1048576;
+		var text = rawText.slice(0, 1048576);
 		var headings = [], lists = [], tables = [], paragraphs = [];
 		var title = null;
 		var isHtml = /<(h[1-6]|p|ul|ol|table|title)[\s>]/i.test(text);
 		if (isHtml) {
 			var clean = text
-				.replace(/<script[\s\S]*?<\/script>/gi, ' ')
-				.replace(/<style[\s\S]*?<\/style>/gi, ' ');
+				.replace(/<script[\s\S]*?(?:<\/script\s*>|$)/gi, ' ')
+				.replace(/<style[\s\S]*?(?:<\/style\s*>|$)/gi, ' ')
+				.replace(/<iframe[\s\S]*?(?:<\/iframe\s*>|$)/gi, ' ');
 			var titleMatch = clean.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
 			if (titleMatch) title = stripTags(titleMatch[1]);
 			var hRe = /<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, hm;
-			while ((hm = hRe.exec(clean)) !== null) {
+			while ((hm = hRe.exec(clean)) !== null &&
+				headings.length < 1000) {
 				headings.push({ level: parseInt(hm[1], 10),
-					text: stripTags(hm[2]) });
+					text: stripTags(hm[2]).slice(0, 512) });
 			}
 			var listRe = /<(ul|ol)[^>]*>([\s\S]*?)<\/\1>/gi, lm;
-			while ((lm = listRe.exec(clean)) !== null) {
+			while ((lm = listRe.exec(clean)) !== null &&
+				lists.length < 100) {
 				var items = [];
 				var liRe = /<li[^>]*>([\s\S]*?)<\/li>/gi, li;
-				while ((li = liRe.exec(lm[2])) !== null) {
-					items.push(stripTags(li[1]));
+				while ((li = liRe.exec(lm[2])) !== null &&
+					items.length < 1000) {
+					items.push(stripTags(li[1]).slice(0, 1000));
 				}
 				if (items.length) {
 					lists.push({ ordered: lm[1].toLowerCase() === 'ol',
@@ -2210,31 +2733,37 @@
 				}
 			}
 			var tableRe = /<table[\s\S]*?<\/table>/gi, tm;
-			while ((tm = tableRe.exec(clean)) !== null) {
+			while ((tm = tableRe.exec(clean)) !== null &&
+				tables.length < 50) {
 				tables.push(extractTable(tm[0], opts));
 			}
 			var pRe = /<p[^>]*>([\s\S]*?)<\/p>/gi, pm;
-			while ((pm = pRe.exec(clean)) !== null) {
-				var pText = stripTags(pm[1]);
+			while ((pm = pRe.exec(clean)) !== null &&
+				paragraphs.length < 1000) {
+				var pText = stripTags(pm[1]).slice(0, 10000);
 				if (pText) paragraphs.push(pText);
 			}
 		} else {
-			var lines = text.split(/\r?\n/);
+			var lines = text.split(/\r?\n/).slice(0, 20000);
 			var currentList = null, tableLines = [], paraLines = [];
 			function flushList() {
-				if (currentList) lists.push(currentList);
+				if (currentList && lists.length < 100) {
+					currentList.items = currentList.items.slice(0, 1000);
+					lists.push(currentList);
+				}
 				currentList = null;
 			}
 			function flushTable() {
-				if (tableLines.length) {
+				if (tableLines.length && tables.length < 50) {
 					tables.push(extractTable(
 						tableLines.join('\n'), opts));
 				}
 				tableLines = [];
 			}
 			function flushPara() {
-				if (paraLines.length) {
-					paragraphs.push(paraLines.join(' ').trim());
+				if (paraLines.length && paragraphs.length < 1000) {
+					paragraphs.push(
+						paraLines.join(' ').trim().slice(0, 10000));
 				}
 				paraLines = [];
 			}
@@ -2247,8 +2776,10 @@
 					trimmed.split('|').length > 2;
 				if (mdHeading) {
 					flushList(); flushTable(); flushPara();
-					headings.push({ level: mdHeading[1].length,
-						text: mdHeading[2].trim() });
+					if (headings.length < 1000) {
+						headings.push({ level: mdHeading[1].length,
+							text: mdHeading[2].trim().slice(0, 512) });
+					}
 				} else if (isTableLine) {
 					flushList(); flushPara();
 					tableLines.push(trimmed);
@@ -2260,15 +2791,20 @@
 						flushList();
 						currentList = { ordered: ordered, items: [] };
 					}
-					currentList.items.push(
-						(ulItem || olItem)[1].trim());
+					if (currentList.items.length < 1000) {
+						currentList.items.push(
+							(ulItem || olItem)[1].trim().slice(0, 1000));
+					}
 				} else if (!trimmed) {
 					flushList(); flushTable(); flushPara();
 				} else if (trimmed.length <= 80 &&
 					/^[A-Z][A-Z0-9 ,:'&()/-]+$/.test(trimmed) &&
 					/[A-Z]{3,}/.test(trimmed)) {
 					flushList(); flushTable(); flushPara();
-					headings.push({ level: 2, text: trimmed });
+					if (headings.length < 1000) {
+						headings.push({ level: 2,
+							text: trimmed.slice(0, 512) });
+					}
 				} else {
 					flushList(); flushTable();
 					paraLines.push(trimmed);
@@ -2281,7 +2817,13 @@
 			kind: 'document', title: title, headings: headings,
 			outline: buildOutline(headings), lists: lists,
 			tables: tables, paragraphs: paragraphs,
-			confidence: isHtml ? 0.95 : 0.8,
+			truncated: truncated,
+			error: !headings.length && !lists.length &&
+				!tables.length && !paragraphs.length
+				? 'no document structure found' : null,
+			confidence: !headings.length && !lists.length &&
+				!tables.length && !paragraphs.length ? 0
+				: (truncated ? 0.7 : (isHtml ? 0.95 : 0.8)),
 			provenance: { source: isHtml ? 'html' : 'text' },
 		};
 	}
@@ -2290,37 +2832,78 @@
 	function grayscaleGrid(image) {
 		/* Accepts ImageData-like RGBA or a 2D grayscale array. */
 		if (Array.isArray(image)) {
+			if (!image.length || image.length > 4096) {
+				throw new Error('image features need a non-empty ' +
+					'grayscale grid within size caps');
+			}
+			var invalid = 0, cells = 0;
 			var h = image.length;
-			var w = h ? Math.max.apply(null, image.map(function (r) {
-				return r.length;
-			})) : 0;
-			return { width: w, height: h, rgba: null,
+			var w = 0;
+			image.forEach(function (row) {
+				if (!row || typeof row.length !== 'number') {
+					throw new Error('grayscale rows must be arrays');
+				}
+				if (row.length > 4096) {
+					throw new Error('grayscale grid exceeds column cap');
+				}
+				w = Math.max(w, row.length);
+			});
+			if (!w || w * h > PIXEL_CAP) {
+				throw new Error('image exceeds pixel cap ' + PIXEL_CAP);
+			}
+			var ragged = image.some(function (row) {
+				return row.length !== w;
+			});
+			return { width: w, height: h, rgba: null, ragged: ragged,
+				invalidFraction: 0,
 				gray: image.map(function (row) {
-					return Array.prototype.map.call(row, function (v) {
-						return clamp(Number(v) || 0, 0, 255);
-					});
-				}) };
+					var out = [];
+					for (var x = 0; x < w; x++) {
+						var v = Number(row[x]);
+						cells++;
+						if (!isFinite(v) || v < 0 || v > 255) invalid++;
+						out.push(clampFinite(v, 0, 255, 0));
+					}
+					return out;
+				}),
+				invalidCount: invalid, cellCount: cells };
 		}
 		if (!image || !image.width || !image.height || !image.data) {
 			throw new Error('image features need ImageData-like ' +
 				'{width, height, data} or a 2D grayscale array');
 		}
-		var width = image.width | 0, height = image.height | 0;
+		var width = image.width, height = image.height;
+		if (!Number.isInteger(width) || !Number.isInteger(height) ||
+			width <= 0 || height <= 0 ||
+			typeof image.data.length !== 'number' ||
+			image.data.length < width * height * 4) {
+			throw new Error('image features need valid ImageData-like ' +
+				'{width, height, data} RGBA');
+		}
 		if (width * height > PIXEL_CAP) {
 			throw new Error('image exceeds pixel cap ' + PIXEL_CAP);
 		}
-		var gray = [];
+		var gray = [], invalidPx = 0;
 		for (var y = 0; y < height; y++) {
 			var row = [];
 			for (var x = 0; x < width; x++) {
 				var i = (y * width + x) * 4;
-				row.push(0.2126 * image.data[i] +
-					0.7152 * image.data[i + 1] +
-					0.0722 * image.data[i + 2]);
+				var r = Number(image.data[i]);
+				var g = Number(image.data[i + 1]);
+				var b = Number(image.data[i + 2]);
+				var a = Number(image.data[i + 3]);
+				if (![r, g, b, a].every(function (v) {
+						return isFinite(v) && v >= 0 && v <= 255;
+					})) invalidPx++;
+				row.push(0.2126 * clampFinite(r, 0, 255, 0) +
+					0.7152 * clampFinite(g, 0, 255, 0) +
+					0.0722 * clampFinite(b, 0, 255, 0));
 			}
 			gray.push(row);
 		}
-		return { width: width, height: height, rgba: image, gray: gray };
+		return { width: width, height: height, rgba: image,
+			ragged: false, gray: gray, invalidCount: invalidPx,
+			cellCount: width * height };
 	}
 	function resizeGray(gray, width, height, outW, outH) {
 		var out = [];
@@ -2425,10 +3008,10 @@
 				var r, g, b, a;
 				if (parsed.rgba) {
 					var i = (y * width + x) * 4;
-					r = parsed.rgba.data[i];
-					g = parsed.rgba.data[i + 1];
-					b = parsed.rgba.data[i + 2];
-					a = parsed.rgba.data[i + 3];
+					r = clampFinite(parsed.rgba.data[i], 0, 255, 0);
+					g = clampFinite(parsed.rgba.data[i + 1], 0, 255, 0);
+					b = clampFinite(parsed.rgba.data[i + 2], 0, 255, 0);
+					a = clampFinite(parsed.rgba.data[i + 3], 0, 255, 0);
 				} else { r = g = b = lum; a = 255; }
 				sum[0] += r; sum[1] += g; sum[2] += b;
 				sumSq[0] += r * r; sumSq[1] += g * g; sumSq[2] += b * b;
@@ -2465,8 +3048,7 @@
 		}).sort(function (a, b) { return b.count - a.count; })
 			.slice(0, 5);
 		/* Edge density: neighbor luminance step over threshold. */
-		var edgeThreshold = opts.edgeThreshold == null ? 32
-			: opts.edgeThreshold;
+		var edgeThreshold = clampFinite(opts.edgeThreshold, 0, 255, 32);
 		var edgeCount = 0, edgeTotal = 0;
 		for (var ey = 0; ey < height; ey++) {
 			for (var ex = 0; ex < width; ex++) {
@@ -2575,7 +3157,12 @@
 			featureVector: base,
 			bridgeVector: bridge, vector768: bridge,
 			dimension: BRIDGE_DIM, baseDimension: 64,
-			confidence: 1,
+			invalidCount: parsed.invalidCount || 0,
+			ragged: !!parsed.ragged,
+			confidence: roundTo(Math.max(0, 1 -
+				(parsed.invalidCount || 0) /
+					Math.max(1, parsed.cellCount || total) -
+				(parsed.ragged ? 0.1 : 0)), 4),
 			provenance: { source: parsed.rgba
 				? 'image-data-pixels' : 'grayscale-grid',
 				note: 'features exact for supplied pixels; ' +

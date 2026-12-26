@@ -289,13 +289,21 @@ export default function App() {
     for (const notice of outcome.notices) notify('info', notice);
   }
 
-  async function exportActiveZip() {
+  /** AI export options: Plugins site_name wins over the host site
+   * label; a freshly re-read mirror (publish/export sync) wins over
+   * the boot snapshot in state. */
+  function aiOptions(fresh?: NonNullable<UiSite['stanpressAi']>) {
+    const ai = fresh ?? activeSite?.stanpressAi;
+    return { ...ai, siteName: ai?.siteName || activeSite?.name };
+  }
+
+  async function exportActiveZip(freshAi?: NonNullable<UiSite['stanpressAi']>) {
     if (!activeSite || !pulled) {
       notify('info', 'Open a site in the Editor first, then export.');
       return;
     }
     try {
-      const parts = await localAdapter.exportZipParts(pulled.files, dirty, { ...activeSite.stanpressAi, siteName: activeSite.name });
+      const parts = await localAdapter.exportZipParts(pulled.files, dirty, aiOptions(freshAi));
       const filename = `${activeSite.name.replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '') || 'site'}.zip`;
       if (isTauri()) {
         const total = parts.reduce((n, part) => n + part.length, 0);
@@ -321,12 +329,12 @@ export default function App() {
     }
   }
 
-  async function exportActiveFolder() {
+  async function exportActiveFolder(freshAi?: NonNullable<UiSite['stanpressAi']>) {
     if (!activeSite || !pulled) {
       notify('info', 'Open a site in the Editor first, then export.');
       return;
     }
-    const files = localAdapter.exportFileList(pulled.files, dirty, { ...activeSite.stanpressAi, siteName: activeSite.name });
+    const files = localAdapter.exportFileList(pulled.files, dirty, aiOptions(freshAi));
     const confirmOverwrite = (paths: string[]) =>
       window.confirm(
         `Overwrite ${paths.length} existing file(s) in that folder?\n\n${paths.slice(0, 10).join('\n')}${paths.length > 10 ? `\n…and ${paths.length - 10} more` : ''}\n\nOther files in the folder are never deleted.`,
@@ -494,13 +502,21 @@ export default function App() {
     return null;
   }
 
-  async function openPush() {
+  async function openPush(freshAi?: NonNullable<UiSite['stanpressAi']>) {
     if (!activeSite) return;
     if (activeSite.kind === 'local') {
-      await exportActiveZip();
+      await exportActiveZip(freshAi);
       return;
     }
-    if (dirtyCount === 0) return;
+    // No drafts can still mean a publish: turning Orion-Synthexis
+    // (or its chat page/widget) off must delete the stale footprint.
+    const ai = freshAi ?? activeSite.stanpressAi;
+    const footprint = pulled?.files.some((f) => f.path.startsWith('stanpress-ai/')
+      || f.path === 'ai-chat.html'
+      || (f.content?.includes('data-stanpress-ai-widget') ?? false));
+    const aiOff = !ai?.enabled || (ai.chatPage === false && ai.widget === false)
+      || ai.chatPage === false || ai.widget === false;
+    if (dirtyCount === 0 && !(footprint && aiOff)) return;
     if (!githubToken) {
       notify('info', 'Connect GitHub before pushing.');
       setScreen('github');
@@ -524,7 +540,7 @@ export default function App() {
         notify('error', 'Remote moved since your pull. Pull latest before pushing.');
         return;
       }
-      const files = localAdapter.aiPushFiles(pulled.files, dirty, { ...activeSite.stanpressAi, siteName: activeSite.name });
+      const files = localAdapter.aiPushFiles(pulled.files, dirty, aiOptions());
       const result = await githubAdapter.atomicPush(githubToken, activeSite, files, message, pulled);
 
       // Reflect the push locally: pushed content becomes the new base.
@@ -532,7 +548,10 @@ export default function App() {
         const current = prev[activeSite.id];
         if (!current) return prev;
         const byPath = new Map(current.files.map((f) => [f.path, f]));
-        for (const file of files) byPath.set(file.path, { ...byPath.get(file.path), ...file });
+        for (const file of files) {
+          if (file.deleted) byPath.delete(file.path);
+          else byPath.set(file.path, { ...byPath.get(file.path), ...file });
+        }
         return {
           ...prev,
           [activeSite.id]: {
@@ -712,9 +731,9 @@ export default function App() {
               githubConnected={Boolean(githubUser)}
               iaSession={iaSession?.validation === 'verified' ? iaSession : null}
               iaEmail={settings.iaEmail}
-              onOpenPush={() => void openPush()}
-              onExportZip={() => void exportActiveZip()}
-              onExportFolder={() => void exportActiveFolder()}
+              onOpenPush={(ai) => void openPush(ai)}
+              onExportZip={(ai) => void exportActiveZip(ai)}
+              onExportFolder={(ai) => void exportActiveFolder(ai)}
               onNavigate={navigate}
               notify={notify}
               onStanpressAiSync={(ai) => {

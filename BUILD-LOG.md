@@ -1139,3 +1139,192 @@
   benchmark run yet per protocol pre-memory Off / post-memory 9B).
   Packaging preflight Release run #30 SUCCESS all jobs before bump.
   Local commit only; push/tag/release handled by parent.
+
+- 2026-12-26 — **Phase-2 code verification integrated in
+  Orion-Synthexis plugin** (local working-tree changes only, NOT
+  committed/pushed/tagged/released, no version bump; qa/
+  untouched). Two lazy siblings, never in the default payload:
+  stanpress-ai-verify.js (99,778 B: twelve mechanisms — static,
+  types, unit, property, fuzz, differential, mutation, contracts,
+  symbolic, taint, complexity, coverage — plus dependency/license
+  audit, hash-sealed replayable proof traces) and
+  stanpress-ai-verify-langs.js (85,969 B: 18 language adapters).
+  Active internal Pseudo-AI part, not a callable tool; no server
+  execution, no GGUF/Seed, no safety filters (security/resource
+  guards only). Settings in WP Admin -> Plugins through the full
+  plumbing (PHP defaults/sanitize with hidden-field checkbox +
+  inline config codeVerifyEnabled/codeVerifyMaxMs + site_profile,
+  static export config, EditorScreen sync, model/types,
+  libAdapter whitelist, siteSettings restore sanitizer in TS and
+  embedded PHP): code_verify_enabled default ON,
+  code_verify_max_ms default 5000, clamped 100-60000. Export
+  includes both assets only when codeVerificationEnabled AND
+  codeVerifyEnabled are on (stale copies removed on re-publish);
+  PHP registers them as lazy siblings (never enqueues); core
+  ensureModules() lazy-loads them gated by both toggles.
+  Brain.verifyCodeAnswer() runs on fenced code blocks in the
+  code-answer path (KnowledgeBase.answerAsync in chat,
+  finalizeAnswerAsync / MlBrain.finalizeAnswerAsync), bounded by
+  codeVerifyMaxMs across at most 4 blocks, and attaches the
+  fail-closed label/proof to attribution and the proof trace.
+  A Titans/Chimera verified trace is written ONLY for blocks
+  labeled 'verified' (deduped by proof hash) — never for
+  static-verified/unverified/failed. Packaging allowlist
+  16 -> 18 assets; assemble markers cover both. Tests: verify
+  48/48, verify-langs 57/57, verify-integration 11/11,
+  plugin-package 6/6, frontier-integration 4/4, architecture
+  8/8, bughunt-c 34/34 (168/168 across the seven suites,
+  --testTimeout=60000); tsc clean; PHP not linted (no binary).
+
+  Language x mechanism bounds (label ceiling is fail-closed;
+  'verified' additionally requires a passing oracle — unit
+  examples, spec properties, or differential vs a reference —
+  and no failed/budget-exceeded execution mechanism):
+
+  | Language | Execution bound | Mechanisms that can run | Label ceiling |
+  |---|---|---|---|
+  | JavaScript | Worker sandbox in browser (nonce-authenticated, network locked down); Node function-fallback is labeled unverified-sandbox, not a security boundary | all 12 + dependency audit (audit only with a manifest) | verified (oracle required) |
+  | TypeScript | types stripped, then same Worker bound as JavaScript | all 12 + dependency audit (audit only with a manifest) | verified (oracle required) |
+  | SQL | static in the answer path; mini-engine executes only the SELECT/WHERE/GROUP BY/ORDER BY/LIMIT subset via the caller-invoked runSql path, everything else executed:false | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | WebAssembly text (WAT) | structure validation only; caller-supplied binaries are validate/compile-only via the WebAssembly API — never assembled, instantiated, or run | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Python | static-only — no Python runtime ships (no Pyodide/Brython/MicroPython) | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Rust | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | C | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | C++ | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Java | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Kotlin | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | C# | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Go | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | PHP | static-only, nothing executed (never server-side) | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Ruby | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Swift | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Lua | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | HTML/CSS | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+  | Shell (bash) | static-only, nothing executed | static, taint, dependency audit + adapter static checks; execution mechanisms skipped | static-verified |
+
+  Honest caveats: a normal code answer carries no oracle, so
+  even clean JavaScript/TypeScript is labeled 'unverified'
+  (execution mechanisms may pass; that alone never earns
+  'verified'); a caller-supplied oracle applies to a single
+  block only. Adapter error-severity findings fail a block even
+  when the pipeline alone would pass it. The SQL mini-engine
+  and WASM validate/compile paths are not run in the answer
+  path (static check only, executed:false). Code is capped at
+  64 KiB per block by the pipeline; blocks past the
+  codeVerifyMaxMs budget are 'unverified' with budgetExceeded,
+  never silently passed. Real-browser Worker validation is
+  still pending; the Node fallback cannot preempt synchronous
+  infinite loops and is labeled as such. No benchmark suite
+  was run (protocol: pre-memory preset Off, post-memory 9B,
+  only when ordered).
+
+- 2026-12-26 — **Remainders + 10 additions (local, unreleased).**
+  PHP linted with real PHP 8.3.13 static CLI (`php -l`, 9/9
+  tracked PHP files clean; php-parser 9/9 as cross-check).
+  Standard-WP frontend widget now enqueues only
+  `stanpress-ai-loader.js` (4,451 B); engine + knowledge +
+  config fetch on first click via gated `/widget-payload`
+  REST route (enabled+widget, else 403). Shortcode/block/
+  editor explicit surfaces keep direct enqueue. Real-browser
+  validation in headless Chromium 159 (SwiftShader):
+  loader deferral (no engine/knowledge before click, panel +
+  both disclosures after), verify Worker sandbox
+  (sandboxVerified true), IndexedDB roundtrip, canvas chart
+  extraction (bars 0.25/0.5/1.0), WebGPU WGSL matvec dispatch
+  + readback with `path:"webgpu"` attribution — script:
+  `scripts/qa-browser-validation.mjs` (CHROME env). Verify
+  fallback now carries `verificationLabel`
+  "verified (unverified-sandbox)" + sandboxSecurityBoundary.
+  Additions lazy asset `stanpress-ai-additions.js` (79,509 B):
+  failure-driven curriculum, self-consistency voting,
+  citation verifier, golden regression canary, red-team
+  suite, proof checker lite, provenance/licensing manifest,
+  local-only diagnostics, multilingual perception,
+  accessibility — each Plugins-toggle gated through PHP →
+  config → export → host mirror, a11y applied on chat mount.
+  Bounds: citation overlap lexical; proof checker linear-only;
+  German compound word-numbers unparsed; several mechanisms
+  are internal APIs invoked by harness/host flows, not
+  auto-run on every answer. No version bump/push/release.
+  Real-browser validation found and fixed a critical Worker
+  bootstrap bug in skills/verify/frontier-code: locking
+  `onmessage` as a data property shadowed the IDL handler, so
+  every Worker verification timed out in a real browser while
+  Node fallback tests passed. Handler now registers via the
+  captured addEventListener before locking; browser re-check:
+  verify label "verified" in Worker, skills verified in
+  Worker, fetch-blocked candidate failed as required.
+
+- 2026-12-26 — **Citation verifier semantic upgrade (local,
+  unreleased; Stanley: "Fix the citation bound").** The
+  additions citation verifier no longer uses lexical overlap
+  alone: claim and source spans are compared as
+  canonical-concept HDC bundles at d=768 (synonym/stem/
+  irregular canonicalization, entity and numeral features),
+  blended with the reasoning-core bridge embedding cosine
+  when the caller supplies a core (`opts.reasoningCore` /
+  `opts.brain.reasoningCore` / `opts.embed`). Hard gates
+  override similarity: numerals exact including word numbers
+  (30 != 300), claim entities must appear in the span
+  (entity swaps fail), negation polarity must agree,
+  antonym/comparative flips fail, reversed active-relation
+  entity order fails; passive paraphrases still pass.
+  Measured on a 36-case fixture (18 supported paraphrase/
+  exact, 18 unsupported negation/antonym/numeric/entity/
+  relation/unrelated): semantic precision 1.000, recall
+  0.944 (tp17 fp0 fn1 tn18) vs retained lexical baseline
+  precision 0.417, recall 0.278 (tp5 fp7 fn13 tn11) —
+  `verifyCitationsLexical` stays exported for reproduction.
+  Honest bound: embedding/bundle similarity plus gates is
+  NOT formal entailment; subtle scope/quantifier changes
+  can still slip, and the synonym lexicon is finite, so
+  'supported' means semantically consistent with the cited
+  span under these checks, never a proof. Settings, lazy
+  loading, and disclosures unchanged; no version
+  bump/push/release.
+
+- 2026-12-26 — **Citation verifier lexical+semantic hybrid
+  (local, unreleased; Stanley: "Can it be Lexical + Semantic
+  actually?").** Both signals now computed per claim/span and
+  combined: semantic primary at 0.75 weight (canonical-concept
+  recall + HDC768 bundle cosine, reasoning-bridge cosine
+  blended when a core is supplied), lexical at 0.25 (exact
+  content-token overlap 0.65 + longest exact-phrase run 0.20 +
+  rare-token recall 0.15). Results expose lexicalScore,
+  semanticScore, combinedScore (score alias), lexicalPhrase,
+  rareTokenRecall, hdcCosine, weights, and method
+  `lexical+semantic-hdc768` (+`+reasoning-bridge` when the
+  bridge contributed). Supported threshold calibrated to 0.52
+  on the 36-case fixture (min supported combined 0.542, max
+  non-contradicted unsupported 0.260). Measured: hybrid
+  precision 1.000, recall 1.000 (tp18 fp0 fn0 tn18) vs
+  semantic-only precision 1.000, recall 0.944 (tp17 fp0 fn1
+  tn18) vs lexical-only precision 0.417, recall 0.278 (tp5
+  fp7 fn13 tn11). Lexical rescue proven on an exact quote
+  buried in a diluted span (HDC cosine 0.248, lexical 1.000,
+  combined 0.753, supported); high lexical overlap never
+  rescues a contradiction — negation (lexical 0.700),
+  relation-reversal (0.880), and numeric (1.000) cases stay
+  unsupported under the unchanged hard gates. Honest bound
+  unchanged: lexical + similarity + gates is NOT formal
+  entailment. Settings, lazy loading, disclosures unchanged;
+  no version bump/push/release.
+
+- 2026-12-26 — v0.1.11 / plugin 0.6.6 version bump for release
+  (Stanley approved push + publish). App 0.1.10->0.1.11 consistent:
+  package.json, package-lock root entries, tauri.conf.json,
+  Cargo.toml + Cargo.lock stanpress-beyond entry, core VERSION
+  (class-stanpress.php), UpdatesPanel CURRENT_VERSION; Android
+  versionName 0.1.11 / versionCode 1011 via Tauri scheme. Plugin
+  0.6.5->0.6.6: stanpress-ai.php header + STANPRESS_AI_VERSION,
+  readme.txt Stable tag (Unreleased promoted to 0.6.6, changelog
+  expanded: bug hunt, remainders, additions, hybrid citation),
+  harness/core asset version strings, version assertions in
+  plugin-package/harness/identity/bughunt-c tests. Notes:
+  docs/release-notes-v0.1.11.md. Docs audit vs code: README status
+  through v0.1.11, docs/stanpress-ai.md settings list complete
+  (code_verify + frontier + additions toggles) and asset sizes
+  current, docs/stanpress-ai-port.md 0.6.6 section + shipped
+  labels, plugin README verify/additions/citation sections,
+  disclosures present on all surfaces. Local commit; push/tag/
+  release handled by parent.

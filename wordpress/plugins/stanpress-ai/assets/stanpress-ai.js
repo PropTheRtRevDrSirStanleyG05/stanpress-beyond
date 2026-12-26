@@ -442,6 +442,22 @@
 			: (v === '4b' || v === '4') ? '4b'
 			: (v === '9b' || v === '9') ? '9b' : '1b';
 	}
+	/* WP/PHP settings may arrive as strings: 'false' is false. */
+	function settingOn(v) {
+		return !(v === false || v === 0 ||
+			(typeof v === 'string' &&
+				/^(false|0|no|off)$/i.test(v.trim())));
+	}
+	function settingTrue(v) {
+		return v === true || v === 1 ||
+			(typeof v === 'string' &&
+				/^(true|1|yes|on)$/i.test(v.trim()));
+	}
+	function numSetting(v, lo, hi, dflt) {
+		var n = v == null ? NaN : Number(v);
+		if (!isFinite(n)) return dflt;
+		return Math.max(lo, Math.min(hi, n));
+	}
 	function Brain(options) {
 		options = options || {};
 		var cfg = global.STANPRESS_AI_CONFIG || {};
@@ -457,21 +473,22 @@
 		 * STANPRESS_AI_CONFIG (chimeraMode / chimeraEnabled). */
 		this.chimeraMode = normalizeChimeraMode(
 			options.chimeraMode || cfg.chimeraMode || chimeraCfg.mode);
-		this.chimeraEnabled = options.chimera !== false &&
-			cfg.chimeraEnabled !== false && chimeraCfg.enabled !== false;
-		this.jepaEnabled = options.jepaEnabled !== false &&
-			cfg.jepaEnabled !== false && chimeraCfg.jepaEnabled !== false;
+		this.chimeraEnabled = settingOn(options.chimera) &&
+			settingOn(cfg.chimeraEnabled) && settingOn(chimeraCfg.enabled);
+		this.jepaEnabled = settingOn(options.jepaEnabled) &&
+			settingOn(cfg.jepaEnabled) && settingOn(chimeraCfg.jepaEnabled);
 		this.calculatorGroundingEnabled =
-			options.calculatorGrounding !== false &&
-			options.calculatorGroundingEnabled !== false &&
-			cfg.calculatorGroundingEnabled !== false &&
-			cfg.calculator_grounding_enabled !== false;
-		this.calcTraceKeys = {};
+			settingOn(options.calculatorGrounding) &&
+			settingOn(options.calculatorGroundingEnabled) &&
+			settingOn(cfg.calculatorGroundingEnabled) &&
+			settingOn(cfg.calculator_grounding_enabled);
+		this.calcTraceKeys = Object.create(null);
+		this.codeTraceKeys = Object.create(null);
 		this.reasoningPreset = normalizeReasoningPreset(
 			options.reasoningPreset || cfg.reasoningPreset ||
 			cfg.reasoning_preset);
-		this.reasoningEnabled = options.reasoningEnabled !== false &&
-			cfg.reasoningEnabled !== false;
+		this.reasoningEnabled = settingOn(options.reasoningEnabled) &&
+			settingOn(cfg.reasoningEnabled);
 		this.reasoningConfig = options.reasoningConfig || null;
 		/* Architecture additions (Stanley 2026-12-25 "Add all of
 		 * them, full integration"): settings in WP Admin ->
@@ -480,22 +497,34 @@
 		 * the site owner configured; API keys are never stored
 		 * or exported (visitors supply their own locally). */
 		function archFlag(name, snake) {
-			return options[name] !== false && cfg[name] !== false &&
-				cfg[snake] !== false;
+			return settingOn(options[name]) && settingOn(cfg[name]) &&
+				settingOn(cfg[snake]);
 		}
 		this.architecture = {
 			sleepConsolidationEnabled: archFlag(
 				'sleepConsolidationEnabled', 'sleep_consolidation_enabled'),
 			uncertaintyRouterEnabled: archFlag(
 				'uncertaintyRouterEnabled', 'uncertainty_router_enabled'),
-			escalationEnabled: options.escalationEnabled === true ||
-				cfg.escalationEnabled === true,
+			escalationEnabled: settingTrue(options.escalationEnabled) ||
+				settingTrue(cfg.escalationEnabled),
 			escalationUrl: String(options.escalationUrl ||
 				cfg.escalationUrl || ''),
 			proofTraceEnabled: archFlag(
 				'proofTraceEnabled', 'proof_trace_enabled'),
 			codeVerificationEnabled: archFlag(
 				'codeVerificationEnabled', 'code_verification_enabled'),
+			/* Phase-2 verify modules (lazy siblings): second
+			 * toggle + per-code-answer time budget, Plugins
+			 * settings via STANPRESS_AI_CONFIG. Both toggles
+			 * must be on for export/load/run. */
+			codeVerifyEnabled: archFlag(
+				'codeVerifyEnabled', 'code_verify_enabled'),
+			codeVerifyMaxMs: numSetting(
+				options.codeVerifyMaxMs != null
+					? options.codeVerifyMaxMs
+					: (cfg.codeVerifyMaxMs != null
+						? cfg.codeVerifyMaxMs
+						: cfg.code_verify_max_ms), 100, 60000, 5000),
 			multihopEnabled: archFlag(
 				'multihopEnabled', 'multihop_enabled'),
 			skillLibraryEnabled: archFlag(
@@ -508,23 +537,28 @@
 			chimeraWeightEditorEnabled: archFlag(
 				'chimeraWeightEditorEnabled',
 				'chimera_weight_editor_enabled'),
-			weightEditorMaxEvaluations: Math.max(1, Math.min(5000,
-				options.weightEditorMaxEvaluations ||
-				cfg.weightEditorMaxEvaluations || 240)),
-			weightEditorMaxMs: Math.max(100, Math.min(120000,
-				options.weightEditorMaxMs ||
-				cfg.weightEditorMaxMs || 8000)),
-			weightEditorMaxDelta: Math.max(0.01, Math.min(10,
-				options.weightEditorMaxDelta ||
-				cfg.weightEditorMaxDelta || 1.0)),
-			chimeraWeightBranchBudget: Math.max(0.01, Math.min(10,
-				options.chimeraWeightBranchBudget ||
-				cfg.chimeraWeightBranchBudget || 0.35)),
-			chimeraWeightMaxCoordinatesPerBranch: Math.max(1,
-				Math.min(8192,
-					options.chimeraWeightMaxCoordinatesPerBranch ||
-					cfg.chimeraWeightMaxCoordinatesPerBranch ||
-					512)),
+			weightEditorMaxEvaluations: numSetting(
+				options.weightEditorMaxEvaluations != null
+					? options.weightEditorMaxEvaluations
+					: cfg.weightEditorMaxEvaluations, 1, 5000, 240),
+			weightEditorMaxMs: numSetting(
+				options.weightEditorMaxMs != null
+					? options.weightEditorMaxMs
+					: cfg.weightEditorMaxMs, 100, 120000, 8000),
+			weightEditorMaxDelta: numSetting(
+				options.weightEditorMaxDelta != null
+					? options.weightEditorMaxDelta
+					: cfg.weightEditorMaxDelta, 0.01, 10, 1.0),
+			/* Explicit 0 = frozen branch, never the default. */
+			chimeraWeightBranchBudget: numSetting(
+				options.chimeraWeightBranchBudget != null
+					? options.chimeraWeightBranchBudget
+					: cfg.chimeraWeightBranchBudget, 0, 10, 0.35),
+			chimeraWeightMaxCoordinatesPerBranch: numSetting(
+				options.chimeraWeightMaxCoordinatesPerBranch != null
+					? options.chimeraWeightMaxCoordinatesPerBranch
+					: cfg.chimeraWeightMaxCoordinatesPerBranch,
+				0, 8192, 512),
 			repoCodingEnabled: archFlag('repoCodingEnabled', 'repo_coding_enabled'),
 			hierarchicalMemoryEnabled: archFlag('hierarchicalMemoryEnabled', 'hierarchical_memory_enabled'),
 			knowledgeCoverageEnabled: archFlag('knowledgeCoverageEnabled', 'knowledge_coverage_enabled'),
@@ -683,31 +717,72 @@
 		}
 		var reasoning = null;
 		if (this.reasoningCore) {
-			if (this.lastReasoning && this.lastReasoning.query === query &&
-				this.lastReasoning.preset === effectivePreset) {
-				reasoning = this.lastReasoning;
+			var expected = calcReport.calculations.length &&
+				calcReport.calculations[0].value != null
+				? calcReport.calculations[0].value : null;
+			/* Cache key includes the relevant state the
+			 * report depends on: query, preset, retrieved
+			 * flag, calculator expectation, and core
+			 * training state (trained steps + negatives).
+			 * The transient Chimera latent is excluded so a
+			 * repeated query still hits the cache; the
+			 * cached report/folded latent are cloned on
+			 * the way out so callers never receive (or
+			 * mutate) the stale cached object itself. */
+			var anchorVec = chimeraResult ? chimeraResult.output : x;
+			var cacheKey = [query, effectivePreset, !!retrieved,
+				expected,
+				this.reasoningCore.trainedSteps,
+				(this.reasoningCore.negativeLatents || []).length,
+			].join('|');
+			if (this.lastReasoning &&
+				this.lastReasoning.core === this.reasoningCore &&
+				this.lastReasoning.cacheKey === cacheKey) {
+				reasoning = {
+					query: query, preset: effectivePreset,
+					folded: Float32Array.from(
+						this.lastReasoning.folded),
+					report: Object.assign({},
+						this.lastReasoning.report),
+					score: this.lastReasoning.score,
+					uncertainty: this.lastReasoning.uncertainty,
+					status: this.lastReasoning.status,
+				};
 			} else {
 				var RC2 = global.StanPressAIReasoningCore;
-				var anchor = this.reasoningCore.embed(query,
-					chimeraResult ? chimeraResult.output : x);
-				var expected = calcReport.calculations.length &&
-					calcReport.calculations[0].value != null
-					? calcReport.calculations[0].value : null;
+				var anchor = this.reasoningCore.embed(query, anchorVec);
 				var rout = this.reasoningCore.reason(anchor,
 					effectivePreset,
 					{ expectedNumeric: expected, retrieved: !!retrieved });
 				reasoning = {
 					query: query, preset: effectivePreset,
 					folded: RC2.foldLatent(rout.latent, DIM),
-					report: rout.report, score: rout.score,
+					report: Object.assign({}, rout.report),
+					score: rout.score,
 					uncertainty: rout.uncertainty,
 					status: RC2.statusLine(rout.report),
 				};
-				this.lastReasoning = reasoning;
+				this.lastReasoning = {
+					core: this.reasoningCore, cacheKey: cacheKey,
+					query: query, preset: effectivePreset,
+					folded: Float32Array.from(reasoning.folded),
+					report: Object.assign({}, rout.report),
+					score: rout.score,
+					uncertainty: rout.uncertainty,
+					status: reasoning.status,
+				};
 				/* Verified traces train the core (in-browser). */
 				if (calcReport.calculations.length) {
 					this.reasoningCore.trainVerifiedTrace(query,
 						calcReport.calculations[0].resultText || '', x);
+					/* Own training must not invalidate the
+					 * entry just cached for this query. */
+					this.lastReasoning.cacheKey = [query,
+						effectivePreset, !!retrieved, expected,
+						this.reasoningCore.trainedSteps,
+						(this.reasoningCore.negativeLatents ||
+							[]).length,
+					].join('|');
 				}
 				/* Router/governor learn from the measured outcome:
 				 * calculator-verified counts as success, otherwise
@@ -826,6 +901,280 @@
 				Object.assign({}, options, { settings: settings }))
 			: W.optimizeChimeraMemory(this.chimera,
 				Object.assign({}, options, { settings: settings }));
+	};
+
+	/* Phase-2 code verification (lazy siblings stanpress-ai-
+	 * verify.js + stanpress-ai-verify-langs.js): an ACTIVE
+	 * INTERNAL part of Pseudo-AI, not a callable tool. Runs
+	 * only when BOTH codeVerificationEnabled and
+	 * codeVerifyEnabled are on, bounded by codeVerifyMaxMs
+	 * across all fenced blocks in the answer. Fail-closed
+	 * labeling is inherited from StanPressAIVerify.verifyCode
+	 * ('verified' only with a passing oracle; static-only
+	 * languages 'static-verified' at best) and tightened by
+	 * the language adapter's static check (any error-severity
+	 * finding fails the block). A Titans/Chimera verified
+	 * trace is written ONLY for blocks labeled 'verified' —
+	 * never for static-verified/unverified/failed code. */
+	function extractCodeBlocks(text) {
+		var blocks = [];
+		var re = /```([A-Za-z0-9_+#.-]*)[^\S\n]*\n([\s\S]*?)```/g;
+		var m;
+		var s = String(text == null ? '' : text);
+		while ((m = re.exec(s)) !== null && blocks.length < 4) {
+			blocks.push({ language: (m[1] || '').toLowerCase(),
+				code: m[2] });
+		}
+		return blocks;
+	}
+	/* Additions round (2026-12-26): lazy module loaded when any
+	 * addition toggle is on; each mechanism re-checks its own
+	 * config flag inside the module (disabled = honest label). */
+	var ADDITION_FLAGS = ['failureCurriculumEnabled',
+		'selfConsistencyEnabled', 'citationVerifierEnabled',
+		'goldenRegressionEnabled', 'redTeamEnabled',
+		'proofCheckerEnabled', 'provenanceManifestEnabled',
+		'diagnosticsEnabled', 'multilingualEnabled',
+		'accessibilityEnabled'];
+	function additionsConfigOn() {
+		var cfg = global.STANPRESS_AI_CONFIG || {};
+		return ADDITION_FLAGS.some(function (f) {
+			return settingOn(cfg[f]);
+		});
+	}
+	function codeVerifyConfigOn() {
+		var cfg = global.STANPRESS_AI_CONFIG || {};
+		return settingOn(cfg.codeVerificationEnabled) &&
+			settingOn(cfg.code_verification_enabled) &&
+			settingOn(cfg.codeVerifyEnabled) &&
+			settingOn(cfg.code_verify_enabled);
+	}
+	function attachCodeVerification(result, verification) {
+		if (!result || !verification ||
+				verification.label === 'no-code') return result;
+		result.codeVerification = verification;
+		result.codeVerifyLabel = verification.label;
+		result.attribution = (result.attribution
+			? result.attribution + ' ' : '') + verification.status;
+		if (result.proofTrace &&
+				typeof result.proofTrace === 'object') {
+			result.proofTrace.codeVerification = {
+				label: verification.label,
+				verified: verification.verified,
+				staticVerified: verification.staticVerified,
+				maxMs: verification.maxMs,
+				titansTraces: verification.titansTraces,
+				blocks: verification.blocks.map(function (b) {
+					return { language: b.language, label: b.label,
+						verified: b.verified,
+						proofHash: b.proofHash || null,
+						mechanisms: b.mechanisms || null };
+				}),
+			};
+		}
+		if (result.proofStatus) {
+			result.proofStatus += ' ' + verification.status;
+		}
+		return result;
+	}
+	Brain.prototype.verifyCodeAnswer = function (answerText, options) {
+		options = options || {};
+		var self = this;
+		var blocks = extractCodeBlocks(answerText);
+		var maxMs = numSetting(options.maxMs != null
+			? options.maxMs : this.architecture.codeVerifyMaxMs,
+			100, 60000, 5000);
+		var enabled = !!(this.architecture.codeVerificationEnabled &&
+			this.architecture.codeVerifyEnabled);
+		var out = { enabled: enabled, maxMs: maxMs, blocks: [],
+			verified: false, staticVerified: false,
+			label: blocks.length ? 'unverified' : 'no-code',
+			titansTraces: 0, budgetExceeded: false,
+			status: 'code-verify label=' +
+				(blocks.length ? 'unverified' : 'no-code') +
+				' blocks=' + blocks.length + ' maxMs=' + maxMs };
+		if (!blocks.length) return Promise.resolve(out);
+		if (!enabled) {
+			out.reason = 'code verification disabled in Plugins settings';
+			out.status += ' (disabled)';
+			return Promise.resolve(out);
+		}
+		var load = (!global.StanPressAIVerify &&
+				typeof loadModule === 'function')
+			? Promise.all([
+				loadModule('stanpress-ai-verify.js',
+					'StanPressAIVerify'),
+				loadModule('stanpress-ai-verify-langs.js',
+					'StanPressAIVerifyLangs')])
+			: Promise.resolve(true);
+		return load.then(function () {
+			var V = global.StanPressAIVerify;
+			var L = global.StanPressAIVerifyLangs || null;
+			if (!V || typeof V.verifyCode !== 'function') {
+				out.reason = 'verify lazy module not loaded';
+				out.status += ' (module-not-loaded)';
+				return out;
+			}
+			var started = Date.now();
+			var chain = Promise.resolve();
+			blocks.forEach(function (block) {
+				chain = chain.then(function () {
+					var remaining = maxMs - (Date.now() - started);
+					var lang = block.language || '';
+					if (L && L.normalizeLanguage) {
+						lang = L.normalizeLanguage(lang) || lang;
+					}
+					if (!lang && L && L.detectLanguage) {
+						var detected = L.detectLanguage(block.code);
+						lang = (detected && detected.language !==
+							'unknown') ? detected.language : '';
+					}
+					if (!lang) lang = 'javascript';
+					if (remaining < 100) {
+						out.budgetExceeded = true;
+						out.blocks.push({ language: lang,
+							label: 'unverified', verified: false,
+							staticVerified: false,
+							budgetExceeded: true,
+							reason: 'codeVerifyMaxMs budget exceeded' });
+						return null;
+					}
+					var budgets = Object.assign({},
+						options.budgets || {});
+					budgets.timeMs = Math.max(100, Math.min(
+						remaining,
+						budgets.timeMs != null
+							? budgets.timeMs : remaining));
+					budgets.timeoutMs = Math.min(
+						budgets.timeoutMs != null
+							? budgets.timeoutMs : 2000,
+						Math.max(50, remaining));
+					/* A caller-supplied oracle (examples/spec/
+					 * contracts/reference) applies to a single
+					 * block only; without one, executable code
+					 * honestly stays 'unverified'. */
+					var single = blocks.length === 1;
+					return V.verifyCode({
+						code: block.code, language: lang,
+						examples: single ? options.examples : undefined,
+						spec: single ? options.spec : undefined,
+						contracts: single
+							? options.contracts : undefined,
+						reference: single
+							? options.reference : undefined,
+						manifest: single
+							? options.manifest : undefined,
+						budgets: budgets,
+					}).then(function (r) {
+						var label = r.label;
+						var verified = !!r.verified;
+						var staticCheck = null;
+						var capability = null;
+						if (L && L.check) {
+							try {
+								var check = L.check(block.code,
+									{ language: lang });
+								capability = check.capability || null;
+								staticCheck = { ok: check.ok,
+									executed: false,
+									execution: check.execution,
+									counts: check.counts,
+									findings: (check.findings || [])
+										.slice(0, 20),
+									note: check.note };
+								if (check.counts &&
+										check.counts.error > 0 &&
+										label !== 'failed') {
+									label = 'failed';
+									verified = false;
+								}
+							} catch (e) { /* adapter is additive */ }
+						}
+						var statuses = {};
+						Object.keys(r.mechanisms || {})
+							.forEach(function (k) {
+								statuses[k] =
+									r.mechanisms[k].status;
+							});
+						var record = { language: lang,
+							label: label, verified: verified,
+							staticVerified:
+								label === 'static-verified',
+							mechanisms: statuses,
+							sandbox: r.sandbox,
+							sandboxVerified: !!r.sandboxVerified,
+							sandboxWarning: r.sandboxWarning || null,
+							budgetExceeded: !!r.budgetExceeded,
+							latencyMs: r.latencyMs,
+							proofTrace: r.proofTrace,
+							proofHash: r.proofTrace
+								? r.proofTrace.hash : null,
+							capability: capability,
+							staticCheck: staticCheck };
+						out.blocks.push(record);
+						if (r.budgetExceeded) {
+							out.budgetExceeded = true;
+						}
+						/* Titans verified trace ONLY on
+						 * 'verified' (oracle-backed), deduped
+						 * per Brain by proof hash. */
+						if (label === 'verified' && verified) {
+							self.ensure();
+							var key = record.proofHash ||
+								(lang + ':' + block.code.length);
+							if (!self.codeTraceKeys[key]) {
+								if (Object.keys(self.codeTraceKeys)
+										.length > 256) {
+									self.codeTraceKeys =
+										Object.create(null);
+								}
+								self.codeTraceKeys[key] = true;
+								var x = bundle('verified code: ' +
+									lang + ' ' + key);
+								var y = bundle(
+									block.code.slice(0, 2000));
+								self.titans.write(x, y, 0);
+								if (self.chimera) {
+									self.chimera.trainVerified(x, y);
+								}
+								out.titansTraces++;
+							}
+						}
+					}).catch(function (err) {
+						out.blocks.push({ language: lang,
+							label: 'unverified', verified: false,
+							staticVerified: false,
+							error: String((err && err.message) ||
+								err) });
+					});
+				});
+			});
+			return chain.then(function () {
+				var labels = out.blocks.map(function (b) {
+					return b.label;
+				});
+				out.label = labels.indexOf('failed') !== -1
+					? 'failed'
+					: labels.indexOf('unverified') !== -1
+						? 'unverified'
+						: labels.every(function (l) {
+							return l === 'verified';
+						}) ? 'verified' : 'static-verified';
+				out.verified = out.label === 'verified';
+				out.staticVerified =
+					out.label === 'static-verified';
+				out.status = 'code-verify label=' + out.label +
+					' blocks=' + out.blocks.length +
+					' [' + out.blocks.map(function (b) {
+						return b.language + ':' + b.label;
+					}).join(',') + '] maxMs=' + maxMs +
+					' titans-traces=' + out.titansTraces +
+					(out.budgetExceeded
+						? ' budget-exceeded' : '');
+				self.lastCodeVerification = out;
+				return out;
+			});
+		});
 	};
 	Brain.prototype.think = function (text) {
 		var hv = bundle(text);
@@ -1329,10 +1678,20 @@
 						var applied = kbSkills.library.apply(
 							found, question);
 						if (applied.ok && applied.text) {
+							/* Skill text replaces the answer only
+							 * after passing the same calculator
+							 * gate as every other answer path:
+							 * wrong step claims are corrected and
+							 * uncomputable numerals fail closed. */
+							var regrounded = calcGroundAnswer(
+								question, applied.text, enabled);
 							kbSkills.library.record(found.skill.id, true);
 							result.answered = true;
 							result.mechanism = 'skill-library';
-							result.text = applied.text;
+							result.text = regrounded.text;
+							result.grounding = regrounded.report;
+							result.groundingStatus =
+								calcGroundingStatus(regrounded.report);
 							result.confidence = 0.9;
 							result.skillUsed = found.skill.id;
 						}
@@ -1372,6 +1731,24 @@
 				result.proofTrace.calculatorChecks.length;
 		}
 		return result;
+	};
+
+	/* Async answer path: sync answer() first (calculator gate +
+	 * proof trace), then phase-2 code verification on any fenced
+	 * code block, attached to attribution/proof trace with its
+	 * fail-closed label. No code block = sync result unchanged. */
+	KnowledgeBase.prototype.answerAsync = function (question, options) {
+		options = options || {};
+		var result = this.answer(question, options);
+		if (!result || typeof result.text !== 'string' ||
+				!extractCodeBlocks(result.text).length ||
+				!this.brain || !this.brain.verifyCodeAnswer) {
+			return Promise.resolve(result);
+		}
+		return this.brain.verifyCodeAnswer(result.text,
+			options.codeVerify || {}).then(function (verification) {
+			return attachCodeVerification(result, verification);
+		});
 	};
 
 	/* --------------------------------------------------- summarize */
@@ -2151,7 +2528,19 @@
 						'Fluency Voice was loaded but finalize still used the ' +
 						'local vary; refusing the fallback result.');
 				}
-				return result;
+				/* Phase-2 code verification on the finalized
+				 * answer (bounded, fail-closed label attached
+				 * to attribution/proof; Titans trace only on
+				 * 'verified'). No code block = unchanged. */
+				var verifier = (brain.core &&
+					brain.core.verifyCodeAnswer)
+					? brain.core : brain;
+				if (!extractCodeBlocks(result.text).length ||
+						!verifier.verifyCodeAnswer) return result;
+				return verifier.verifyCodeAnswer(result.text,
+					opts.codeVerify || {}).then(function (v) {
+					return attachCodeVerification(result, v);
+				});
 			});
 	}
 	/* ------------- MCP / api execution transport (fetch) ------------ */
@@ -4833,55 +5222,390 @@ var ToolsEngine = (function () {
 	 * arithmetic; formatResult rounds to 12 significant digits;
 	 * programmer ops are BigInt-exact). Plot requests are not
 	 * rendered by grounding (documented, like KeimKern). */
+	function calcNormalizeText(text) {
+		/* Fullwidth digits/letters/punctuation -> ASCII, one
+		 * UTF-16 unit to one, so indices are preserved. */
+		return String(text == null ? '' : text).replace(
+			/[０-９Ａ-Ｚａ-ｚ．％＋－＊／＝（）]/g, function (c) {
+				return String.fromCharCode(c.charCodeAt(0) - 0xfee0);
+			});
+	}
+	var CALC_WORD_ONES = {
+		zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5,
+		six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11,
+		twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15,
+		sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
+	};
+	var CALC_WORD_TENS = {
+		twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60,
+		seventy: 70, eighty: 80, ninety: 90,
+	};
+	var CALC_WORD_SCALES = {
+		hundred: 100, thousand: 1000, million: 1000000,
+		billion: 1000000000, trillion: 1000000000000,
+	};
+	function calcIsNumberWord(w) {
+		return w in CALC_WORD_ONES || w in CALC_WORD_TENS ||
+			w in CALC_WORD_SCALES;
+	}
+	function calcParseWordNumeral(words) {
+		if (!words || !words.length) return null;
+		var sign = 1, i = 0;
+		if (words[0] === 'negative' || words[0] === 'minus') {
+			sign = -1; i = 1;
+		}
+		if (words[i] === 'a' || words[i] === 'an') i++;
+		var pointAt = words.indexOf('point', i);
+		var intWords = pointAt === -1 ? words.slice(i)
+			: words.slice(i, pointAt);
+		if (!intWords.length) return null;
+		var result = 0, current = 0, seen = false, lastScale = 1;
+		for (var j = 0; j < intWords.length; j++) {
+			var w = intWords[j];
+			if (w === 'and') {
+				if (!seen) return null;
+				continue;
+			}
+			if (w in CALC_WORD_ONES) { current += CALC_WORD_ONES[w]; }
+			else if (w in CALC_WORD_TENS) { current += CALC_WORD_TENS[w]; }
+			else if (w === 'hundred') {
+				current = (current || 1) * 100;
+			} else if (w in CALC_WORD_SCALES) {
+				var scale = CALC_WORD_SCALES[w];
+				if (scale >= lastScale && seen && current === 0) {
+					return null;
+				}
+				result += (current || 1) * scale;
+				current = 0; lastScale = scale;
+			} else return null;
+			seen = true;
+		}
+		if (!seen) return null;
+		var value = result + current;
+		if (pointAt !== -1) {
+			var frac = words.slice(pointAt + 1);
+			if (!frac.length) return null;
+			var digits = '';
+			for (var k = 0; k < frac.length; k++) {
+				if (!(frac[k] in CALC_WORD_ONES) ||
+					CALC_WORD_ONES[frac[k]] > 9) return null;
+				digits += String(CALC_WORD_ONES[frac[k]]);
+			}
+			value += parseFloat('0.' + digits);
+		}
+		value *= sign;
+		return isFinite(value) ? value : null;
+	}
+	function calcWordNumeralSpans(s) {
+		var spans = [];
+		if (!/\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|trillion)\b/i.test(s)) {
+			return spans;
+		}
+			var wordRe = /[A-Za-z]+(?:-[A-Za-z]+)*/g, wm;
+			var words = [];
+			while ((wm = wordRe.exec(s)) !== null) {
+				var parts = wm[0].toLowerCase().split('-');
+				var at = wm.index;
+				parts.forEach(function (p) {
+					words.push({ word: p, at: at, end: at + p.length });
+					at += p.length + 1;
+				});
+			}
+			for (var wi = 0; wi < words.length; wi++) {
+				var w0 = words[wi].word;
+				var startsWord = calcIsNumberWord(w0) ||
+					((w0 === 'negative' || w0 === 'minus') &&
+						wi + 1 < words.length &&
+						calcIsNumberWord(words[wi + 1].word)) ||
+					((w0 === 'a' || w0 === 'an') && wi + 1 < words.length &&
+						(words[wi + 1].word in CALC_WORD_SCALES));
+				if (!startsWord) continue;
+				var seq = [w0], end = words[wi].end, j = wi + 1;
+				while (j < words.length) {
+					var w = words[j].word;
+					var prevWord = seq[seq.length - 1];
+					/* Words of one numeral are adjacent (space or
+					 * hyphen), never separated by prose/punctuation. */
+					if (!/^[\s-]$/.test(s.slice(end, words[j].at))) break;
+					if (calcIsNumberWord(w)) {
+						seq.push(w); end = words[j].end; j++;
+					} else if (w === 'and' &&
+						(prevWord in CALC_WORD_SCALES) &&
+						j + 1 < words.length &&
+						(words[j + 1].word in CALC_WORD_ONES ||
+							words[j + 1].word in CALC_WORD_TENS)) {
+						seq.push(w); end = words[j].end; j++;
+					} else if (w === 'point' && j + 1 < words.length &&
+						(words[j + 1].word in CALC_WORD_ONES) &&
+						CALC_WORD_ONES[words[j + 1].word] <= 9) {
+						seq.push(w); end = words[j].end; j++;
+						while (j < words.length &&
+							(words[j].word in CALC_WORD_ONES) &&
+							CALC_WORD_ONES[words[j].word] <= 9 &&
+							/^[\s-]$/.test(s.slice(end, words[j].at))) {
+							seq.push(words[j].word);
+							end = words[j].end; j++;
+						}
+						break;
+					} else break;
+				}
+				if (calcParseWordNumeral(seq) !== null) {
+					spans.push({ tok: s.slice(words[wi].at, end),
+						at: words[wi].at, end: end,
+						value: calcParseWordNumeral(seq) });
+					wi = j - 1;
+				}
+			}
+		return spans;
+	}
 	function calcNumeralsIn(text) {
-		var out = [], s = String(text || ''), i = 0;
+		var s = calcNormalizeText(text), found = [], i = 0;
 		while (i < s.length) {
 			var c = s[i];
-			var starts = /[0-9]/.test(c) || ((c === '-' || c === '+') &&
-				i + 1 < s.length && /[0-9]/.test(s[i + 1]) &&
-				(i === 0 || !/[0-9.]/.test(s[i - 1])));
+			var prev = i > 0 ? s[i - 1] : '';
+			var isDigit = c >= '0' && c <= '9';
+			var prevWord = (prev >= '0' && prev <= '9') ||
+				(prev >= 'a' && prev <= 'z') ||
+				(prev >= 'A' && prev <= 'Z') || prev === '_' ||
+				prev === '.';
+			var nextDigit = i + 1 < s.length &&
+				s[i + 1] >= '0' && s[i + 1] <= '9';
+			var signStart = (c === '-' || c === '+') &&
+				i + 1 < s.length && (nextDigit || s[i + 1] === '.') &&
+				!prevWord;
+			var starts = isDigit ||
+				(c === '.' && nextDigit && !prevWord) || signStart;
 			if (!starts) { i++; continue; }
 			var start = i;
 			if (c === '-' || c === '+') i++;
-			var seenDot = false;
-			while (i < s.length) {
-				var d = s[i];
-				if (/[0-9,]/.test(d)) i++;
-				else if (d === '.' && !seenDot) { seenDot = true; i++; }
-				else break;
+			var based = null;
+			if (s[i] === '0' && i + 1 < s.length &&
+				'xboXBO'.indexOf(s[i + 1]) !== -1) {
+				var rest = s.slice(i, i + 66);
+				based = rest.match(/^0[xX][0-9a-fA-F]+/) ||
+					rest.match(/^0[bB][01]+/) ||
+					rest.match(/^0[oO][0-7]+/);
+			}
+			if (based && !prevWord) {
+				i += based[0].length;
+			} else {
+				var seenDot = false;
+				while (i < s.length) {
+					var d = s[i];
+					if ((d >= '0' && d <= '9') || d === ',') i++;
+					else if (d === '.' && !seenDot) { seenDot = true; i++; }
+					else break;
+				}
+				/* Scientific notation is part of the numeral,
+				 * never a separate operand. */
+				if (i < s.length && (s[i] === 'e' || s[i] === 'E')) {
+					var eEnd = i + 1;
+					if (eEnd < s.length &&
+						(s[eEnd] === '+' || s[eEnd] === '-')) eEnd++;
+					var eDigits = eEnd;
+					while (eDigits < s.length && s[eDigits] >= '0' &&
+						s[eDigits] <= '9') eDigits++;
+					if (eDigits > eEnd) i = eDigits;
+				}
 			}
 			if (i < s.length && s[i] === '%') i++;
-			var tok = s.slice(start, i).replace(/\.+$/, '');
-			if (/[0-9]/.test(tok)) out.push(tok);
+			var tok = s.slice(start, i).replace(/[.,]+(%?)$/, '$1');
+			if (/[0-9]/.test(tok)) found.push({ tok: tok, at: start });
 		}
-		return out;
+		calcWordNumeralSpans(s).forEach(function (span) {
+			found.push({ tok: span.tok, at: span.at });
+		});
+		found.sort(function (a, b) { return a.at - b.at; });
+		return found.map(function (f) { return f.tok; });
 	}
 	function calcNumeralValue(tok) {
-		var v = parseFloat(String(tok).replace(/%$/, '').replace(/,/g, ''));
+		var s = calcNormalizeText(tok).trim();
+		if (!s) return null;
+		var percent = false;
+		if (/%$/.test(s)) { percent = true; s = s.slice(0, -1).trim(); }
+		var sign = 1;
+		if (/^[+-]/.test(s)) {
+			sign = s[0] === '-' ? -1 : 1;
+			s = s.slice(1);
+		}
+		var v = null, m;
+		if ((m = s.match(/^0[xX]([0-9a-fA-F]+)$/))) {
+			v = parseInt(m[1], 16);
+		} else if ((m = s.match(/^0[bB]([01]+)$/))) {
+			v = parseInt(m[1], 2);
+		} else if ((m = s.match(/^0[oO]([0-7]+)$/))) {
+			v = parseInt(m[1], 8);
+		} else if (/^(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+			.test(s)) {
+			v = parseFloat(s.replace(/,/g, ''));
+		} else {
+			/* Re-attach the sign for word numerals. */
+			var words = s.toLowerCase().split(/[\s-]+/).filter(Boolean);
+			if (sign < 0) words.unshift('negative');
+			v = calcParseWordNumeral(words);
+			sign = 1;
+		}
+		if (v === null || !isFinite(v)) return null;
+		v *= sign;
+		if (percent) v /= 100;
 		return isFinite(v) ? v : null;
 	}
 	function calcValuesMatch(a, b) {
+		if (typeof a !== 'number' || typeof b !== 'number' ||
+			!isFinite(a) || !isFinite(b)) return false;
 		if (a === b) return true;
+		/* Integers must match exactly at any scale: a relative
+		 * tolerance at 1e12 would bless off-by-hundreds. */
+		if (Number.isInteger(a) && Number.isInteger(b)) return false;
 		var scale = Math.max(Math.abs(a), Math.abs(b), 1);
-		return Math.abs(a - b) <= 1e-9 * scale;
+		return Math.abs(a - b) <= Math.max(1e-9, scale * 1e-12);
 	}
-	function calcExpressionCandidates(text) {
-		var out = [], cur = '';
-		function flush() {
-			var t = cur.trim().replace(/^[.,]+|[.,]+$/g, '').trim();
-			if (/[0-9]/.test(t) && /[+\-*/^%!×÷−]/.test(t) && t.length >= 3) out.push(t);
-			cur = '';
+	function calcFormatValue(v) {
+		if (Number.isInteger(v) && Math.abs(v) < 1e21) return String(v);
+		return CalcEngine.formatResult(v);
+	}
+	/* Evaluate with grounding-level literals the embedded
+	 * engine does not tokenize: 0x/0b/0o and postfix percent
+	 * (50% = 0.5; 10%3 stays modulo). */
+	function calcEvaluate(expr) {
+		var s = calcNormalizeText(expr)
+			.replace(/\b0[xX]([0-9a-fA-F]+)/g, function (_, h) {
+				return '(' + parseInt(h, 16) + ')';
+			})
+			.replace(/\b0[bB]([01]+)/g, function (_, h) {
+				return '(' + parseInt(h, 2) + ')';
+			})
+			.replace(/\b0[oO]([0-7]+)/g, function (_, h) {
+				return '(' + parseInt(h, 8) + ')';
+			})
+			.replace(/(\d+(?:\.\d*)?|\.\d+)%(?=\s*(?:$|[+\-*/^),]))/g,
+				'(($1)/100)')
+			.replace(/\)%(?=\s*(?:$|[+\-*/^),]))/g, ')/100');
+		return CalcEngine.evaluate(s);
+	}
+	/* Dates, phone numbers, SSNs and version strings are not
+	 * subtraction/division. Mask them (length-preserving)
+	 * before any arithmetic perception; a real date-diff
+	 * question is handled separately from the original text. */
+	function calcMaskNonArithmetic(text) {
+		var s = calcNormalizeText(text);
+		function blank(m) { return m.replace(/./g, ' '); }
+		s = s.replace(/\b\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?\b/g, blank);
+		s = s.replace(/\b(?:\d{4}\/\d{1,2}\/\d{1,2}|\d{1,2}\/\d{1,2}\/\d{2,4})\b/g, blank);
+		s = s.replace(/(?:\+\d{1,3}[-. ]?)?(?:\(\d{3}\)|\d{3})[-. ]\d{3}[-. ]\d{4}\b/g, blank);
+		s = s.replace(/\b\d{3}-\d{2}-\d{4}\b/g, blank);
+		s = s.replace(/\bversion\s+\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?\b/gi,
+			function (m) {
+				var at = m.search(/\d/);
+				return m.slice(0, at) + blank(m.slice(at));
+			});
+		s = s.replace(/\bv?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?\b/gi, blank);
+		s = s.replace(/\bv\d+(?:\.\d+)+\b/gi, blank);
+		return s;
+	}
+	/* Word numerals as digits for NL/expression perception
+	 * ("forty-two plus eight" -> "42 plus eight"). */
+	function calcWordsToDigits(text) {
+		var s = String(text == null ? '' : text);
+		var spans = calcWordNumeralSpans(s);
+		for (var i = spans.length - 1; i >= 0; i--) {
+			s = s.slice(0, spans[i].at) + '(' + spans[i].value + ')' +
+				s.slice(spans[i].end);
 		}
-		String(text || '').split('').forEach(function (c) {
-			if (/[0-9+\-*/^%().,! ×÷−]/.test(c)) cur += c; else flush();
-		});
+		return s;
+	}
+	var CALC_FUNCTIONS = ['sin', 'cos', 'tan', 'asin', 'acos', 'atan',
+		'sqrt', 'cbrt', 'ln', 'log', 'log2', 'exp', 'abs', 'floor',
+		'ceil', 'round', 'ncr', 'npr', 'gcd', 'lcm', 'gamma'];
+	var CALC_FN_RE = new RegExp(
+		'\\b(?:' + CALC_FUNCTIONS.join('|') + ')\\s*\\(', 'i');
+	function calcExpressionCandidates(text) {
+		var s = calcMaskNonArithmetic(
+			String(text == null ? '' : text).slice(0, 8192));
+		var tokenRe = new RegExp(
+			'\\s*(?:(' + CALC_FUNCTIONS.join('|') + ')\\b' +
+			'|(pi|tau|phi|e)\\b' +
+			'|(0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+' +
+			'|(?:\\d[\\d,]*(?:\\.\\d*)?|\\.\\d+)' +
+			'(?:[eE][+-]?\\d+)?%?(?![0-9]))' +
+			'|([+\\-*/^%!(),×÷−])' +
+			'|([^\\s]))', 'gi');
+		var out = [], seq = [], m;
+		function flush() {
+			var toks = seq.slice();
+			seq = [];
+			while (toks.length &&
+				/^[+*/^%,)]$/.test(toks[0].text)) toks.shift();
+			while (toks.length &&
+				/^[+\-*/^%(,]$/.test(toks[toks.length - 1].text)) {
+				toks.pop();
+			}
+			if (!toks.length) return;
+			var expr = toks.map(function (t) { return t.text; }).join('');
+			if (expr.length < 3 || expr.length > 256) return;
+			if (!toks.some(function (t) { return t.kind === 'num'; })) {
+				return;
+			}
+			var hasOp = toks.some(function (t) {
+				return t.kind === 'fn' ||
+					(t.kind === 'op' && t.text !== '(' &&
+						t.text !== ')' && t.text !== ',');
+			});
+			if (!hasOp) return;
+			var depth = 0;
+			for (var i = 0; i < toks.length; i++) {
+				if (toks[i].text === '(') depth++;
+				if (toks[i].text === ')') depth--;
+				if (depth < 0) return;
+				var a = toks[i], b = toks[i + 1];
+				if (b && a.kind === 'op' && b.kind === 'op' &&
+					'*/^%'.indexOf(a.text) !== -1 &&
+					'*/^%!'.indexOf(b.text) !== -1) return;
+			}
+			if (depth !== 0) return;
+			if (out.indexOf(expr) === -1 && out.length < 32) {
+				out.push(expr);
+			}
+		}
+		while ((m = tokenRe.exec(s)) !== null) {
+			var kind = m[1] ? 'fn' : m[2] ? 'const' : m[3] ? 'num'
+				: m[4] ? 'op' : 'other';
+			var tokText = m[1] || m[2] || m[3] || m[4] || m[5];
+			if (kind === 'other') { flush(); continue; }
+			if (kind === 'op' && tokText === ',' &&
+				!seq.some(function (t) { return t.text === '('; })) {
+				flush(); continue;
+			}
+			var prevTok = seq[seq.length - 1];
+			/* Adjacent numerals are not an expression (4 999). */
+			if (prevTok && prevTok.kind === 'num' && kind === 'num') {
+				flush();
+			}
+			seq.push({ kind: kind, text: tokText });
+			if (seq.length > 128) flush();
+		}
 		flush();
 		return out;
 	}
 	function calcLooksLikeMath(query) {
-		var q = String(query || '').toLowerCase();
-		return /[0-9]/.test(q) && /[+\-*/^%=×÷]|\b(plus|minus|times|divided|percent|sqrt|square root|derivative|integrate|integral|expand|factor|prime|convert|how many|how much|calculate|compute|what is)\b/.test(q) ||
-			/\b(one|two|three|four|five|six|seven|eight|nine|ten)\s+(plus|minus|times|divided by)\b/.test(q);
+		if (calcPerceiveDateDiff(query)) return true;
+		var q = calcWordsToDigits(calcMaskNonArithmetic(query))
+			.toLowerCase();
+		if (!/[0-9]/.test(q)) return false;
+		if (/\b(plus|minus|times|divided|percent|sqrt|square root|derivative|integrate|integral|expand|factor|prime|convert|how many|how much|calculate|compute|what is)\b/.test(q)) {
+			return true;
+		}
+		/* Bare percent-of ("15% of 200") is arithmetic even
+		 * without a question cue; masked dates/phones leave
+		 * no operand after "of", so they stay excluded. */
+		if (/[0-9]\s*(?:%|percent)\s+of\s+[-+(]?\s*[0-9]/.test(q)) {
+			return true;
+		}
+		/* A binary operator needs operands on both sides: the
+		 * masked remainder of "2026-12-25 + 5" is not math. */
+		return /(?:[0-9%]|\))\s*[-+*/^%×÷]\s*[-+(]?\s*(?:[0-9]|sqrt|sin|cos|tan|ln|log|exp|abs|floor|ceil|round|gamma)/.test(q) ||
+			/\b(?:sqrt|sin|cos|tan|ln|log|exp|abs|floor|ceil|round|gamma)\s*\(/.test(q) ||
+			/[0-9]\s*!/.test(q);
 	}
 	var CALC_UNIT_ALIASES = {
 		kilometer: 'km', kilometers: 'km', kilometre: 'km', kilometres: 'km',
@@ -4902,8 +5626,8 @@ var ToolsEngine = (function () {
 		return CALC_UNIT_ALIASES[w.toLowerCase()] || w;
 	}
 	function calcPerceiveUnitConversion(query) {
-		var m = String(query || '').match(
-			/(?:convert\s+)?(-?\d+(?:\.\d+)?)\s*([A-Za-z°][A-Za-z°/]*)\s+(?:to|in|into)\s+([A-Za-z°][A-Za-z°/]*)/i);
+		var m = calcWordsToDigits(calcMaskNonArithmetic(query)).match(
+			/(?:convert\s+)?(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*([A-Za-z°][A-Za-z°/]*)\s+(?:to|in|into)\s+([A-Za-z°][A-Za-z°/]*)/i);
 		if (!m) return null;
 		var value = parseFloat(m[1]);
 		var from = calcUnitSymbol(m[2]), to = calcUnitSymbol(m[3]);
@@ -4913,7 +5637,7 @@ var ToolsEngine = (function () {
 			try {
 				var converted = ToolsEngine.convertUnits(value, from, to, cats[i]);
 				if (!isFinite(converted)) continue;
-				var text = CalcEngine.formatResult(converted);
+				var text = calcFormatValue(converted);
 				return {
 					source: m[0].trim(), value: converted,
 					resultText: text + ' ' + to,
@@ -4923,12 +5647,31 @@ var ToolsEngine = (function () {
 		}
 		return null;
 	}
+	function calcValidDate(y, mo, d) {
+		if (!(y >= 1 && y <= 9999 && mo >= 1 && mo <= 12 && d >= 1)) {
+			return false;
+		}
+		var leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+		var days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30,
+			31, 30, 31];
+		return d <= days[mo - 1];
+	}
 	function calcPerceiveDateDiff(query) {
-		var m = String(query || '').match(
+		var q = calcNormalizeText(query);
+		var m = q.match(
 			/(\d{4})-(\d{2})-(\d{2})\s+(?:to|and|until|through|-)\s+(\d{4})-(\d{2})-(\d{2})/);
-		if (!m || !/day|between|from|until|long/i.test(query)) return null;
-		var days = ToolsEngine.daysBetween(
-			{ y: +m[1], m: +m[2], d: +m[3] }, { y: +m[4], m: +m[5], d: +m[6] });
+		if (!m || !/day|between|from|until|long/i.test(q)) return null;
+		/* Real calendar dates only: 2026-02-30 is not a date
+		 * and must never produce a day count. */
+		if (!calcValidDate(+m[1], +m[2], +m[3]) ||
+			!calcValidDate(+m[4], +m[5], +m[6])) return null;
+		var days;
+		try {
+			days = ToolsEngine.daysBetween(
+				{ y: +m[1], m: +m[2], d: +m[3] },
+				{ y: +m[4], m: +m[5], d: +m[6] });
+		} catch (e) { return null; }
+		if (!isFinite(days)) return null;
 		return {
 			source: m[0], value: days, resultText: String(days) + ' days',
 			answerText: 'From ' + m[1] + '-' + m[2] + '-' + m[3] + ' to ' +
@@ -4936,65 +5679,90 @@ var ToolsEngine = (function () {
 		};
 	}
 	function calcTraceValue(answerText) {
-		var eq = String(answerText).lastIndexOf('=');
-		var nums = calcNumeralsIn(eq >= 0 ? String(answerText).slice(eq + 1) : answerText);
+		var s = String(answerText);
+		var eq = s.lastIndexOf('=');
+		if (eq >= 0) {
+			/* Exact value from the expression itself, never
+			 * from the 12-significant-digit result text
+			 * (1000000000000+1 must not trace as 1e12). */
+			var lhs = s.slice(0, eq).trim();
+			if (/^[0-9A-Za-z_+\-*/^%().,! ×÷−]+$/.test(lhs) &&
+				/[+\-*/^%!×÷−]|\b(?:sqrt|sin|cos|tan|ln|log|exp|abs|floor|ceil|round|gamma)\s*\(/.test(lhs)) {
+				try {
+					var v = calcEvaluate(lhs);
+					if (isFinite(v)) return v;
+				} catch (e) { /* fall through to result text */ }
+			}
+		}
+		var nums = calcNumeralsIn(eq >= 0 ? s.slice(eq + 1) : s);
 		return nums.length ? calcNumeralValue(nums[0]) : null;
 	}
 	/** Numeric perception: compute everything numeric in the query,
 	 * deterministically. Unit/date first (nlAsk's own unit phrasing
 	 * returns an identity in the original engine — grounding must
-	 * never inject that), then NL ask, then explicit expressions. */
+	 * never inject that), then NL ask, then explicit expressions.
+	 * Date/phone/version patterns are masked out of arithmetic. */
 	function calcPerceive(query) {
+		query = String(query == null ? '' : query).slice(0, 8192);
 		var traces = [];
+		var masked = calcMaskNonArithmetic(query);
 		var unit = calcPerceiveUnitConversion(query);
 		if (unit) traces.push(unit);
 		var dates = calcPerceiveDateDiff(query);
 		if (dates) traces.push(dates);
 		if (!unit && calcLooksLikeMath(query)) {
 			try {
-				var ans = ToolsEngine.nlAsk(String(query).trim());
+				var ans = ToolsEngine.nlAsk(calcWordsToDigits(masked).trim());
 				if (ans && ans.answer) {
 					var answerText = String(ans.answer);
 					var identity = answerText.match(
 						/^(-?[\d.]+)\s+(\S+)\s*=\s*\1\s+\2$/);
-					if (!identity) {
+					var lhsText = answerText.split('=')[0].trim();
+					if (!identity && lhsText &&
+						!/^[+*/^%]/.test(lhsText)) {
 						if (ans.plot) {
 							answerText += ' (plot rendering is not part of ' +
 								'calculator grounding)';
 						}
 						var eqAt = answerText.lastIndexOf('=');
+						var value = calcTraceValue(answerText);
+						var resultText = eqAt >= 0
+							? answerText.slice(eqAt + 1).trim() : answerText;
+						/* Keep integer results exact in text too. */
+						if (value !== null && Number.isInteger(value) &&
+							/^-?\d+$/.test(resultText) &&
+							resultText !== String(value)) {
+							resultText = String(value);
+							answerText = answerText.slice(0, eqAt + 1) +
+								' ' + resultText;
+						}
 						traces.push({
 							source: String(query).trim(),
-							resultText: eqAt >= 0
-								? answerText.slice(eqAt + 1).trim() : answerText,
+							resultText: resultText,
 							answerText: answerText,
-							value: calcTraceValue(answerText),
+							value: value,
 						});
 					}
 				}
 			} catch (e) { /* unmatched NL: expressions below may hit */ }
 		}
-		var candidates = calcExpressionCandidates(query);
-		var stripped = String(query || '').trim()
-			.replace(/^(what is|calculate|compute|evaluate|solve)\s+/i, '')
-			.replace(/[?]+$/, '').trim();
-		if (/[0-9]/.test(stripped) &&
-			/[+\-*/^%!×÷−]|\b(sqrt|sin|cos|tan|ln|log|exp|abs|floor|ceil|round|gamma)\s*\(/.test(stripped) &&
-			candidates.indexOf(stripped) === -1) {
-			candidates.unshift(stripped);
-		}
+		var candidates = calcExpressionCandidates(
+			calcWordsToDigits(masked));
 		candidates.forEach(function (cand) {
 			if (traces.length >= 8) return;
 			try {
-				var v = CalcEngine.evaluate(cand);
+				var v = calcEvaluate(cand);
 				if (!isFinite(v)) return;
+				var compact = cand.replace(/\s+/g, '');
 				var dup = traces.some(function (t) {
-					return t.value !== null && t.value !== undefined &&
-						calcValuesMatch(t.value, v) &&
-						(t.source.indexOf(cand) !== -1 || cand.indexOf(t.source) !== -1);
+					var lhs = String(t.answerText || '')
+						.split('=')[0].replace(/\s+/g, '');
+					return lhs === compact ||
+						String(t.source || '').replace(/\s+/g, '') ===
+							compact;
 				});
 				if (dup) return;
-				var text = CalcEngine.formatResult(v);
+				var text = calcFormatValue(v);
 				traces.push({
 					source: cand, value: v, resultText: text,
 					answerText: cand + ' = ' + text,
@@ -5005,50 +5773,123 @@ var ToolsEngine = (function () {
 	}
 	function calcHasUncomputable(query) {
 		return calcExpressionCandidates(query).some(function (cand) {
-			try { return !isFinite(CalcEngine.evaluate(cand)); }
+			try { return !isFinite(calcEvaluate(cand)); }
 			catch (e) { return true; }
 		});
 	}
+	/* Verify step claims ("17 * 24 = 400", "sqrt(16) = 5",
+	 * "1/2 = 50%") in a draft. Linear-time: each '=' looks
+	 * back at most 256 chars and ahead at most 128, the number
+	 * of claims/corrections examined is capped, and restated-
+	 * answer replacement is windowed — a 140k-char draft full
+	 * of '=' cannot force quadratic rescans. */
 	function calcVerifyStepClaims(draft) {
-		var text = String(draft), corrected = [], searchFrom = 0;
-		while (true) {
-			var eq = text.indexOf('=', searchFrom);
+		var original = String(draft == null ? '' : draft);
+		var scan = calcNormalizeText(original);
+		var text = original, corrected = [], verifiedValues = [],
+			flagged = [];
+		var searchFrom = 0, examined = 0;
+		while (examined < 512 && corrected.length < 32) {
+			var eq = scan.indexOf('=', searchFrom);
 			if (eq === -1) break;
+			examined++;
 			searchFrom = eq + 1;
-			var before = text.slice(0, eq);
-			var run = before.match(/[0-9+\-*/^%().,! ×÷−]+$/);
+			var windowStart = Math.max(0, eq - 256);
+			var before = scan.slice(windowStart, eq);
+			var run = before.match(/[0-9A-Za-z_+\-*/^%().,! ×÷−]+$/);
 			if (!run) continue;
-			var expr = run[0].trim();
-			var after = text.slice(eq + 1);
+			var expr = run[0].trim().replace(/^[.,!]+/, '').trim();
+			/* Strip prose words before the expression
+			 * ("the answer sqrt(16)", "compute 17*24"). */
+			var strip;
+			while ((strip = expr.match(/^([A-Za-z]+)\s+(.+)$/)) &&
+				CALC_FUNCTIONS.indexOf(strip[1].toLowerCase()) === -1 &&
+				['pi', 'tau', 'phi', 'e'].indexOf(
+					strip[1].toLowerCase()) === -1) {
+				expr = strip[2].trim();
+			}
+			var fnAt = expr.search(CALC_FN_RE);
+			if (fnAt > 0 && !/[+\-*/^%×÷−(]/.test(expr.slice(0, fnAt))) {
+				expr = expr.slice(fnAt).trim();
+			}
+			var after = scan.slice(eq + 1, eq + 129);
 			var lead = after.length - after.replace(/^\s+/, '').length;
-			var numMatch = after.slice(lead).match(/^[+-]?[0-9][0-9.,%]*/);
-			if (!numMatch) continue;
-			var numTok = numMatch[0].replace(/[.,]+$/, '');
-			if (expr.length < 3 || !/[+\-*/^%!×÷−]/.test(expr)) continue;
-			var computed, claimed = calcNumeralValue(numTok);
-			try { computed = CalcEngine.evaluate(expr); } catch (e) { continue; }
-			if (!isFinite(computed) || claimed === null ||
-				calcValuesMatch(computed, claimed)) continue;
-			var fixed = CalcEngine.formatResult(computed);
+			var rhs = after.slice(lead);
+			var numMatch = rhs.match(
+				/^[+-]?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)%?/);
+			var numTok = null;
+			if (numMatch) {
+				numTok = numMatch[0].replace(/[.,]+(%?)$/, '$1');
+			} else if (/^[A-Za-z]/.test(rhs)) {
+				var wordNums = calcNumeralsIn(rhs);
+				if (wordNums.length &&
+					rhs.toLowerCase().indexOf(
+						wordNums[0].toLowerCase()) === 0) {
+					numTok = wordNums[0];
+				}
+			}
+			if (!numTok) continue;
+			var hasFn = fnAt !== -1;
+			if ((expr.length < 3 && !hasFn) ||
+				(!/[+\-*/^%!×÷−]/.test(expr) && !hasFn)) continue;
+			/* A date/phone/version on the left is not a claim. */
+			if (/\d{4}-\d|\d{3}-\d{3}-\d{4}|\d+\.\d+\.\d+/.test(expr) &&
+				calcMaskNonArithmetic(expr).trim() === '') continue;
+			var claimed = calcNumeralValue(numTok);
+			if (claimed === null) continue;
+			var computed;
+			try { computed = calcEvaluate(expr); }
+			catch (e) {
+				/* Function/pure-numeric claims that cannot be
+				 * computed are flagged, never silently kept. */
+				if (hasFn || /^[0-9+\-*/^%().,! ×÷−]+$/.test(expr)) {
+					flagged.push(expr + ' = ' + numTok);
+				}
+				continue;
+			}
+			if (!isFinite(computed)) {
+				flagged.push(expr + ' = ' + numTok);
+				continue;
+			}
+			if (calcValuesMatch(computed, claimed)) {
+				verifiedValues.push(computed);
+				continue;
+			}
+			var fixed = calcFormatValue(computed);
 			var numStart = eq + 1 + lead;
 			text = text.slice(0, numStart) + fixed +
 				text.slice(numStart + numTok.length);
+			scan = scan.slice(0, numStart) + fixed +
+				scan.slice(numStart + numTok.length);
 			corrected.push([expr + ' = ' + numTok, expr + ' = ' + fixed]);
-			/* Same wrong numeral restated as the answer gets the
-			 * same correction (explicit claim, not prose). */
+			verifiedValues.push(computed);
+			/* Same wrong numeral restated as the answer gets
+			 * the same correction, within a bounded window. */
+			var restStart = numStart + fixed.length;
+			var segment = scan.slice(restStart, restStart + 512);
 			var restated = new RegExp(
 				'(answer is|equals|=)\\s*' +
-				numTok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'g');
-			text = text.replace(restated, '$1 ' + fixed);
+				numTok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') +
+				'(?![0-9A-Za-z_%]|\.[0-9])', 'g');
+			var fixedSegment = segment.replace(restated, '$1 ' + fixed);
+			if (fixedSegment !== segment) {
+				text = text.slice(0, restStart) + fixedSegment +
+					text.slice(restStart + segment.length);
+				scan = scan.slice(0, restStart) + fixedSegment +
+					scan.slice(restStart + segment.length);
+			}
 			searchFrom = numStart + fixed.length;
 		}
-		return { text: text, corrected: corrected };
+		return { text: text, corrected: corrected,
+			verifiedValues: verifiedValues, flagged: flagged };
 	}
 	/** The verification gate (mirrors calc_grounding.rs
 	 * ground_answer): step claims corrected in place, bare numeric
 	 * answers replaced by the calculator result, uncomputable
 	 * expressions fail closed, prose numerals traced/counted but
-	 * not rewritten (knowledge-pack numerals are legitimate). */
+	 * not rewritten (knowledge-pack numerals are legitimate).
+	 * Only calculator results count as verified numerals —
+	 * numerals copied from the query do not. */
 	function calcGroundAnswer(query, draft, enabled) {
 		var report = {
 			enabled: enabled !== false, calculations: [],
@@ -5063,39 +5904,60 @@ var ToolsEngine = (function () {
 		var stepped = calcVerifyStepClaims(draft);
 		var text = stepped.text;
 		report.corrected = stepped.corrected;
-		var traced = calcNumeralsIn(query).map(calcNumeralValue)
-			.filter(function (v) { return v !== null; });
+		(stepped.flagged || []).forEach(function (claim) {
+			report.hedged.push(claim);
+		});
+		var traced = [];
 		report.calculations.forEach(function (t) {
-			if (t.value !== null && t.value !== undefined) traced.push(t.value);
+			if (typeof t.value === 'number' && isFinite(t.value)) {
+				traced.push(t.value);
+			}
 			calcNumeralsIn(t.resultText).forEach(function (n) {
 				var v = calcNumeralValue(n);
 				if (v !== null) traced.push(v);
 			});
 		});
-		report.corrected.forEach(function (pair) {
-			calcNumeralsIn(pair[1]).forEach(function (n) {
-				var v = calcNumeralValue(n);
-				if (v !== null) traced.push(v);
-			});
+		(stepped.verifiedValues || []).forEach(function (v) {
+			traced.push(v);
 		});
-		calcNumeralsIn(text).forEach(function (tok) {
-			var v = calcNumeralValue(tok);
-			if (v !== null && traced.some(function (t) {
-				return calcValuesMatch(t, v);
-			})) report.verifiedNumerals++;
-			else report.untraced.push(tok);
-		});
-		var bare = text.trim().replace(/^answer:\s*/i, '').replace(/\.+$/, '');
-		var bareNumeric = bare.length > 0 &&
-			/^[0-9.,%+\-/ ]+$/.test(bare) && /[0-9]/.test(bare);
-		if (bareNumeric && calcLooksLikeMath(query)) {
+		/* Bare-answer check, strict: the whole draft must be
+		 * one numeral (digit/word/fullwidth/hex/scientific/
+		 * percent) or one exact expression. "4 999", "1/999"
+		 * and "4%" are judged by their actual value, never by
+		 * a leading-numeral prefix. */
+		var bare = calcNormalizeText(text).trim()
+			.replace(/^answer(?:\s+is)?[:\s]+/i, '')
+			.replace(/\.+$/, '').trim();
+		var bareValue = null, bareNumericLike = false;
+		if (bare && bare.length <= 512) {
+			var bareNums = calcNumeralsIn(bare);
+			if (bareNums.length === 1 &&
+				bareNums[0].toLowerCase() === bare.toLowerCase()) {
+				bareValue = calcNumeralValue(bare);
+				bareNumericLike = bareValue !== null;
+			} else if (/^[-+0-9A-Za-z.,%+*/^()! ×÷−-]+$/.test(bare) &&
+				/[0-9]/.test(bare) && !/\d\s+\d/.test(bare) &&
+				!/[A-Za-z]/.test(bare.replace(
+					/0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|\d(?:\.\d*)?[eE][+-]?\d+/g,
+					''))) {
+				bareNumericLike = true;
+				try {
+					var bv = calcEvaluate(bare);
+					bareValue = isFinite(bv) ? bv : null;
+				} catch (e) { bareValue = null; }
+			} else if (/^[-+0-9.,%+*/^()! ×÷−\s-]+$/.test(bare) &&
+				/[0-9]/.test(bare)) {
+				bareNumericLike = true;
+			}
+		}
+		if (bareNumericLike && calcLooksLikeMath(query)) {
 			var first = report.calculations[0];
-			var draftValue = calcNumeralValue(bare);
-			if (first && first.value !== null && first.value !== undefined &&
-				draftValue !== null && !calcValuesMatch(first.value, draftValue)) {
+			if (first && typeof first.value === 'number' &&
+				isFinite(first.value) &&
+				(bareValue === null ||
+					!calcValuesMatch(first.value, bareValue))) {
 				report.corrected.push([text.trim(), first.resultText]);
 				text = first.resultText;
-				report.verifiedNumerals = Math.max(report.verifiedNumerals, 1);
 			} else if (!first && calcHasUncomputable(query)) {
 				report.hedged.push(text.trim());
 				text = "I can't compute that exactly — the expression is " +
@@ -5103,6 +5965,15 @@ var ToolsEngine = (function () {
 					'division by zero or a domain error).';
 			}
 		}
+		calcNumeralsIn(text).forEach(function (tok) {
+			var v = calcNumeralValue(tok);
+			if (v !== null && traced.some(function (t) {
+				return calcValuesMatch(t, v);
+			})) report.verifiedNumerals++;
+			else if (report.untraced.length < 256) {
+				report.untraced.push(tok);
+			}
+		});
 		return { text: text, report: report };
 	}
 	function calcGroundingStatus(report) {
@@ -5145,6 +6016,35 @@ var ToolsEngine = (function () {
 	 * Rust-parity port (biases zero-init); the write trajectory is
 	 * deliberately no longer w2-only. */
 
+	/* Security guard: every latent entering Titans/Chimera is
+	 * DIM-wide, finite and bounded. NaN/Infinity/short inputs
+	 * are sanitized (padded/clamped), never allowed to poison
+	 * the memory weights. */
+	function chimeraSanitizeVec(v, limit) {
+		var out = new Float32Array(DIM);
+		var lim = limit == null ? 4 : limit;
+		if (!v || typeof v.length !== 'number') return out;
+		var n = Math.min(DIM, v.length);
+		for (var i = 0; i < n; i++) {
+			var x = Number(v[i]);
+			out[i] = isFinite(x) ? Math.max(-lim, Math.min(lim, x)) : 0;
+		}
+		return out;
+	}
+	function chimeraSanitizeLr(lr, dflt) {
+		var n = lr == null ? dflt : Number(lr);
+		if (!isFinite(n)) return 0;
+		return Math.max(0, Math.min(2, n));
+	}
+	function chimeraCacheStale(cache, x) {
+		if (!cache || !cache.x) return true;
+		var v = chimeraSanitizeVec(x);
+		if (cache.x.length !== DIM) return true;
+		for (var i = 0; i < DIM; i++) {
+			if (cache.x[i] !== v[i]) return true;
+		}
+		return false;
+	}
 	function TitansMemory() {
 		this.w1 = new Float32Array(64 * DIM);
 		this.w2 = new Float32Array(DIM * 64);
@@ -5163,6 +6063,7 @@ var ToolsEngine = (function () {
 		this.updates = 0; this.skipped = 0;
 	}
 	TitansMemory.prototype.preHidden = function (x) {
+		x = chimeraSanitizeVec(x);
 		var z = new Float32Array(64);
 		for (var j = 0; j < 64; j++) {
 			var s = this.b1[j];
@@ -5200,6 +6101,9 @@ var ToolsEngine = (function () {
 	 * surprise S = eta*S - theta*grad, forgetting (1-alpha), plus
 	 * attention-weighted persistent-token update. Returns MSE. */
 	TitansMemory.prototype.write = function (x, target, gate) {
+		x = chimeraSanitizeVec(x);
+		target = chimeraSanitizeVec(target);
+		gate = isFinite(Number(gate)) ? Number(gate) : 0;
 		var z = this.preHidden(x);
 		var h = new Float32Array(64);
 		for (var j0 = 0; j0 < 64; j0++) h[j0] = z[j0] * sigmoid(z[j0]);
@@ -5265,6 +6169,14 @@ var ToolsEngine = (function () {
 				this.persistent[pi] += 0.02 * wgt * (target[d2] - this.persistent[pi]);
 			}
 		}
+		/* Poison guard: weights/momentum stay finite/bounded
+		 * whatever state they were loaded or trained into. */
+		[this.w1, this.w2, this.b1, this.b2, this.persistent,
+			this.momentum, this.momentumB].forEach(function (a) {
+			chimeraClamp(a, 100);
+		});
+		if (!isFinite(this.surpriseEma)) this.surpriseEma = surprise;
+		if (!isFinite(this.lastSurprise)) this.lastSurprise = surprise;
 		this.updates++;
 		return surprise;
 	};
@@ -5338,6 +6250,8 @@ var ToolsEngine = (function () {
 	}
 	/* Gradient step for a tanh readout: out=tanh(W·feat+bias). */
 	function chimeraTrainReadout(w, bias, feat, out, target, lr) {
+		target = chimeraSanitizeVec(target);
+		lr = chimeraSanitizeLr(lr, 0);
 		var err = chimeraMse(out, target);
 		for (var r = 0; r < DIM; r++) {
 			var dpre = (out[r] - target[r]) * (1 - out[r] * out[r]) / DIM;
@@ -5345,7 +6259,8 @@ var ToolsEngine = (function () {
 			if (bias) bias[r] -= lr * dpre;
 		}
 		chimeraClamp(w, 4);
-		return err;
+		if (bias) chimeraClamp(bias, 16);
+		return isFinite(err) ? err : 0;
 	}
 
 	/* LIV: liquid input-varying recurrence. Drive = A·x + D·h + b
@@ -5364,7 +6279,9 @@ var ToolsEngine = (function () {
 		this._cache = null;
 	}
 	LivBranch.prototype.step = function (x, dt) {
-		dt = dt == null ? 1.0 : Math.max(0.001, Math.min(10, dt));
+		x = chimeraSanitizeVec(x);
+		dt = dt == null || !isFinite(Number(dt)) ? 1.0
+			: Math.max(0.001, Math.min(10, Number(dt)));
 		var driveIn = chimeraMatVec(this.inW, DIM, DIM, x, this.bias);
 		var driveRec = chimeraMatVec(this.recW, DIM, DIM, this.state, null);
 		var tauIn = chimeraMatVec(this.tauInW, DIM, DIM, x, this.tauBias);
@@ -5387,8 +6304,9 @@ var ToolsEngine = (function () {
 		return Float32Array.from(this.state);
 	};
 	LivBranch.prototype.train = function (x, target, lr) {
-		lr *= 4;
-		if (!this._cache) this.step(x);
+		target = chimeraSanitizeVec(target);
+		lr = chimeraSanitizeLr(lr, 0) * 4;
+		if (chimeraCacheStale(this._cache, x)) this.step(x);
 		var c = this._cache, err = chimeraMse(c.out, target);
 		for (var i = 0; i < DIM; i++) {
 			var dh = (c.out[i] - target[i]) / DIM;
@@ -5438,6 +6356,7 @@ var ToolsEngine = (function () {
 		this._cache = null;
 	}
 	StateMatrixBranch.prototype.step = function (x) {
+		x = chimeraSanitizeVec(x);
 		var k = chimeraTanh(chimeraMatVec(this.keyW, DIM, DIM, x, null));
 		var v = chimeraTanh(chimeraMatVec(this.valueW, DIM, DIM, x, null));
 		var q = chimeraTanh(chimeraMatVec(this.queryW, DIM, DIM, x, null));
@@ -5465,7 +6384,9 @@ var ToolsEngine = (function () {
 		return out;
 	};
 	StateMatrixBranch.prototype.train = function (x, target, lr) {
-		if (!this._cache) this.step(x);
+		target = chimeraSanitizeVec(target);
+		lr = chimeraSanitizeLr(lr, 0);
+		if (chimeraCacheStale(this._cache, x)) this.step(x);
 		var c = this._cache;
 		var err = chimeraTrainReadout(this.readoutW, this.readoutBias,
 			c.read, c.out, target, lr);
@@ -5504,6 +6425,7 @@ var ToolsEngine = (function () {
 		this._cache = null;
 	}
 	GatedDeltaBranch.prototype.step = function (x) {
+		x = chimeraSanitizeVec(x);
 		function unit(v) {
 			var n = Math.max(chimeraNorm(v), 1e-6), out = new Float32Array(DIM);
 			for (var i = 0; i < DIM; i++) out[i] = v[i] / n;
@@ -5534,7 +6456,9 @@ var ToolsEngine = (function () {
 		return out;
 	};
 	GatedDeltaBranch.prototype.train = function (x, target, lr) {
-		if (!this._cache) this.step(x);
+		target = chimeraSanitizeVec(target);
+		lr = chimeraSanitizeLr(lr, 0);
+		if (chimeraCacheStale(this._cache, x)) this.step(x);
 		var err = chimeraTrainReadout(this.readoutW, this.readoutBias,
 			this._cache.raw, this._cache.out, target, lr);
 		this.scalars[1] = err;
@@ -5567,6 +6491,7 @@ var ToolsEngine = (function () {
 		return p;
 	};
 	RosaBranch.prototype.step = function (x) {
+		x = chimeraSanitizeVec(x);
 		var out = new Float32Array(DIM);
 		var used = new Float32Array(16);
 		for (var c = 0; c < 16; c++) {
@@ -5584,7 +6509,8 @@ var ToolsEngine = (function () {
 			this.history[c2 * 4 + 3] = bit;
 		}
 		this.prevPatterns.set(used);
-		this._cache = { out: out, patterns: used };
+		this._cache = { x: Float32Array.from(x), out: out,
+			patterns: used };
 		this.scalars[0]++;
 		return out;
 	};
@@ -5595,7 +6521,9 @@ var ToolsEngine = (function () {
 		return (n1 + 1) / (n0 + n1 + 2);
 	};
 	RosaBranch.prototype.train = function (x, target, lr) {
-		if (!this._cache) this.step(x);
+		target = chimeraSanitizeVec(target);
+		lr = chimeraSanitizeLr(lr, 0);
+		if (chimeraCacheStale(this._cache, x)) this.step(x);
 		var c = this._cache, err = chimeraMse(c.out, target);
 		for (var ch = 0; ch < 16; ch++) {
 			var base = (ch * 16 + c.patterns[ch]) * DIM;
@@ -5628,6 +6556,7 @@ var ToolsEngine = (function () {
 		this._cache = null;
 	}
 	SuLoraBranch.prototype.forward = function (x) {
+		x = chimeraSanitizeVec(x);
 		var logits = chimeraMatVec(this.router, this.expertCount, DIM, x, null);
 		var max = Math.max.apply(null, Array.from(logits));
 		var exps = Array.from(logits).map(function (l) { return Math.exp(l - max); });
@@ -5658,6 +6587,8 @@ var ToolsEngine = (function () {
 	};
 	/** Train toward a desired residual delta. Returns MSE. */
 	SuLoraBranch.prototype.train = function (x, targetDelta, lr) {
+		targetDelta = chimeraSanitizeVec(targetDelta);
+		lr = chimeraSanitizeLr(lr, 0);
 		var delta = this.forward(x), c = this._cache;
 		var err = chimeraMse(delta, targetDelta);
 		var grad = new Float32Array(DIM); // dL/ddelta, L = MSE
@@ -5729,10 +6660,11 @@ var ToolsEngine = (function () {
 	};
 	/** Prediction MSE for x under current fast weights (no update). */
 	TttBranch.prototype.predictionError = function (x) {
-		var kvq = this._kvq(x);
+		var kvq = this._kvq(chimeraSanitizeVec(x));
 		return chimeraMse(chimeraMatVec(this.w, DIM, DIM, kvq.k, null), kvq.v);
 	};
 	TttBranch.prototype.step = function (x) {
+		x = chimeraSanitizeVec(x);
 		var kvq = this._kvq(x);
 		var eta = this.scalars[2];
 		var errBefore = chimeraMse(
@@ -5765,7 +6697,9 @@ var ToolsEngine = (function () {
 	/** Outer-loop gradient for Q/V projections (norm Jacobian
 	 * approximated as identity — documented JS-scale choice). */
 	TttBranch.prototype.train = function (x, target, lr) {
-		if (!this._cache) this.step(x);
+		target = chimeraSanitizeVec(target);
+		lr = chimeraSanitizeLr(lr, 0);
+		if (chimeraCacheStale(this._cache, x)) this.step(x);
 		var c = this._cache, err = chimeraMse(c.out, target);
 		var dpre = new Float32Array(DIM);
 		for (var i = 0; i < DIM; i++) {
@@ -5860,6 +6794,7 @@ var ToolsEngine = (function () {
 		return sigreg;
 	};
 	JepaBranch.prototype.step = function (x) {
+		x = chimeraSanitizeVec(x);
 		var out, energy = 0;
 		if (this.scalars[2] > 0) {
 			var ctx = this.encode(this.prev);
@@ -5869,8 +6804,14 @@ var ToolsEngine = (function () {
 			energy = chimeraMse(pred, targetVec);
 			this._trainStep(this.prev, ctx, pred, targetVec, 2.0);
 			out = pred;
-			this.scalars[1] = this.scalars[0] <= 1 ? energy
-				: 0.95 * this.scalars[1] + 0.05 * energy;
+			/* Honest EMA: the first measured energy seeds it
+			 * (scalars[6] = hasEnergy), later energies blend.
+			 * A loaded/reset branch never reports a stale or
+			 * zero-diluted average as if it were measured. */
+			this.scalars[1] = this.scalars[6] > 0 &&
+				isFinite(this.scalars[1])
+				? 0.95 * this.scalars[1] + 0.05 * energy : energy;
+			this.scalars[6] = 1;
 		} else {
 			out = this.predictFrom(this.encode(x));
 		}
@@ -5881,7 +6822,9 @@ var ToolsEngine = (function () {
 		return out;
 	};
 	JepaBranch.prototype.train = function (x, target, lr) {
-		if (!this._cache) this.step(x);
+		target = chimeraSanitizeVec(target);
+		lr = chimeraSanitizeLr(lr, 0);
+		if (chimeraCacheStale(this._cache, x)) this.step(x);
 		var c = this._cache, err = chimeraMse(c.out, target);
 		var feat = this.scalars[0] > 1 ? this.prev : c.x;
 		var ctx = this.encode(feat);
@@ -5889,7 +6832,13 @@ var ToolsEngine = (function () {
 		return err;
 	};
 	JepaBranch.prototype.reset = function () {
-		this.prev.fill(0); this.scalars[2] = 0; this._cache = null;
+		this.prev.fill(0);
+		/* hasPrev + measured statistics clear with the state:
+		 * energyEma/SIGReg from before the reset are stale. */
+		this.scalars[1] = 0; this.scalars[2] = 0;
+		this.scalars[3] = 0; this.scalars[4] = 0;
+		this.scalars[5] = 0; this.scalars[6] = 0;
+		this._cache = null;
 	};
 	JepaBranch.prototype.arrays = function () {
 		return [this.contextW, this.predW, this.targetW, this.prev, this.scalars];
@@ -5939,11 +6888,7 @@ var ToolsEngine = (function () {
 	};
 	ChimeraLayer.prototype.step = function (x) {
 		/* Security guard: bounded finite input, whatever the caller. */
-		var input = new Float32Array(DIM);
-		for (var i = 0; i < DIM; i++) {
-			var v = x && isFinite(x[i]) ? x[i] : 0;
-			input[i] = Math.max(-4, Math.min(4, v));
-		}
+		var input = chimeraSanitizeVec(x);
 		var titansRead0 = this.titans.read(input);
 		var persistentMean = this.titans.persistentMean();
 		var context = input;
@@ -6029,9 +6974,19 @@ var ToolsEngine = (function () {
 	 * surprise-gated associative memory update. Returns surprise. */
 	ChimeraLayer.prototype.train = function (x, target, options) {
 		options = options || {};
-		var lr = options.lr == null ? 0.05 : options.lr;
-		var gate = options.gate == null ? 0 : options.gate;
-		if (!this._lastStream) this.step(x);
+		var lr = chimeraSanitizeLr(options.lr, 0.05);
+		var gate = options.gate == null ? 0
+			: isFinite(Number(options.gate)) ? Number(options.gate) : 0;
+		x = chimeraSanitizeVec(x);
+		target = chimeraSanitizeVec(target);
+		/* Train on the CURRENT input: a stream cached from a
+		 * different input is stale and must be recomputed. */
+		if (!this._lastStream || !this._lastInput ||
+			chimeraCacheStale({ x: this._lastInput }, x)) {
+			var callsBefore = this.scalars[0];
+			this.step(x);
+			this.scalars[0] = callsBefore;
+		}
 		var stream = this._lastStream;
 		var errors = {};
 		var self = this;
@@ -6087,6 +7042,8 @@ var ToolsEngine = (function () {
 	/** Verified-trace training (TeacherDistiller): stronger step,
 	 * SuLoRA residual emphasized so subspaces leave identity. */
 	ChimeraLayer.prototype.trainVerified = function (x, y) {
+		x = chimeraSanitizeVec(x);
+		y = chimeraSanitizeVec(y);
 		this.step(x);
 		var surprise = this.train(x, y, { lr: 0.3, gate: 0 });
 		var residual = new Float32Array(DIM);
@@ -6101,7 +7058,14 @@ var ToolsEngine = (function () {
 		Object.keys(this.branches).forEach(function (name) {
 			self.branches[name].reset();
 		});
+		/* No stale attribution: weights/outputs from before
+		 * the reset must not be reported as current. */
 		this._lastStream = null;
+		this._lastInput = null;
+		this.lastWeights = null;
+		this.lastBranchOutputs = null;
+		this.lastOutput = null;
+		this.lastTrainErrors = null;
 	};
 	ChimeraLayer.prototype._arrays = function () {
 		var list = [this.gateW, this.gateBias, this.scalars,
@@ -6135,37 +7099,60 @@ var ToolsEngine = (function () {
 		return pack;
 	};
 	ChimeraLayer.prototype.loadPack = function (pack) {
-		pack = pack instanceof Float32Array ? pack : Float32Array.from(pack || []);
-		for (var i = 0; i < pack.length; i++) {
-			if (!isFinite(pack[i])) throw new Error('non-finite value in chimera pack');
+		/* Fail-closed, validate fully BEFORE any array moves:
+		 * strict numeric types, exact length for the version,
+		 * finite values in a sane range. A corrupt pack (e.g.
+		 * 3e38 weights) is rejected whole, never half-loaded
+		 * into a poisoned layer. */
+		if (!pack || typeof pack.length !== 'number') {
+			throw new Error('chimera pack dimension mismatch');
 		}
+		var raw = pack;
+		if (!(raw instanceof Float32Array)) {
+			for (var ri = 0; ri < raw.length; ri++) {
+				if (typeof raw[ri] !== 'number') {
+					throw new Error('non-numeric value in chimera pack');
+				}
+			}
+			pack = Float32Array.from(raw);
+		}
+		for (var i = 0; i < pack.length; i++) {
+			if (!isFinite(pack[i]) || Math.abs(pack[i]) > 1e6) {
+				throw new Error('value out of range in chimera pack');
+			}
+		}
+		if (pack[1] !== 0 && pack[1] !== 1 && pack[1] !== 2) {
+			throw new Error('chimera pack mode unsupported');
+		}
+		var jepa = this.branches.jepa;
+		var arrays, total = 2, at;
 		if (pack[0] === 1) {
 			/* v1: JEPA had no context encoder, scalars were 4 wide. */
-			var jepa = this.branches.jepa;
-			var v1Arrays = this._arrays().slice();
-			var jepaAt = v1Arrays.indexOf(jepa.contextW);
-			v1Arrays.splice(jepaAt, 1);
+			arrays = this._arrays().slice();
+			var jepaAt = arrays.indexOf(jepa.contextW);
+			arrays.splice(jepaAt, 1);
 			var oldScalars = new Float32Array(4);
-			v1Arrays[v1Arrays.indexOf(jepa.scalars)] = oldScalars;
-			var total1 = 2;
-			v1Arrays.forEach(function (a) { total1 += a.length; });
-			if (pack.length !== total1) {
-				throw new Error('chimera pack dimension mismatch');
-			}
-			var at1 = 2;
-			v1Arrays.forEach(function (a) {
-				a.set(pack.subarray(at1, at1 + a.length)); at1 += a.length;
-			});
-			jepa.scalars.set(oldScalars);
-			jepa.contextW.set(jepa.targetW);
-		} else if (pack[0] === 2) {
-			var arrays = this._arrays();
-			var total = 2;
+			arrays[arrays.indexOf(jepa.scalars)] = oldScalars;
 			arrays.forEach(function (a) { total += a.length; });
 			if (pack.length !== total) {
 				throw new Error('chimera pack dimension mismatch');
 			}
-			var at = 2;
+			at = 2;
+			arrays.forEach(function (a) {
+				a.set(pack.subarray(at, at + a.length)); at += a.length;
+			});
+			jepa.scalars.set(oldScalars);
+			jepa.contextW.set(jepa.targetW);
+			/* v1 carried no energy-EMA flag: do not claim the
+			 * loaded average was measured by this branch. */
+			jepa.scalars[6] = jepa.scalars[1] !== 0 ? 1 : 0;
+		} else if (pack[0] === 2) {
+			arrays = this._arrays();
+			arrays.forEach(function (a) { total += a.length; });
+			if (pack.length !== total) {
+				throw new Error('chimera pack dimension mismatch');
+			}
+			at = 2;
 			arrays.forEach(function (a) {
 				a.set(pack.subarray(at, at + a.length)); at += a.length;
 			});
@@ -6177,7 +7164,18 @@ var ToolsEngine = (function () {
 		this.titans.surpriseEma = this.scalars[6];
 		this.titans.lastSurprise = this.scalars[7];
 		this.setMode(pack[1] === 1 ? 'mac' : pack[1] === 2 ? 'mag' : 'mal');
+		/* Loaded weights have no last step: clear stale
+		 * attribution and every branch cache. */
 		this._lastStream = null;
+		this._lastInput = null;
+		this.lastWeights = null;
+		this.lastBranchOutputs = null;
+		this.lastOutput = null;
+		this.lastTrainErrors = null;
+		var self = this;
+		Object.keys(this.branches).forEach(function (name) {
+			self.branches[name]._cache = null;
+		});
 		return this;
 	};
 	ChimeraLayer.prototype.attribution = function () {
@@ -6691,7 +7689,10 @@ var ToolsEngine = (function () {
 			input.value = '';
 			log.appendChild(el('div', 'spai-msg spai-user', q));
 			ensureReasonModule(q).then(function () {
-				renderAnswer(log, kb.answer(q));
+				return kb.answerAsync ? kb.answerAsync(q)
+					: kb.answer(q);
+			}).then(function (result) {
+				renderAnswer(log, result);
 			});
 		});
 		root.appendChild(log);
@@ -6704,6 +7705,15 @@ var ToolsEngine = (function () {
 			'Chimera+Pseudo-AI, client-side · answers cite their sources.'));
 		root.appendChild(el('p', 'spai-note spai-privacy-disclosure',
 			privacyDisclosure(persona.personaName)));
+		if (global.StanPressAIAdditions &&
+				global.StanPressAIAdditions.applyA11y) {
+			try {
+				global.StanPressAIAdditions.applyA11y(root, {
+					config: global.STANPRESS_AI_CONFIG || {},
+					label: 'Chat with ' + persona.personaName,
+				});
+			} catch (e) { /* a11y enhancement never breaks chat */ }
+		}
 		return { log: log, input: input, persona: persona };
 	}
 
@@ -6830,6 +7840,19 @@ var ToolsEngine = (function () {
 		jobs.push(loadModule('stanpress-ai-frontier-knowledge.js', 'StanPressAIFrontierKnowledge'));
 		jobs.push(loadModule('stanpress-ai-frontier-code.js', 'StanPressAIFrontierCode'));
 		jobs.push(loadModule('stanpress-ai-frontier-weights.js', 'StanPressAIFrontierWeights'));
+		/* Phase-2 verify siblings: loaded only when BOTH
+		 * code-verification toggles are on (Plugins settings);
+		 * never in the default payload. */
+		if (codeVerifyConfigOn()) {
+			jobs.push(loadModule('stanpress-ai-verify.js',
+				'StanPressAIVerify'));
+			jobs.push(loadModule('stanpress-ai-verify-langs.js',
+				'StanPressAIVerifyLangs'));
+		}
+		if (additionsConfigOn()) {
+			jobs.push(loadModule('stanpress-ai-additions.js',
+				'StanPressAIAdditions'));
+		}
 		jobs.push(loadModule('stanpress-ai-kb.js', 'StanPressAIKB'));
 		jobs.push(loadModule('stanpress-ai-fluency.js', 'StanPressAIFluency'));
 		return Promise.all(jobs).then(function () { return true; });
@@ -6898,7 +7921,7 @@ var ToolsEngine = (function () {
 		}
 
 		var api = {
-			version: '0.6.5',
+			version: '0.6.6',
 			INDEX_VERSION: INDEX_VERSION,
 			norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 			splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,
@@ -6923,6 +7946,9 @@ var ToolsEngine = (function () {
 		voteAnswers: voteAnswers, lzLen: lzLen, ncd: ncd,
 		trainTree: trainTree, classifyByCompression: classifyByCompression,
 		extractiveQa: extractiveQa, ensureReasonModule: ensureReasonModule, ensureModules: ensureModules,
+		extractCodeBlocks: extractCodeBlocks,
+		attachCodeVerification: attachCodeVerification,
+		codeVerifyConfigOn: codeVerifyConfigOn, additionsConfigOn: additionsConfigOn,
 		normalizePersona: normalizePersona, personaFrom: personaFrom,
 		IDENTITY_FILES: IDENTITY_FILES, DEFAULT_IDENTITY: DEFAULT_IDENTITY,
 		normalizeIdentity: normalizeIdentity, identityFrom: identityFrom,

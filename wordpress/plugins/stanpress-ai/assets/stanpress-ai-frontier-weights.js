@@ -1,106 +1,11 @@
-/**
- * Orion-Synthexis Weight-Space Editor / Maximizer (Stanley,
- * 2026-12-25, frontier-gap round; approved alongside reasoning-
- * core training, calculator grounding, knowledge coverage,
- * long-document memory, coding-agent loop, multimodal encoders
- * and latency work). Lazy sibling module: loaded only when
- * weight-space optimization is asked for, never in the default
- * plugin payload path.
- *
- * What it does, fully client-side: bounded optimization over
- * named weight targets supplied by the host — reasoning-core
- * residuals (readout resU/resV), every Chimera Memory Layer
- * branch parameter in the core Chimera layer (State Matrix,
- * LIV, TTT-E2E, SuLoRA, ROSA, Gated DeltaNet, Titans memory
- * MLP + persistent tokens, JEPA encoder/predictor/EMA target,
- * mixer gate + per-branch gains; see targetsFromChimera /
- * chimeraBranchInventory for the exact parameter inventory,
- * the live-state/counter arrays deliberately excluded, and
- * why RMA and the Titans eta/theta/alpha constants are not
- * editable arrays in this plugin), or any Float32Array/array
- * vector with {name, kind, layer, expert, branch, role}
- * metadata. Chimera sessions (optimizeChimeraMemory /
- * createChimeraMemorySession) run a memory-specific verified
- * fixture objective — associative recall, delayed recall vs
- * forgetting, contradiction update, multi-hop retrieval,
- * ChimeraState trace fidelity — on seeded fixtures disjoint
- * from any tuning set, with a disjoint canary fixture set
- * gating commit vs byte-exact rollback, per-branch delta
- * budgets (norm caps) so no branch can dominate or destroy
- * memory, and per-branch proof-trace accounting. Edit operators:
- * per-layer/expert scaling, low-rank delta edits (rank-r outer
- * products), SuLoRA subspace/router edits, ternary threshold
- * tuning (re-quantize codes at a tuned threshold), magnitude /
- * importance pruning, adapter / task-vector arithmetic
- * (add/subtract/scale/merge deltas) and activation-guided
- * importance (gradient x activation, else activation magnitude,
- * else weight magnitude) to select the edit coordinates.
- *
- * Search: evolutionary/black-box (population, tournament
- * selection, uniform crossover, operator mutation, elitism,
- * deterministic seeded RNG) plus a gradient step when the
- * objective supplies a gradient, or finite differences on a
- * small importance-ranked coordinate subset. The genotype is a
- * sparse delta over at most maxCoordinates importance-selected
- * coordinates, so resident RAM stays bounded even when a target
- * is large; the full snapshot needed for byte-exact rollback is
- * the only whole-target copy. Sessions run in idle-time chunks
- * (requestIdleCallback, setTimeout fallback) with start/pause/
- * resume/cancel, evaluation + wall-time + max-delta-norm
- * budgets and a progress callback. A Worker path exists only
- * when the host injects a worker factory + evaluator source;
- * otherwise the path is honestly labeled main-thread idle
- * fallback — a Worker is never claimed that did not run.
- *
- * Objective: a held-out verified curriculum + canary supplied
- * as an evaluator function. Default evaluator: the frontier-
- * training curriculum (exact-verifier held-out tasks) when that
- * module is loaded, else internal synthetic verified arithmetic
- * tasks; either way the weights act as a small linear readout
- * from prompt embedding to answer embedding and the score is
- * negative MSE against the verified answer embedding, with a
- * disjoint canary split. Latency / RAM / max-delta constraints
- * are enforced: candidates reporting latency or RAM over budget
- * (or non-finite scores) are rejected, delta norms are
- * projected into the max-delta ball.
- *
- * Integrity: snapshot (deep copy + hash) before the session;
- * consolidation-gate commit only if the held-out objective
- * improves AND the canary does not regress beyond tolerance,
- * otherwise byte-exact rollback verified by hash. Every session
- * emits a hash-sealed proof trace (operators, targets, delta
- * norms, objective before/after, seed, budgets, path). Adapter
- * deltas export/import in a JSON shape compatible-ish with the
- * stanpress-ai-plus SuLoRA adapter (same sulora field names,
- * base64 Float32, magic/version/CRC, sizeBytes, disclosures);
- * note the sulora fields here carry DELTAS, not the absolute
- * arrays the plus importer expects, so this file's importer is
- * the one that applies them — import is atomic and fail-closed.
- * Persistence goes through injected storage (IndexedDB, else
- * localStorage, else memory), version + CRC sealed, bounded.
- *
- * No server execution, no GGUF, no Seed weights, no network.
- * No content/safety filters; the only guards are security
- * guards (CRC/version fail-closed import and persistence,
- * finite-value checks, bounded budgets/storage). Benchmarking
- * is NOT done here: held-out verified curriculum/canary
- * fixtures only (protocol, Stanley 2026-12-25: pre-memory
- * preset Off, post-memory preset 9B, only when he orders it).
- *
- * Disclosures (true, non-removable): Orion-Synthexis is an
- * Educational AI Technology developed by STANBEYOND / The
- * Stanley Garland Institute. It runs locally in the visitor's
- * browser; personal Knowledge Packs, chats, weight edits and
- * adapters stay on the device and are never harvested by the
- * visited site. GPL-2.0-or-later (part of StanPress Beyond).
- */
+/* Orion-Synthexis Weight-Space Editor / Maximizer (Stanley, */
 (function (global) {
 	'use strict';
 
 	var VERSION = 1;
 	var ADAPTER_MAGIC = 'STANPRESS-FRONTIER-WEIGHTS-ADAPTER-1';
 	var STATE_MAGIC = 'STANPRESS-FRONTIER-WEIGHTS-STATE-1';
-	var DISCLOSURES = {
+	var DISCLOSURES = Object.freeze({
 		educational: 'Orion-Synthexis is an Educational AI Technology ' +
 			'developed by STANBEYOND / The Stanley Garland Institute.',
 		local: 'It runs locally in your browser. Your personal ' +
@@ -110,8 +15,8 @@
 		clientSideOnly: true, serverExecution: false, gguf: false,
 		seed: false, safetyFilters: false, securityGuardsOnly: true,
 		neverHarvested: true,
-	};
-	var DEFAULTS = {
+	});
+	var DEFAULTS = Object.freeze({
 		enabled: true,
 		maxEvaluations: 240,
 		maxMs: 8000,
@@ -131,14 +36,12 @@
 		gradientStep: 0.25, /* fraction of maxDeltaNorm per step */
 		applyInPlace: false,
 		useWorker: false,
-		/* Chimera Memory Layer programming (Stanley 2026-12-25):
-		 * per-branch delta norm cap + per-branch coordinate cap
-		 * so one branch cannot dominate/destroy memory. */
+		/* Chimera Memory Layer programming (Stanley 2026-12-25): */
 		chimeraEnabled: true,
 		branchBudget: 0.35,
 		branchBudgets: null, /* {branch: normCap} overrides */
 		maxCoordinatesPerBranch: 512,
-	};
+	});
 	function clampNum(v, lo, hi, dflt) {
 		v = Number(v);
 		if (!isFinite(v)) return dflt;
@@ -147,11 +50,25 @@
 	function clampInt(v, lo, hi, dflt) {
 		return Math.round(clampNum(v, lo, hi, dflt));
 	}
+	function boolSetting(v, dflt) {
+		if (v == null) return dflt;
+		if (typeof v === 'string') {
+			var t = v.trim().toLowerCase();
+			if (t === 'false' || t === '0' || t === 'no' || t === 'off') {
+				return false;
+			}
+			if (t === 'true' || t === '1' || t === 'yes' || t === 'on') {
+				return true;
+			}
+			return dflt;
+		}
+		return !!v;
+	}
 	function normalizeSettings(s) {
 		s = s || {};
 		var d = DEFAULTS;
 		return {
-			enabled: s.enabled == null ? d.enabled : !!s.enabled,
+			enabled: boolSetting(s.enabled, d.enabled),
 			maxEvaluations: clampInt(s.maxEvaluations, 2, 100000,
 				d.maxEvaluations),
 			maxMs: clampInt(s.maxMs, 1, 3600000, d.maxMs),
@@ -174,16 +91,16 @@
 				d.latencyBudgetMs),
 			ramBudgetBytes: clampInt(s.ramBudgetBytes, 4096,
 				2 * 1024 * 1024 * 1024, d.ramBudgetBytes),
-			finiteDifference: s.finiteDifference == null
-				? d.finiteDifference : !!s.finiteDifference,
+			finiteDifference: boolSetting(s.finiteDifference,
+				d.finiteDifference),
 			finiteDifferenceCoords: clampInt(s.finiteDifferenceCoords,
 				1, 128, d.finiteDifferenceCoords),
 			gradientStep: clampNum(s.gradientStep, 0.001, 1,
 				d.gradientStep),
-			applyInPlace: !!s.applyInPlace,
-			useWorker: !!s.useWorker,
-			chimeraEnabled: s.chimeraEnabled == null
-				? d.chimeraEnabled : !!s.chimeraEnabled,
+			applyInPlace: boolSetting(s.applyInPlace, false),
+			useWorker: boolSetting(s.useWorker, false),
+			chimeraEnabled: boolSetting(s.chimeraEnabled,
+				d.chimeraEnabled),
 			branchBudget: clampNum(s.branchBudget, 0, 1e6,
 				d.branchBudget),
 			branchBudgets: normalizeBranchBudgets(s.branchBudgets),
@@ -193,7 +110,7 @@
 		};
 	}
 	function normalizeBranchBudgets(map) {
-		var out = {};
+		var out = Object.create(null);
 		if (map && typeof map === 'object') {
 			Object.keys(map).forEach(function (k) {
 				var v = Number(map[k]);
@@ -202,16 +119,16 @@
 		}
 		return out;
 	}
-	/* Settings from WP Admin -> Plugins, exported by PHP / the
-	 * static-export host mirror as STANPRESS_AI_CONFIG. */
+	/* Settings from WP Admin -> Plugins, exported by PHP / the */
 	function settingsFromGlobalConfig(cfg) {
 		cfg = cfg || global.STANPRESS_AI_CONFIG || {};
 		return normalizeSettings({
-			enabled: cfg.weightEditorEnabled !== false,
+			enabled: boolSetting(cfg.weightEditorEnabled, true),
 			maxEvaluations: cfg.weightEditorMaxEvaluations,
 			maxMs: cfg.weightEditorMaxMs,
 			maxDeltaNorm: cfg.weightEditorMaxDelta,
-			chimeraEnabled: cfg.chimeraWeightEditorEnabled !== false,
+			chimeraEnabled: boolSetting(
+				cfg.chimeraWeightEditorEnabled, true),
 			branchBudget: cfg.chimeraWeightBranchBudget,
 			maxCoordinatesPerBranch:
 				cfg.chimeraWeightMaxCoordinatesPerBranch,
@@ -234,10 +151,15 @@
 		return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
 	}
 	function crc32(str) {
-		var c = 0xffffffff;
+		/* Full UTF-8 bytes: the low-byte truncation collided */
 		var s = String(str == null ? '' : str);
-		for (var i = 0; i < s.length; i++) {
-			c ^= s.charCodeAt(i) & 0xff;
+		var bytes = typeof TextEncoder !== 'undefined'
+			? new TextEncoder().encode(s)
+			: unescape(encodeURIComponent(s)).split('')
+				.map(function (ch) { return ch.charCodeAt(0); });
+		var c = 0xffffffff;
+		for (var i = 0; i < bytes.length; i++) {
+			c ^= bytes[i] & 0xff;
 			for (var k = 0; k < 8; k++) {
 				c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
 			}
@@ -245,15 +167,62 @@
 		return (c ^ 0xffffffff) >>> 0;
 	}
 	function canonical(value) {
-		if (value === null || typeof value !== 'object') {
-			return JSON.stringify(value === undefined ? null : value);
+		/* Cycle-safe: evaluator components / proof traces with */
+		var seen = [];
+		function walk(v) {
+			if (v === null || typeof v !== 'object') {
+				if (typeof v === 'bigint') return JSON.stringify(String(v));
+				if (typeof v === 'function' || typeof v === 'symbol') {
+					return 'null';
+				}
+				return JSON.stringify(v === undefined ? null : v);
+			}
+			if (seen.indexOf(v) !== -1) return '"[Circular]"';
+			seen.push(v);
+			var out;
+			if (Array.isArray(v)) {
+				out = '[' + v.map(walk).join(',') + ']';
+			} else {
+				out = '{' + Object.keys(v).sort().map(function (k) {
+					return JSON.stringify(k) + ':' + walk(v[k]);
+				}).join(',') + '}';
+			}
+			seen.pop();
+			return out;
 		}
-		if (Array.isArray(value)) {
-			return '[' + value.map(canonical).join(',') + ']';
+		return walk(value);
+	}
+	/* Deep-clone JSON-shaped data with cycles replaced, so */
+	function safeValue(value) {
+		var seen = [];
+		function walk(v) {
+			if (v === null || typeof v !== 'object') {
+				if (typeof v === 'number' && !isFinite(v)) return null;
+				if (typeof v === 'bigint') return String(v);
+				if (typeof v === 'function' || typeof v === 'symbol' ||
+					typeof v === 'undefined') return null;
+				return v;
+			}
+			if (seen.indexOf(v) !== -1) return '[Circular]';
+			seen.push(v);
+			var out;
+			if (Array.isArray(v)) {
+				out = v.map(walk);
+			} else if (ArrayBuffer.isView(v)) {
+				out = Array.from(v);
+			} else {
+				out = {};
+				Object.keys(v).forEach(function (k) {
+					Object.defineProperty(out, k, {
+						value: walk(v[k]), enumerable: true,
+						writable: true, configurable: true,
+					});
+				});
+			}
+			seen.pop();
+			return out;
 		}
-		return '{' + Object.keys(value).sort().map(function (k) {
-			return JSON.stringify(k) + ':' + canonical(value[k]);
-		}).join(',') + '}';
+		return walk(value);
 	}
 	function hashString(text) { /* cyrb53, seals traces vs drift */
 		var h1 = 0xdeadbeef, h2 = 0x41c6ce57;
@@ -277,14 +246,27 @@
 			h1 = Math.imul(h1 ^ x, 2654435761);
 			h2 = Math.imul(h2 ^ x, 1597334677);
 		}
+		var dv = typeof DataView !== 'undefined'
+			? new DataView(new ArrayBuffer(8)) : null;
 		(targets || []).forEach(function (t) {
 			var name = String(t.name || '');
 			for (var i = 0; i < name.length; i++) mix(name.charCodeAt(i));
 			var data = t.data;
-			var u32 = new Uint32Array(data.buffer, data.byteOffset,
-				data.length);
 			mix(data.length);
-			for (var j = 0; j < u32.length; j++) mix(u32[j] | 0);
+			if (data instanceof Float32Array) {
+				var u32 = new Uint32Array(data.buffer, data.byteOffset,
+					data.length);
+				for (var j = 0; j < u32.length; j++) mix(u32[j] | 0);
+			} else {
+				/* Plain arrays: exact double bit patterns, so a */
+				for (var j2 = 0; j2 < data.length; j2++) {
+					if (dv) {
+						dv.setFloat64(0, Number(data[j2]));
+						mix(dv.getInt32(0));
+						mix(dv.getInt32(4));
+					} else mix(Number(data[j2]) | 0);
+				}
+			}
 		});
 		h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
 			Math.imul(h2 ^ (h2 >>> 13), 3266489909);
@@ -339,30 +321,28 @@
 	}
 
 	/* ---------------- targets ---------------- */
-	/* A target: {name, kind, layer, expert, rows, cols, data,
-	 * activations?, gradients?}. data may be Float32Array (written
-	 * in place on commit/rollback) or a plain number array (same,
-	 * index-wise). kind examples: 'reasoning-residual', 'chimera',
-	 * 'titans', 'sulora-basis', 'sulora-router', 'sulora-subspace',
-	 * 'sulora-scalars', 'gate', 'vector'. */
+	/* A target: {name, kind, layer, expert, rows, cols, data, */
 	function normalizeTargets(list) {
 		if (!Array.isArray(list) || !list.length) {
 			throw new Error('weight targets: non-empty array required');
 		}
-		var seen = {};
+		var seen = Object.create(null);
 		return list.map(function (t, idx) {
 			if (!t || typeof t !== 'object') {
 				throw new Error('weight target ' + idx + ' not an object');
 			}
 			var raw = t.data || t.weights || t.array;
-			if (!raw || typeof raw.length !== 'number' || !raw.length) {
+			/* String data is not a weight array: it has a */
+			if (!raw || typeof raw === 'string' ||
+				(!Array.isArray(raw) && !ArrayBuffer.isView(raw)) ||
+				!raw.length) {
 				throw new Error('weight target ' + idx + ' has no data');
 			}
 			var name = String(t.name || ('target-' + idx));
 			if (seen[name]) throw new Error('duplicate target ' + name);
 			seen[name] = true;
 			for (var i = 0; i < raw.length; i++) {
-				if (!isFinite(raw[i])) {
+				if (typeof raw[i] !== 'number' || !isFinite(raw[i])) {
 					throw new Error('target ' + name + ' non-finite at ' + i);
 				}
 			}
@@ -379,9 +359,10 @@
 					? (t.layer == null ? null : String(t.layer))
 					: String(t.branch),
 				role: t.role == null ? null : String(t.role),
-				/* [lo, hi] value clamp (gate/scalar/gain safety
-				 * guard), enforced on every candidate delta. */
+				/* [lo, hi] value clamp (gate/scalar/gain safety */
 				clamp: Array.isArray(t.clamp) && t.clamp.length === 2 &&
+					typeof t.clamp[0] === 'number' &&
+					typeof t.clamp[1] === 'number' &&
 					isFinite(t.clamp[0]) && isFinite(t.clamp[1])
 					? [Math.min(t.clamp[0], t.clamp[1]),
 						Math.max(t.clamp[0], t.clamp[1])] : null,
@@ -389,12 +370,14 @@
 				data: raw,
 				activations: t.activations || null,
 				gradients: t.gradients || null,
-				/* Scalar-holder sync (branch gains, SuLoRA alpha):
-				 * data is a 1-element mirror, onWrite pushes the
-				 * committed/rolled-back value into the live
-				 * plain-number field. */
+				/* Scalar-holder sync (branch gains, SuLoRA alpha): */
 				onWrite: typeof t.onWrite === 'function'
 					? t.onWrite : null,
+				/* External scalar holders (branch gains): exact */
+				_captureExternal: typeof t._captureExternal ===
+					'function' ? t._captureExternal : null,
+				_restoreExternal: typeof t._restoreExternal ===
+					'function' ? t._restoreExternal : null,
 				_isF32: raw instanceof Float32Array,
 			};
 		});
@@ -414,19 +397,76 @@
 				expert: t.expert, branch: t.branch, role: t.role,
 				rows: t.rows, cols: t.cols,
 				data: Float32Array.from(targetFloat32(t)),
+				/* Original type/values: plain-array targets */
+				_isF32: !!t._isF32,
+				rawData: t._isF32 ? null : Array.from(t.data),
+				external: t._captureExternal
+					? t._captureExternal() : undefined,
 			};
 		});
 	}
 	function restoreSnapshot(targets, snap) {
-		targets.forEach(function (t, i) { writeTarget(t, snap[i].data); });
+		/* Match by name when the snapshot carries names. */
+		var byName = Object.create(null);
+		(snap || []).forEach(function (entry) {
+			if (entry && entry.name != null &&
+				!(entry.name in byName)) byName[entry.name] = entry;
+		});
+		targets.forEach(function (t, i) {
+			var entry = byName[t.name] || snap[i];
+			if (!entry) return;
+			if (!t._isF32 && entry.rawData) {
+				for (var j = 0; j < entry.rawData.length; j++) {
+					t.data[j] = entry.rawData[j];
+				}
+				if (t.onWrite) t.onWrite(targetFloat32(t));
+			} else {
+				writeTarget(t, entry.data);
+			}
+			if (t._restoreExternal && entry.external !== undefined) {
+				t._restoreExternal(entry.external);
+			}
+		});
 	}
 	function liveHash(targets) {
 		return hashTargets(targets.map(function (t) {
-			return { name: t.name, data: targetFloat32(t) };
+			return { name: t.name, data: t.data };
 		}));
 	}
-	/* Host helpers: pull editable arrays out of the reasoning
-	 * core / Chimera brain without the host hand-listing them. */
+	function snapshotHashOf(targets) {
+		return liveHash(targets);
+	}
+	function rollbackExact(targets, snap) {
+		var byName = Object.create(null);
+		(snap || []).forEach(function (entry) {
+			if (entry && entry.name != null &&
+				!(entry.name in byName)) byName[entry.name] = entry;
+		});
+		return targets.every(function (t, i) {
+			var entry = byName[t.name] || snap[i];
+			if (!entry) return false;
+			if (!t._isF32 && entry.rawData) {
+				if (t.data.length !== entry.rawData.length) return false;
+				for (var j = 0; j < entry.rawData.length; j++) {
+					if (!Object.is(t.data[j], entry.rawData[j])) {
+						return false;
+					}
+				}
+				return true;
+			}
+			var cur = targetFloat32(t);
+			if (cur.length !== entry.data.length) return false;
+			var a = new Uint32Array(cur.buffer, cur.byteOffset,
+				cur.length);
+			var b = new Uint32Array(entry.data.buffer,
+				entry.data.byteOffset, entry.data.length);
+			for (var k = 0; k < a.length; k++) {
+				if (a[k] !== b[k]) return false;
+			}
+			return true;
+		});
+	}
+	/* Host helpers: pull editable arrays out of the reasoning */
 	function targetsFromReasoningCore(core) {
 		if (!core || !core.readout) return [];
 		core.readout.ensureResidual();
@@ -439,17 +479,7 @@
 		];
 	}
 	/* ---------- Chimera Memory Layer weight programming ---------- */
-	/* Every editable parameter of the core Chimera layer, by
-	 * branch. Live memory state (state matrices, TTT fast
-	 * weights, ROSA counts/history, JEPA prev latent, Titans
-	 * momentum) and counters/statistics are deliberately NOT
-	 * targets: editing them would rewrite memory content or
-	 * bookkeeping, not program the memory mechanism. They are
-	 * listed per branch in chimeraBranchInventory(). RMA has
-	 * no branch in the plugin ChimeraLayer (KeimKern-only), and
-	 * the Titans eta/theta/alpha + surprise-gate threshold are
-	 * code constants in TitansMemory.write, not stored
-	 * parameters — both documented, neither faked. */
+	/* Every editable parameter of the core Chimera layer, by */
 	var CHIMERA_MEMORY_BRANCHES = ['liv', 'stateMatrix',
 		'gatedDelta', 'rosa', 'sulora', 'ttt', 'jepa', 'titans',
 		'gate'];
@@ -460,8 +490,7 @@
 		}
 		return 32;
 	}
-	/* [branch, param, rows, cols, role, clamp?] — rows/cols in
-	 * units of DIM (D) or literals via {d:1} markers below. */
+	/* [branch, param, rows, cols, role, clamp?] — rows/cols in */
 	function chimeraParamSpec(chimera) {
 		var D = chimeraDim(chimera);
 		var su = chimera && chimera.branches &&
@@ -560,8 +589,7 @@
 		rma: [['(whole branch)',
 			'no RMA branch in the plugin ChimeraLayer; RMA is KeimKern-only, nothing to edit']],
 	};
-	/* Live array (or subarray view) for a spec entry, or null
-	 * for plain-number holders (gain/alpha). */
+	/* Live array (or subarray view) for a spec entry, or null */
 	function chimeraArrayFor(chimera, branch, param) {
 		if (!chimera) return null;
 		if (param === 'gain' || param === 'alpha') return null;
@@ -584,9 +612,7 @@
 			chimera.branches.sulora.alpha = value;
 		}
 	}
-	/* Activation-guided importance inputs: per-column RMS of a
-	 * probe stream; gradients snapshot = weights, so importance
-	 * = |w| x column activation. No probe -> |w| alone. */
+	/* Activation-guided importance inputs: per-column RMS of a */
 	function chimeraActivations(spec, data, probeVectors) {
 		var act = new Float32Array(data.length).fill(1);
 		if (probeVectors && probeVectors.length && spec.cols > 1) {
@@ -641,6 +667,14 @@
 					onWrite: function (f32) {
 						setChimeraScalar(chimera, spec.branch,
 							spec.param, f32[0]);
+					},
+					_captureExternal: function () {
+						return chimeraScalarValue(chimera,
+							spec.branch, spec.param);
+					},
+					_restoreExternal: function (v) {
+						setChimeraScalar(chimera, spec.branch,
+							spec.param, v);
 					} };
 			}
 			target.activations = chimeraActivations(spec,
@@ -652,7 +686,7 @@
 	}
 	function chimeraBranchInventory(chimera) {
 		var spec = chimeraParamSpec(chimera || null);
-		var branches = {};
+		var branches = Object.create(null);
 		CHIMERA_MEMORY_BRANCHES.concat(['rma']).forEach(
 			function (branch) {
 				var params = spec.filter(function (sp) {
@@ -683,10 +717,7 @@
 					return a + branches[k].totalParameters;
 				}, 0) };
 	}
-	/* One explicit per-branch edit operator application. Pure
-	 * by default (returns deltas); options.apply writes them.
-	 * The branch delta is projected into the per-branch budget
-	 * and value clamps are enforced before projection. */
+	/* One explicit per-branch edit operator application. Pure */
 	function applyChimeraBranchEdit(input, branch, operator,
 		options) {
 		var o = options || {};
@@ -705,6 +736,20 @@
 			: settings.branchBudgets[branch] != null
 				? settings.branchBudgets[branch]
 				: settings.branchBudget;
+		/* NaN/negative budget is rejected, never treated as */
+		if (!isFinite(budget) || budget < 0) {
+			throw new Error('branch budget must be finite and >= 0');
+		}
+		['factor', 'temperature', 'shift', 'blend', 'scale',
+			'sigma', 'coefficient', 'fraction'].forEach(function (k) {
+			if (o[k] != null && !isFinite(Number(o[k]))) {
+				throw new Error('branch edit ' + k + ' must be finite');
+			}
+		});
+		if (o.rank != null &&
+			(!Number.isInteger(Number(o.rank)) || Number(o.rank) < 1)) {
+			throw new Error('branch edit rank must be a positive integer');
+		}
 		var deltas = targets.map(function (t) {
 			var data = targetFloat32(t);
 			var delta = new Float32Array(data.length);
@@ -802,6 +847,50 @@
 				param: t.name.split('.').pop(), role: t.role,
 				delta: delta };
 		});
+		deltas.forEach(function (d) {
+			for (var fi = 0; fi < d.delta.length; fi++) {
+				if (!isFinite(d.delta[fi])) {
+					throw new Error('branch edit produced a ' +
+						'non-finite delta for ' + d.name);
+				}
+			}
+		});
+		/* Explicit per-branch coordinate cap: only the */
+		var coordCap = o.maxCoordinatesPerBranch != null
+			? o.maxCoordinatesPerBranch
+			: (o.settings &&
+				o.settings.maxCoordinatesPerBranch != null
+				? o.settings.maxCoordinatesPerBranch : null);
+		if (coordCap != null) {
+			if (!isFinite(Number(coordCap)) || Number(coordCap) < 0) {
+				throw new Error(
+					'maxCoordinatesPerBranch must be finite and >= 0');
+			}
+			coordCap = Math.floor(Number(coordCap));
+			var ranked = [];
+			deltas.forEach(function (d, di) {
+				var imp = importanceScores(d.target);
+				for (var ci = 0; ci < d.delta.length; ci++) {
+					if (d.delta[ci] !== 0) {
+						ranked.push({ di: di, idx: ci,
+							imp: imp[ci] || 0 });
+					}
+				}
+			});
+			ranked.sort(function (a, b) {
+				return (b.imp - a.imp) || (a.di - b.di) ||
+					(a.idx - b.idx);
+			});
+			var keep = Object.create(null);
+			ranked.slice(0, coordCap).forEach(function (r) {
+				keep[r.di + ':' + r.idx] = true;
+			});
+			deltas.forEach(function (d, di) {
+				for (var zi = 0; zi < d.delta.length; zi++) {
+					if (!keep[di + ':' + zi]) d.delta[zi] = 0;
+				}
+			});
+		}
 		var normSq = 0;
 		deltas.forEach(function (d) {
 			d.delta.forEach(function (v) { normSq += v * v; });
@@ -833,12 +922,7 @@
 			projected: projected, applied: !!o.apply,
 			deltas: deltas };
 	}
-	/* Seeded verified memory fixtures. Objective and canary
-	 * sets are generated from disjoint seed streams with text
-	 * exclusion, and neither is a tuning/training set: the
-	 * search sees objective fixtures, the gate sees canary.
-	 * Exact verifiers: argmax-cosine over the candidate value
-	 * set must equal the expected value. */
+	/* Seeded verified memory fixtures. Objective and canary */
 	var FIXTURE_SYLLABLES = ['ka', 'ren', 'sol', 'mi', 'ta', 'vor',
 		'zel', 'an', 'bri', 'os', 'quen', 'dal', 'fi', 'gor',
 		'hal', 'is', 'jor', 'kel', 'lu', 'mar', 'ni', 'or',
@@ -848,7 +932,7 @@
 		var rng = mulberry32((seed == null ? DEFAULTS.seed
 			: seed) >>> 0);
 		var exclude = o.exclude || {};
-		var used = {};
+		var used = Object.create(null);
 		function entity() {
 			for (var tries = 0; tries < 200; tries++) {
 				var e = FIXTURE_SYLLABLES[Math.floor(rng() *
@@ -919,11 +1003,7 @@
 			w.contradictionExact * c.contradictionExact +
 			w.hopExact * c.hopExact + w.trace * c.traceFidelity;
 	}
-	/* Memory objective over a scratch clone of the live layer:
-	 * each evaluation restores the baseline KEIMBRN pack +
-	 * gains/alpha, applies the candidate view by target name,
-	 * resets live state, then runs the identical write/query
-	 * protocol. The live layer is never touched by evaluation. */
+	/* Memory objective over a scratch clone of the live layer: */
 	function makeChimeraMemoryEvaluator(chimera, options) {
 		var o = options || {};
 		var core = o.core || global.StanPressAI;
@@ -1020,8 +1100,7 @@
 				scratch.step(d);
 			});
 			var delayed = recall(prepped);
-			/* Contradiction: rewrite pair 0, memory must move
-			 * toward the new value (forgetting balance). */
+			/* Contradiction: rewrite pair 0, memory must move */
 			for (rep = 0; rep < writes; rep++) {
 				scratch.trainVerified(prepped.contra.cue,
 					prepped.contra.newValue);
@@ -1029,8 +1108,7 @@
 			var contraOut = scratch.step(prepped.contra.cue).output;
 			var margin = mseOf(contraOut, prepped.contra.oldValue) -
 				mseOf(contraOut, prepped.contra.newValue);
-			/* Multi-hop on a fresh restore: A->B, B->C, query A
-			 * then feed the output back as the next cue. */
+			/* Multi-hop on a fresh restore: A->B, B->C, query A */
 			restore(view);
 			for (rep = 0; rep < writes; rep++) {
 				prepped.chains.forEach(function (ch) {
@@ -1052,9 +1130,7 @@
 				});
 				if (bestIdx === 1) hopExact++;
 			});
-			/* ChimeraState trace fidelity from the recall step:
-			 * mix weights sum to 1, branch norms finite, output
-			 * norm in range. */
+			/* ChimeraState trace fidelity from the recall step: */
 			var tr = first.trace, sumW = 0, nonFinite = 0;
 			Object.keys(tr.weights).forEach(function (k) {
 				sumW += tr.weights[k];
@@ -1150,9 +1226,7 @@
 		result.evaluatorSource = wiring.evaluator.source;
 		return result;
 	}
-	/* Idle/Worker-bounded Chimera memory session (Worker only
-	 * with a host-injected factory + evaluator source, as with
-	 * createSession; otherwise honestly labeled idle fallback). */
+	/* Idle/Worker-bounded Chimera memory session (Worker only */
 	function createChimeraMemorySession(chimera, options) {
 		var o = options || {};
 		var wiring = chimeraSessionWiring(chimera, o);
@@ -1163,12 +1237,9 @@
 		session.evaluator = wiring.evaluator;
 		return session;
 	}
-	/* Chimera-layer delta export/import/persistence: the
-	 * adapter shape plus per-branch norm summary; import is
-	 * atomic, CRC/version fail-closed, and rejects any branch
-	 * delta over its budget before a weight moves. */
+	/* Chimera-layer delta export/import/persistence: the */
 	function branchDeltaSummary(deltas) {
-		var out = {};
+		var out = Object.create(null);
 		(deltas || []).forEach(function (d) {
 			var branch = String(d.name).split('.')[1] || 'unknown';
 			out[branch] = out[branch] ||
@@ -1214,36 +1285,11 @@
 		}
 		var settings = normalizeSettings(Object.assign({},
 			settingsFromGlobalConfig(o.config), o.settings || {}));
-		if (adapter && Array.isArray(adapter.deltas)) {
-			var norms = {};
-			try {
-				adapter.deltas.forEach(function (d) {
-					var branch = String(d.name).split('.')[1] ||
-						'unknown';
-					var delta = b64ToF32(d.deltaB64, d.length);
-					norms[branch] = Math.sqrt(
-						(norms[branch] || 0) *
-						(norms[branch] || 0) +
-						Math.pow(normOf(delta), 2));
-				});
-			} catch (e2) {
-				return { ok: false, imported: false,
-					reason: String(e2.message || e2) };
-			}
-			var over = Object.keys(norms).filter(function (b) {
-				var cap = settings.branchBudgets[b] != null
-					? settings.branchBudgets[b]
-					: settings.branchBudget;
-				return cap > 0 && norms[b] > cap + 1e-6;
-			});
-			if (over.length) {
-				return { ok: false, imported: false,
-					reason: 'branch budget exceeded: ' +
-						over.join(',') };
-			}
-		}
+		/* Aggregated duplicate deltas, per-branch budgets */
 		return importAdapterDelta(targetsFromChimera(chimera, o),
-			adapter, o);
+			adapter, Object.assign({}, o, {
+				settings: settings, _enforceBranchBudget: true,
+			}));
 	}
 	function persistChimeraDelta(storage, chimera, baseSnap,
 		options) {
@@ -1299,9 +1345,7 @@
 		for (var k = 0; k < out.length; k++) out[k] *= s;
 		return out;
 	}
-	/* Low-rank delta: sum_k u_k (x) v_k. uList[k] length rows,
-	 * vList[k] length cols. Rank of the result <= k by
-	 * construction; returned factors let callers verify. */
+	/* Low-rank delta: sum_k u_k (x) v_k. uList[k] length rows, */
 	function lowRankDelta(rows, cols, uList, vList) {
 		if (!uList.length || uList.length !== vList.length) {
 			throw new Error('low-rank factors mismatch');
@@ -1333,9 +1377,7 @@
 		}
 		return lowRankDelta(rows, cols, u, v);
 	}
-	/* SuLoRA edit: router logits get a temperature + per-expert
-	 * shift (softmax probabilities renormalize to 1), subspace
-	 * vectors get a low-rank delta. Inputs are not mutated. */
+	/* SuLoRA edit: router logits get a temperature + per-expert */
 	function suloraEdit(router, subspaces, options) {
 		var o = options || {};
 		var rng = o.rng || mulberry32(o.seed == null ? 7 : o.seed);
@@ -1380,19 +1422,41 @@
 			deltaNorm: Math.sqrt(rd + subDeltaNorm * subDeltaNorm) };
 	}
 	function softmax(logits) {
-		var max = -Infinity, i;
-		for (i = 0; i < logits.length; i++) {
-			if (logits[i] > max) max = logits[i];
+		var n = logits ? logits.length : 0;
+		var out = new Float32Array(n);
+		if (!n) return out;
+		var max = -Infinity, i, v;
+		for (i = 0; i < n; i++) {
+			v = Number(logits[i]);
+			if (v === Infinity) max = Infinity;
+			else if (isFinite(v) && v > max) max = v;
 		}
-		var out = new Float32Array(logits.length), sum = 0;
-		for (i = 0; i < logits.length; i++) {
-			out[i] = Math.exp(logits[i] - max); sum += out[i];
+		if (max === Infinity) {
+			var infCount = 0;
+			for (i = 0; i < n; i++) {
+				if (Number(logits[i]) === Infinity) infCount++;
+			}
+			for (i = 0; i < n; i++) {
+				out[i] = Number(logits[i]) === Infinity
+					? 1 / infCount : 0;
+			}
+			return out;
 		}
-		for (i = 0; i < out.length; i++) out[i] /= sum;
+		if (!isFinite(max)) {
+			/* All NaN/-Infinity: uniform, never NaN out. */
+			out.fill(1 / n);
+			return out;
+		}
+		var sum = 0;
+		for (i = 0; i < n; i++) {
+			v = Number(logits[i]);
+			out[i] = isFinite(v) ? Math.exp(v - max) : 0;
+			sum += out[i];
+		}
+		for (i = 0; i < n; i++) out[i] /= sum;
 		return out;
 	}
-	/* Ternary re-quantization at a threshold: |w| <= t -> 0,
-	 * else sign(w) * scale (scale = mean |w| above threshold). */
+	/* Ternary re-quantization at a threshold: |w| <= t -> 0, */
 	function ternaryQuantize(data, threshold) {
 		var t = Math.abs(Number(threshold) || 0);
 		var codes = new Int8Array(data.length);
@@ -1413,9 +1477,7 @@
 				? 1 - nz / data.length : 0,
 			mse: data.length ? mse / data.length : 0 };
 	}
-	/* Tune the threshold over a quantile grid: the threshold
-	 * minimizing reconstruction MSE (ties -> larger threshold,
-	 * i.e. sparser). Deterministic, no RNG. */
+	/* Tune the threshold over a quantile grid: the threshold */
 	function tuneTernaryThreshold(data, options) {
 		var o = options || {};
 		var sorted = Array.from(data, function (v) {
@@ -1442,19 +1504,21 @@
 		});
 		return best;
 	}
-	/* Magnitude/importance pruning: zero the smallest-importance
-	 * fraction (or everything under a threshold). Importance
-	 * defaults to |w|. Input not mutated. */
+	/* Magnitude/importance pruning: zero the smallest-importance */
 	function pruneWeights(data, options) {
 		var o = options || {};
 		var imp = o.importance || null;
 		var scores = new Float32Array(data.length);
 		for (var i = 0; i < data.length; i++) {
-			scores[i] = imp ? Math.abs(Number(imp[i]) || 0)
-				: Math.abs(data[i]);
+			var sv = imp ? Math.abs(Number(imp[i]))
+				: Math.abs(Number(data[i]));
+			scores[i] = isFinite(sv) ? sv : 0;
 		}
 		var cut;
 		if (o.threshold != null) {
+			if (!isFinite(Number(o.threshold))) {
+				throw new Error('prune threshold must be finite');
+			}
 			cut = Math.abs(Number(o.threshold));
 		} else {
 			var fraction = clampNum(o.fraction, 0, 0.999, 0.1);
@@ -1479,9 +1543,7 @@
 			prunedCount: pruned,
 			sparsity: data.length ? pruned / data.length : 0 };
 	}
-	/* Task-vector / adapter arithmetic over equal-length deltas.
-	 * merge = weighted mean (coefficients normalized), add/sub/
-	 * scale are literal. Base optional: result = base + combo. */
+	/* Task-vector / adapter arithmetic over equal-length deltas. */
 	function taskVectorArithmetic(base, vectors, coefficients, op) {
 		if (!vectors || !vectors.length) {
 			throw new Error('task vectors: at least one required');
@@ -1510,9 +1572,7 @@
 		}
 		return out;
 	}
-	/* Activation-guided importance, normalized to max 1:
-	 * |gradient x activation| when both present, else
-	 * |activation|, else |gradient|, else |weight|. */
+	/* Activation-guided importance, normalized to max 1: */
 	function importanceScores(target) {
 		var data = target.data, n = data.length;
 		var act = target.activations, grad = target.gradients;
@@ -1523,15 +1583,14 @@
 			else if (act) s = Math.abs(act[i] || 0);
 			else if (grad) s = Math.abs(grad[i] || 0);
 			else s = Math.abs(data[i]);
+			if (!isFinite(s)) s = 0;
 			out[i] = s;
 			if (s > max) max = s;
 		}
 		if (max > 0) for (var j = 0; j < n; j++) out[j] /= max;
 		return out;
 	}
-	/* Pick the edit coordinates: top maxCoordinates by importance
-	 * across all targets (ties -> earlier target/index, stable).
-	 * Returns per-target sorted index lists + flat importance. */
+	/* Pick the edit coordinates: top maxCoordinates by importance */
 	function selectCoordinates(targets, maxCoordinates,
 		maxPerBranch) {
 		var cap = Math.max(1, maxCoordinates | 0);
@@ -1548,9 +1607,8 @@
 		all.sort(function (a, b) {
 			return (b.imp - a.imp) || (a.ti - b.ti) || (a.idx - b.idx);
 		});
-		/* Per-branch coordinate cap: a huge branch (ROSA codes)
-		 * cannot eat the whole edit budget. */
-		var chosen = [], branchTaken = {};
+		/* Per-branch coordinate cap: a huge branch (ROSA codes) */
+		var chosen = [], branchTaken = Object.create(null);
 		for (var ci = 0; ci < all.length && chosen.length < cap;
 			ci++) {
 			var cand = all[ci];
@@ -1579,11 +1637,17 @@
 			totalWeights: all.length };
 	}
 	function projectDelta(delta, maxNorm) {
+		/* Fail-closed guards: a NaN/negative cap freezes the */
+		var cap = Number(maxNorm);
+		if (!isFinite(cap) || cap < 0) cap = 0;
+		for (var i = 0; i < delta.length; i++) {
+			if (!isFinite(delta[i])) delta[i] = 0;
+		}
 		var n = normOf(delta);
-		if (n > maxNorm && n > 0) {
-			var s = maxNorm / n;
-			for (var i = 0; i < delta.length; i++) delta[i] *= s;
-			return { norm: maxNorm, projected: true };
+		if (n > cap && n > 0) {
+			var s = cap / n;
+			for (var j = 0; j < delta.length; j++) delta[j] *= s;
+			return { norm: cap, projected: true };
 		}
 		return { norm: n, projected: false };
 	}
@@ -1629,11 +1693,7 @@
 		}
 		return tasks;
 	}
-	/* Held-out verified objective: weights act as a linear
-	 * readout (cyclically indexed, capped) from prompt embedding
-	 * to answer embedding; score = -MSE. Canary is a disjoint
-	 * split scored the same way. Uses the frontier-training
-	 * curriculum when loaded, else synthetic verified tasks. */
+	/* Held-out verified objective: weights act as a linear */
 	function makeDefaultEvaluator(options) {
 		var o = options || {};
 		var dim = clampInt(o.dim, 4, 128, 16);
@@ -1720,7 +1780,7 @@
 		var taskVectors = o.taskVectors || null;
 		var rng = mulberry32(settings.seed);
 		var snap = snapshotTargets(targets);
-		var snapHash = hashTargets(snap);
+		var snapHash = snapshotHashOf(targets);
 		var selection = selectCoordinates(targets,
 			settings.maxCoordinates,
 			settings.maxCoordinatesPerBranch);
@@ -1731,9 +1791,7 @@
 			totalCoords += c.indices.length;
 			fullLength += targets[ti].data.length;
 		});
-		/* RAM bound: snapshot + one candidate view + population
-		 * genotypes. Shrink population to fit; a snapshot that
-		 * alone busts the budget fails closed before any edit. */
+		/* RAM bound: snapshot + one candidate view + population */
 		var popSize = settings.populationSize;
 		function estimateBytes(pop) {
 			return fullLength * 4 * 2 + pop * totalCoords * 4 +
@@ -1750,15 +1808,24 @@
 			totalCoords: totalCoords, fullLength: fullLength,
 			populationSize: popSize, ramEstimateBytes: ramEstimate,
 			ramOverBudget: ramEstimate > settings.ramBudgetBytes,
-			evaluations: 0, rejected: 0, projections: 0,
+			evaluations: 0, canaryEvaluations: 0,
+			rejected: 0, projections: 0,
 			generation: 0, startedAt: nowMs(), elapsedMs: 0,
 			baseline: null, baselineCanary: null,
 			baselineComponents: null, bestComponents: null,
 			baselineCanaryComponents: null,
 			bestCanaryComponents: null,
 			best: null, bestScore: -Infinity, bestCanary: null,
-			bestOperator: 'identity', population: [],
-			operatorCounts: {}, operatorCountsByBranch: {},
+			bestOperator: 'identity',
+			/* Best canary-eligible candidate (committable), */
+			bestEligible: null, bestEligibleScore: -Infinity,
+			bestEligibleCanary: null,
+			bestEligibleOperator: 'identity',
+			bestEligibleComponents: null,
+			bestEligibleCanaryComponents: null,
+			population: [],
+			operatorCounts: {}, operatorCountsByBranch:
+				Object.create(null),
 			_lastBranch: null, edits: [], done: false,
 			budgetExhausted: null, sigma: 0,
 			evaluatorSource: evaluator.source || 'host-supplied',
@@ -1775,15 +1842,11 @@
 			if (settings.branchBudgets[branch] != null) {
 				return settings.branchBudgets[branch];
 			}
-			/* The default per-branch cap binds Chimera branch
-			 * targets; generic targets keep the global cap
-			 * unless a branch budget names them. */
+			/* The default per-branch cap binds Chimera branch */
 			return CHIMERA_MEMORY_BRANCHES.indexOf(branch) !== -1
-				? settings.branchBudget : 0;
+				? settings.branchBudget : null;
 		}
-		/* Enforce value clamps, then per-branch delta budgets,
-		 * then the global max-delta ball (global scaling can
-		 * only shrink branch norms further). */
+		/* Enforce value clamps, then per-branch delta budgets, */
 		function projectAll(delta) {
 			coords.forEach(function (c, ti) {
 				var t = targets[ti];
@@ -1797,7 +1860,7 @@
 					delta[off + k] = v - base;
 				}
 			});
-			var branchNorms = {};
+			var branchNorms = Object.create(null);
 			coords.forEach(function (c, ti) {
 				var b = branchOf(ti), off = offsets[ti], sq = 0;
 				for (var k = 0; k < c.indices.length; k++) {
@@ -1809,7 +1872,7 @@
 			Object.keys(branchNorms).forEach(function (b) {
 				var cap = branchCap(b);
 				var norm = Math.sqrt(branchNorms[b]);
-				if (cap > 0 && norm > cap) {
+				if (cap != null && norm > cap) {
 					projected = true;
 					var scale = cap / norm;
 					coords.forEach(function (c, ti) {
@@ -1828,7 +1891,7 @@
 				projected: projected || globalProj.projected };
 		}
 		function branchDeltaNorms(delta) {
-			var sq = {};
+			var sq = Object.create(null);
 			coords.forEach(function (c, ti) {
 				var b = branchOf(ti), off = offsets[ti];
 				sq[b] = sq[b] || 0;
@@ -1836,7 +1899,7 @@
 					sq[b] += delta[off + k] * delta[off + k];
 				}
 			});
-			var out = {};
+			var out = Object.create(null);
 			Object.keys(sq).forEach(function (b) {
 				out[b] = Math.sqrt(sq[b]);
 			});
@@ -1861,8 +1924,10 @@
 				return { score: Number(raw.score),
 					canary: raw.canary == null ? null
 						: Number(raw.canary),
-					components: raw.components || null,
-					canaryComponents: raw.canaryComponents || null,
+					components: raw.components
+						? safeValue(raw.components) : null,
+					canaryComponents: raw.canaryComponents
+						? safeValue(raw.canaryComponents) : null,
 					latencyMs: raw.latencyMs, ramBytes: raw.ramBytes };
 			}
 			return { score: NaN };
@@ -1872,6 +1937,9 @@
 				state.budgetExhausted = state.budgetExhausted ||
 					'evaluations';
 				return null;
+			}
+			for (var di = 0; di < delta.length; di++) {
+				if (!isFinite(delta[di])) delta[di] = 0;
 			}
 			var proj = projectAll(delta);
 			if (proj.projected) state.projections++;
@@ -1899,17 +1967,26 @@
 			state.evaluations++;
 			var parsed = parseResult(raw);
 			if (canaryEvaluator) {
+				state.canaryEvaluations++;
 				try {
 					var c = parseResult(canaryEvaluator(view, {}));
 					parsed.canary = c.canary != null ? c.canary : c.score;
+					if (c.canaryComponents) {
+						parsed.canaryComponents = c.canaryComponents;
+					}
 				} catch (e2) { parsed.canary = NaN; }
+			} else if (parsed.canary != null) {
+				state.canaryEvaluations++;
 			}
 			var latency = parsed.latencyMs == null ? ms
 				: Number(parsed.latencyMs);
 			var ram = parsed.ramBytes == null ? ramEstimate
 				: Number(parsed.ramBytes);
+			/* NaN latency/RAM rejects: NaN comparisons are */
 			if (!isFinite(parsed.score) ||
 				(parsed.canary != null && !isFinite(parsed.canary)) ||
+				!isFinite(latency) || latency < 0 ||
+				!isFinite(ram) || ram < 0 ||
 				(settings.latencyBudgetMs > 0 &&
 					latency > settings.latencyBudgetMs) ||
 				ram > settings.ramBudgetBytes) {
@@ -1923,6 +2000,10 @@
 				components: parsed.components,
 				canaryComponents: parsed.canaryComponents,
 				deltaNorm: proj.norm, latencyMs: latency };
+			if (state.baseline == null && operator === 'identity') {
+				state.baseline = result.score;
+				state.baselineCanary = result.canary;
+			}
 			if (state.baselineComponents == null &&
 				parsed.components) {
 				state.baselineComponents = parsed.components;
@@ -1952,6 +2033,20 @@
 						scoreAfter: result.score,
 					});
 				}
+			}
+			/* Canary-aware selection: the committable best is */
+			var canaryEligible = state.baselineCanary == null ||
+				result.canary >= state.baselineCanary -
+					settings.canaryTolerance;
+			if (canaryEligible &&
+				result.score > state.bestEligibleScore) {
+				state.bestEligibleScore = result.score;
+				state.bestEligibleCanary = result.canary;
+				state.bestEligible = Float32Array.from(delta);
+				state.bestEligibleOperator = operator;
+				state.bestEligibleComponents = parsed.components;
+				state.bestEligibleCanaryComponents =
+					parsed.canaryComponents;
 			}
 			return result;
 		}
@@ -2046,9 +2141,7 @@
 						: gaussian(rng) * state.sigma;
 				}
 			} else if (operator === 'gate') {
-				/* Gate/threshold tuning: temperature-scale +
-				 * shift one gate/router/gain/scalar/bias target
-				 * (clamps in projectAll keep scalars in range). */
+				/* Gate/threshold tuning: temperature-scale + */
 				var gateIdx = targets.map(function (t, i) {
 					return i;
 				}).filter(function (i) {
@@ -2090,7 +2183,14 @@
 				'data' in tv[0]) {
 				/* per-target deltas -> restrict to edit coords */
 				var out = new Float32Array(totalCoords);
-				tv.forEach(function (entry, ti) {
+				tv.forEach(function (entry, ti0) {
+					var ti = ti0;
+					if (entry && entry.name != null) {
+						ti = targets.findIndex(function (t) {
+							return t.name === entry.name;
+						});
+						if (ti === -1) return;
+					}
 					if (ti >= targets.length) return;
 					var idx = coords[ti].indices, off = offsets[ti];
 					for (var k = 0; k < idx.length; k++) {
@@ -2122,9 +2222,7 @@
 			return best;
 		}
 		function gradientCandidate() {
-			/* Analytic gradient if supplied, else finite
-			 * differences on the top-importance coordinates.
-			 * Returns a candidate delta or null (budget). */
+			/* Analytic gradient if supplied, else finite */
 			var base = state.best || new Float32Array(totalCoords);
 			var grad = null, operator = 'gradient';
 			if (gradientFn) {
@@ -2182,7 +2280,14 @@
 				typeof raw[0] === 'object' && raw[0] !== null &&
 				'data' in raw[0]) {
 				var out = new Float32Array(totalCoords);
-				raw.forEach(function (entry, ti) {
+				raw.forEach(function (entry, ti0) {
+					var ti = ti0;
+					if (entry && entry.name != null) {
+						ti = targets.findIndex(function (t) {
+							return t.name === entry.name;
+						});
+						if (ti === -1) return;
+					}
 					if (ti >= targets.length) return;
 					var idx = coords[ti].indices, off = offsets[ti];
 					for (var k = 0; k < idx.length; k++) {
@@ -2221,6 +2326,12 @@
 				if (state.evaluations >= settings.maxEvaluations - 1) {
 					break;
 				}
+				if (nowMs() - state.startedAt > settings.maxMs) {
+					state.budgetExhausted = state.budgetExhausted ||
+						'time';
+					state.done = true;
+					break;
+				}
 				var op = pickOperator();
 				state.operatorCounts[op]++;
 				var delta = mutate(zero, op);
@@ -2248,8 +2359,7 @@
 				var p1 = tournament(), p2 = tournament();
 				var child, op;
 				if (p1 && p2 && p1 !== p2 && rng() < 0.5) {
-					/* Block crossover: whole target segments
-					 * (branch-coherent) from either parent. */
+					/* Block crossover: whole target segments */
 					op = 'crossover';
 					child = new Float32Array(totalCoords);
 					coords.forEach(function (c, ti) {
@@ -2273,8 +2383,7 @@
 			state.population = next;
 			state.sigma *= 0.88;
 		}
-		/* Advance until evalChunk evaluations are spent, the
-		 * budget ends, or maxMs elapses. Returns state.done. */
+		/* Advance until evalChunk evaluations are spent, the */
 		state.step = function (evalChunk) {
 			if (state.done) return true;
 			if (!settings.enabled || state.ramOverBudget) {
@@ -2302,23 +2411,48 @@
 			state.elapsedMs = nowMs() - state.startedAt;
 			return state.done;
 		};
-		/* Consolidation gate: commit the best delta only if the
-		 * held-out objective improved and the canary held;
-		 * otherwise byte-exact rollback (hash-verified). */
+		/* Consolidation gate: commit the best delta only if the */
 		state.finish = function (finishOptions) {
 			var fo = finishOptions || {};
 			var cancelled = !!fo.cancelled;
-			var bestDelta = state.best ||
-				new Float32Array(totalCoords);
-			var finalScore = state.bestScore;
-			var finalCanary = state.bestCanary;
+			/* Candidate choice: best-overall if its canary */
+			var bestOverallOk = state.bestCanary != null &&
+				state.baselineCanary != null &&
+				state.bestCanary >= state.baselineCanary -
+					settings.canaryTolerance;
+			/* Eligible fallback must improve by more than */
+			var eligibleImproves = state.bestEligible &&
+				isFinite(state.bestEligibleScore) &&
+				isFinite(state.baseline) &&
+				state.bestEligibleScore >
+					state.baseline + settings.minImprovement +
+						settings.canaryTolerance &&
+				/* ...and a substantial share of the best */
+				state.bestEligibleScore - state.baseline >=
+					0.5 * Math.max(0,
+						state.bestScore - state.baseline);
+			var useEligible = !bestOverallOk && eligibleImproves;
+			var bestDelta = useEligible ? state.bestEligible
+				: state.best || new Float32Array(totalCoords);
+			var finalScore = useEligible ? state.bestEligibleScore
+				: state.bestScore;
+			var finalCanary = useEligible ? state.bestEligibleCanary
+				: state.bestCanary;
+			if (useEligible) {
+				state.bestComponents = state.bestEligibleComponents;
+				state.bestCanaryComponents =
+					state.bestEligibleCanaryComponents;
+			}
+			var confirmationFailed = false;
 			if (!cancelled && settings.enabled &&
 				!state.ramOverBudget && state.best &&
 				state.evaluations < settings.maxEvaluations) {
-				/* one reserved confirmation evaluation */
+				/* One reserved confirmation evaluation. A NaN */
 				var confirm = evaluate(
 					Float32Array.from(bestDelta), 'confirm');
-				if (confirm && isFinite(confirm.score)) {
+				if (confirm && !confirm.rejected &&
+					isFinite(confirm.score) &&
+					isFinite(confirm.canary)) {
 					finalScore = confirm.score;
 					finalCanary = confirm.canary;
 					if (confirm.components) {
@@ -2327,32 +2461,48 @@
 						state.bestCanaryComponents =
 							confirm.canaryComponents;
 					}
+				} else {
+					confirmationFailed = true;
+					finalScore = confirm ? confirm.score : NaN;
+					finalCanary = confirm ? confirm.canary : null;
 				}
 			}
 			var improved = isFinite(finalScore) &&
 				isFinite(state.baseline) &&
 				finalScore > state.baseline + settings.minImprovement;
 			var canaryOk = finalCanary != null &&
+				isFinite(finalCanary) &&
 				state.baselineCanary != null &&
 				finalCanary >= state.baselineCanary -
 					settings.canaryTolerance;
 			var commit = !cancelled && settings.enabled &&
-				!state.ramOverBudget && improved && canaryOk;
+				!state.ramOverBudget && improved && canaryOk &&
+				!confirmationFailed;
 			var deltaNorm = normOf(bestDelta);
-			if (commit) {
-				var view = candidateView(bestDelta);
-				view.forEach(function (v, ti) {
-					writeTarget(targets[ti], v.data);
-				});
-			} else {
-				restoreSnapshot(targets, snap);
+			var writeFailed = false;
+			try {
+				if (commit) {
+					var view = candidateView(bestDelta);
+					view.forEach(function (v, ti) {
+						writeTarget(targets[ti], v.data);
+					});
+				} else {
+					restoreSnapshot(targets, snap);
+				}
+			} catch (e) {
+				writeFailed = true;
+				if (commit) {
+					commit = false;
+					try { restoreSnapshot(targets, snap); }
+					catch (e2) { /* verified flag below is honest */ }
+				}
 			}
 			var candBranchNorms = branchDeltaNorms(bestDelta);
-			var branchSummary = {};
+			var branchSummary = Object.create(null);
 			targets.forEach(function (t, ti) {
 				var b = branchOf(ti);
 				branchSummary[b] = branchSummary[b] || {
-					budget: branchCap(b) || null,
+					budget: branchCap(b),
 					candidateDeltaNorm: candBranchNorms[b] || 0,
 					deltaNorm: 0, coordinates: 0, targets: [],
 				};
@@ -2365,8 +2515,10 @@
 					? branchSummary[b].candidateDeltaNorm : 0;
 			});
 			var finalHash = liveHash(targets);
+			/* Honest verified flag: exact value comparison */
 			var rollbackVerified = commit ? null
-				: finalHash === snapHash;
+				: !writeFailed && finalHash === snapHash &&
+					rollbackExact(targets, snap);
 			state.elapsedMs = nowMs() - state.startedAt;
 			var trace = {
 				version: VERSION, seed: settings.seed,
@@ -2395,6 +2547,7 @@
 				coordinatesEdited: totalCoords,
 				totalWeights: fullLength,
 				evaluations: state.evaluations,
+				canaryEvaluations: state.canaryEvaluations,
 				rejected: state.rejected,
 				projections: state.projections,
 				generations: state.generation,
@@ -2436,6 +2589,7 @@
 				deltaNorm: commit ? deltaNorm : 0,
 				candidateDeltaNorm: deltaNorm,
 				evaluations: state.evaluations,
+				canaryEvaluations: state.canaryEvaluations,
 				rejected: state.rejected,
 				generations: state.generation,
 				budgetExhausted: state.budgetExhausted,
@@ -2458,8 +2612,13 @@
 					: !settings.enabled ? 'disabled in settings'
 					: state.ramOverBudget
 						? 'RAM estimate over budget: no edits'
-					: !improved ? 'no held-out improvement: rolled back'
-					: 'canary regression beyond tolerance: rolled back',
+						: confirmationFailed
+							? 'confirmation evaluation failed: rolled back'
+							: writeFailed
+								? 'write failed: rolled back'
+								: !improved
+									? 'no held-out improvement: rolled back'
+									: 'canary regression beyond tolerance: rolled back',
 			};
 		};
 		state.candidateView = candidateView;
@@ -2489,11 +2648,7 @@
 		}
 		clearTimeout(handle);
 	}
-	/* Session: start/pause/resume/cancel, progress callback,
-	 * idle chunks. Worker path only with an injected factory +
-	 * evaluator source; the gate always runs on the main thread
-	 * against the host evaluator, and the path label states
-	 * what actually ran. */
+	/* Session: start/pause/resume/cancel, progress callback, */
 	function createSession(targetsIn, options) {
 		var o = options || {};
 		var settings = normalizeSettings(o.settings || o);
@@ -2503,6 +2658,7 @@
 			state: 'idle', path: 'main-thread-idle-fallback',
 			result: null, _handle: null, _resolve: null,
 			_optimizer: null, _cancelled: false,
+			_pendingWorker: null,
 		};
 		function progress() {
 			if (!onProgress || !session._optimizer) return;
@@ -2548,7 +2704,13 @@
 			session._handle = scheduleIdle(runChunks, 250);
 		}
 		session.start = function () {
-			if (session.state === 'running') return session.promise;
+			if (session.state === 'running' ||
+				session.state === 'paused') return session.promise;
+			/* Fresh run after done/cancel: no stale flags. */
+			session._cancelled = false;
+			session.result = null;
+			session._optimizer = null;
+			session._pendingWorker = null;
 			session.promise = new Promise(function (resolve) {
 				session._resolve = resolve;
 			});
@@ -2560,16 +2722,14 @@
 					session.state = 'running';
 					var targets = normalizeTargets(targetsIn);
 					var snap = snapshotTargets(targets);
-					worker.onmessage = function (ev) {
+					var handleWorkerMessage = function (ev) {
 						var msg = (ev && ev.data) || {};
 						if (msg.type !== 'result' || !msg.deltas) {
 							startMainThread(
 								'worker-failed-main-thread-fallback');
 							return;
 						}
-						/* Gate on the main thread: replay the
-						 * worker delta as a task vector through
-						 * the normal optimizer/gate path. */
+						/* Gate on the main thread: replay the */
 						var opt = createOptimizer(targetsIn,
 							Object.assign({}, o, {
 								settings: Object.assign({}, settings, {
@@ -2583,11 +2743,11 @@
 							}));
 						session._optimizer = opt;
 						opt.step(1); /* baseline + population */
-						/* force the worker candidate as best if
-						 * it beats baseline under the gate */
 						var flat = new Float32Array(opt.totalCoords);
-						msg.deltas.forEach(function (d, ti) {
-							if (ti >= opt.coords.length) return;
+						msg.deltas.forEach(function (d) {
+							var ti = opt.targets.findIndex(
+								function (t) { return t.name === d.name; });
+							if (ti === -1) return;
 							var full = b64ToF32(d.deltaB64);
 							var idx = opt.coords[ti].indices;
 							for (var k = 0; k < idx.length; k++) {
@@ -2607,10 +2767,26 @@
 							session._resolve(session.result);
 						}
 					};
+					worker.onmessage = function (ev) {
+						/* A worker result arriving while paused */
+						if (session.state === 'paused') {
+							session._pendingWorker =
+								{ message: ev };
+							return;
+						}
+						if (session.state !== 'running') return;
+						handleWorkerMessage(ev);
+					};
 					worker.onerror = function () {
+						if (session.state === 'paused') {
+							session._pendingWorker = { error: true };
+							return;
+						}
+						if (session.state !== 'running') return;
 						startMainThread(
 							'worker-failed-main-thread-fallback');
 					};
+					session._handleWorkerMessage = handleWorkerMessage;
 					worker.postMessage({
 						type: 'optimize',
 						settings: settings,
@@ -2643,12 +2819,30 @@
 		session.resume = function () {
 			if (session.state !== 'paused') return false;
 			session.state = 'running';
-			session._handle = scheduleIdle(runChunks, 250);
+			var pending = session._pendingWorker;
+			session._pendingWorker = null;
+			if (pending && pending.error) {
+				startMainThread(
+					'worker-failed-main-thread-fallback');
+			} else if (pending && session._handleWorkerMessage) {
+				session._handleWorkerMessage(pending.message);
+			} else {
+				session._handle = scheduleIdle(runChunks, 250);
+			}
 			return true;
 		};
 		session.cancel = function () {
 			if (session.state === 'done') return false;
+			if (session.state === 'idle') {
+				/* Cancel-before-start resets to a clean idle */
+				session._cancelled = false;
+				session.result = null;
+				session._optimizer = null;
+				session._pendingWorker = null;
+				return false;
+			}
 			session._cancelled = true;
+			session._pendingWorker = null;
 			if (session._handle != null) cancelIdle(session._handle);
 			if (session._optimizer) {
 				session.state = 'done';
@@ -2680,19 +2874,32 @@
 		'chimera.gate.gateW': 'gateW',
 		'chimera.gate.gateBias': 'gateBias',
 	};
-	/* Export per-target deltas (current minus base snapshot).
-	 * Shape mirrors stanpress-ai-plus adapters: magic, version,
-	 * siteId, userId, sulora{basis,router,subspaces,scalars,
-	 * gateW,gateBias} base64 Float32, disclosures, crc,
-	 * sizeBytes — with deltas instead of absolutes, plus the
-	 * authoritative deltas[] list for non-SuLoRA targets. */
+	/* Export per-target deltas (current minus base snapshot). */
 	function exportAdapterDelta(targetsIn, baseSnap, options) {
 		var o = options || {};
 		var targets = normalizeTargets(targetsIn);
+		var baseByName = Object.create(null);
+		var baseHasNames = false;
+		(baseSnap || []).forEach(function (entry) {
+			if (entry && entry.name != null) {
+				baseHasNames = true;
+				if (!(entry.name in baseByName)) {
+					baseByName[entry.name] = entry;
+				}
+			}
+		});
 		var deltas = targets.map(function (t, ti) {
 			var cur = targetFloat32(t);
-			var base = baseSnap && baseSnap[ti]
-				? baseSnap[ti].data : new Float32Array(cur.length);
+			/* Match the base snapshot by name, not position: */
+			var baseEntry = baseSnap
+				? (baseHasNames ? baseByName[t.name] : baseSnap[ti])
+				: null;
+			if (baseSnap && baseHasNames && !baseEntry) {
+				throw new Error('adapter base snapshot missing ' +
+					t.name);
+			}
+			var base = baseEntry
+				? baseEntry.data : new Float32Array(cur.length);
 			if (base.length !== cur.length) {
 				throw new Error('adapter base dimension mismatch: ' +
 					t.name);
@@ -2721,7 +2928,7 @@
 			kind: 'weight-delta', sulora: sulora,
 			suloraCarriesDeltas: true,
 			deltas: deltas,
-			proofTrace: o.proofTrace || null,
+			proofTrace: o.proofTrace ? safeValue(o.proofTrace) : null,
 			disclosures: { educational: DISCLOSURES.educational,
 				local: DISCLOSURES.local },
 		};
@@ -2734,9 +2941,7 @@
 		}
 		return adapter;
 	}
-	/* Atomic, fail-closed: magic, version, CRC, site/user,
-	 * dimensions and finiteness all validate before any weight
-	 * moves; a rejected adapter leaves targets byte-identical. */
+	/* Atomic, fail-closed: magic, version, CRC, site/user, */
 	function importAdapterDelta(targetsIn, json, options) {
 		var o = options || {};
 		var reject = function (reason) {
@@ -2752,7 +2957,7 @@
 		if (adapter.version !== VERSION) {
 			return reject('adapter version unsupported');
 		}
-		var sealed = {};
+		var sealed = Object.create(null);
 		Object.keys(adapter).forEach(function (k) {
 			if (k !== 'crc' && k !== 'sizeBytes') sealed[k] = adapter[k];
 		});
@@ -2768,40 +2973,119 @@
 		if (!Array.isArray(adapter.deltas) || !adapter.deltas.length) {
 			return reject('adapter has no deltas');
 		}
+		var scale = o.scale == null ? 1 : Number(o.scale);
+		if (!isFinite(scale)) return reject('scale non-finite');
 		var targets;
 		try { targets = normalizeTargets(targetsIn); }
 		catch (e2) { return reject(String(e2.message || e2)); }
-		var byName = {};
+		var byName = Object.create(null);
 		targets.forEach(function (t) { byName[t.name] = t; });
-		var decoded = [];
+		/* Validate and aggregate EVERYTHING before writing: */
+		var aggregated = Object.create(null);
+		var order = [];
 		try {
 			adapter.deltas.forEach(function (d) {
+				if (!d || typeof d !== 'object') {
+					throw new Error('adapter delta not an object');
+				}
 				var t = byName[d.name];
 				if (!t) throw new Error('unknown target ' + d.name);
 				if (d.length !== t.data.length) {
 					throw new Error('dimension mismatch ' + d.name);
 				}
-				decoded.push({ target: t,
-					delta: b64ToF32(d.deltaB64, t.data.length) });
+				var delta = b64ToF32(d.deltaB64, t.data.length);
+				if (!aggregated[t.name]) {
+					aggregated[t.name] = {
+						target: t,
+						delta: new Float64Array(t.data.length),
+					};
+					order.push(t.name);
+				}
+				var agg = aggregated[t.name].delta;
+				for (var i = 0; i < delta.length; i++) {
+					agg[i] += scale * delta[i];
+					if (!isFinite(agg[i])) {
+						throw new Error('delta overflow for ' + t.name);
+					}
+				}
 			});
 		} catch (e3) { return reject(String(e3.message || e3)); }
-		var scale = o.scale == null ? 1 : Number(o.scale);
-		if (!isFinite(scale)) return reject('scale non-finite');
-		decoded.forEach(function (entry) {
-			var cur = Float32Array.from(targetFloat32(entry.target));
-			for (var i = 0; i < cur.length; i++) {
-				cur[i] += scale * entry.delta[i];
-			}
-			writeTarget(entry.target, cur);
+		var entries = order.map(function (name) {
+			return aggregated[name];
 		});
+		/* Per-branch budgets: enforced for chimera imports */
+		var settings = normalizeSettings(o.settings || {});
+		var enforceBudget = !!o._enforceBranchBudget ||
+			(o.settings && (o.settings.branchBudget != null ||
+				o.settings.branchBudgets != null));
+		if (enforceBudget) {
+			var branchSq = Object.create(null);
+			entries.forEach(function (entry) {
+				var branch = entry.target.branch ||
+					entry.target.kind || 'default';
+				var sq = 0;
+				for (var i = 0; i < entry.delta.length; i++) {
+					sq += entry.delta[i] * entry.delta[i];
+				}
+				branchSq[branch] = (branchSq[branch] || 0) + sq;
+			});
+			var over = Object.keys(branchSq).filter(function (b) {
+				var cap = settings.branchBudgets[b] != null
+					? settings.branchBudgets[b]
+					: CHIMERA_MEMORY_BRANCHES.indexOf(b) !== -1
+						? settings.branchBudget : null;
+				return cap != null &&
+					Math.sqrt(branchSq[b]) > cap + 1e-6;
+			});
+			if (over.length) {
+				return reject('branch budget exceeded: ' +
+					over.join(','));
+			}
+		}
+		/* Result validation: finite (no Float32 overflow) */
+		var planned = [];
+		for (var ei = 0; ei < entries.length; ei++) {
+			var entry2 = entries[ei];
+			var cur = targetFloat32(entry2.target);
+			var next = new Float32Array(cur.length);
+			for (var j = 0; j < cur.length; j++) {
+				var v = cur[j] + entry2.delta[j];
+				next[j] = v;
+				if (!isFinite(v) || !isFinite(next[j])) {
+					return reject('import result overflow for ' +
+						entry2.target.name);
+				}
+				if (entry2.target.clamp &&
+					(next[j] < entry2.target.clamp[0] - 1e-6 ||
+						next[j] > entry2.target.clamp[1] + 1e-6)) {
+					return reject('import result outside clamp for ' +
+						entry2.target.name);
+				}
+			}
+			planned.push({ target: entry2.target, next: next });
+		}
+		/* Atomic write: snapshot first; an onWrite throw */
+		var before = snapshotTargets(targets);
+		try {
+			planned.forEach(function (plan) {
+				writeTarget(plan.target, plan.next);
+			});
+		} catch (e4) {
+			try { restoreSnapshot(targets, before); }
+			catch (e5) { /* rejection below still reports */ }
+			return reject('import write failed: ' +
+				String(e4.message || e4));
+		}
 		return { ok: true, imported: true,
-			targets: decoded.map(function (e) { return e.target.name; }),
+			targets: planned.map(function (plan) {
+				return plan.target.name;
+			}),
 			sizeBytes: adapter.sizeBytes ||
 				utf8Bytes(JSON.stringify(adapter)) };
 	}
 
 	/* ---------------- persistence ---------------- */
-	function MemoryStorage() { this._map = {}; }
+	function MemoryStorage() { this._map = Object.create(null); }
 	MemoryStorage.prototype.get = function (k) {
 		return Promise.resolve(
 			Object.prototype.hasOwnProperty.call(this._map, k)
@@ -2845,8 +3129,7 @@
 			});
 		});
 	}
-	/* Injected storage may be {get,set,remove} (sync or async)
-	 * or localStorage-like {getItem,setItem,removeItem}. */
+	/* Injected storage may be {get,set,remove} (sync or async) */
 	function wrapStorage(storage) {
 		if (!storage) {
 			return {
@@ -2942,7 +3225,9 @@
 		var o = options || {};
 		var text = sealState(state);
 		var bytes = utf8Bytes(text);
-		var cap = o.maxBytes || MAX_PERSIST_BYTES;
+		var capNum = o.maxBytes == null ? NaN : Number(o.maxBytes);
+		var cap = isFinite(capNum) && capNum > 0
+			? Math.floor(capNum) : MAX_PERSIST_BYTES;
 		if (bytes > cap) {
 			return Promise.resolve({ ok: false, bytes: bytes,
 				capBytes: cap,

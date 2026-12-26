@@ -128,6 +128,25 @@ export function toSiteProfile(site: UiSite): SiteProfile {
   } as SiteProfile;
 }
 
+/** 'false'/'0'/0 are OFF — Boolean('false') must never turn a
+ * persisted/restored toggle back on. */
+function aiBool(value: Any, fallback: boolean): boolean {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) && value !== 0;
+  if (typeof value === 'string') {
+    const v = value.trim().toLowerCase();
+    if (['false', '0', 'no', 'off', ''].includes(v)) return false;
+    if (['true', '1', 'yes', 'on'].includes(v)) return true;
+  }
+  return fallback;
+}
+function aiNum(value: Any, fallback: number): number {
+  const n = typeof value === 'number' ? value
+    : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  return Number.isFinite(n) ? n : fallback;
+}
+
 function normaliseSite(raw: Any): UiSite | null {
   if (!raw || typeof raw !== 'object') return null;
   const full = str(pick(raw, 'fullName', 'full_name'));
@@ -148,7 +167,36 @@ function normaliseSite(raw: Any): UiSite | null {
     lastPushedAt: str(pick(raw, 'lastPushedAt', 'last_pushed_at', 'pushedAt')) || undefined,
     lastHeadSha: str(pick(raw, 'lastHeadSha', 'last_head_sha', 'headSha')) || undefined,
     stanpressAi: raw.stanpressAi && typeof raw.stanpressAi === 'object'
-      ? { enabled: Boolean(raw.stanpressAi.enabled), chatPage: raw.stanpressAi.chatPage, widget: raw.stanpressAi.widget, personaName: raw.stanpressAi.personaName, personaVoice: raw.stanpressAi.personaVoice, soulMd: raw.stanpressAi.soulMd, memoryMd: raw.stanpressAi.memoryMd, personalityMd: raw.stanpressAi.personalityMd, chimeraEnabled: raw.stanpressAi.chimeraEnabled, chimeraMode: raw.stanpressAi.chimeraMode, jepaEnabled: raw.stanpressAi.jepaEnabled, calculatorGroundingEnabled: raw.stanpressAi.calculatorGroundingEnabled, reasoningPreset: raw.stanpressAi.reasoningPreset, sleepConsolidationEnabled: raw.stanpressAi.sleepConsolidationEnabled, uncertaintyRouterEnabled: raw.stanpressAi.uncertaintyRouterEnabled, escalationEnabled: raw.stanpressAi.escalationEnabled, escalationUrl: raw.stanpressAi.escalationUrl, proofTraceEnabled: raw.stanpressAi.proofTraceEnabled, codeVerificationEnabled: raw.stanpressAi.codeVerificationEnabled, multihopEnabled: raw.stanpressAi.multihopEnabled, skillLibraryEnabled: raw.stanpressAi.skillLibraryEnabled, weightEditorEnabled: raw.stanpressAi.weightEditorEnabled, weightEditorMaxEvaluations: raw.stanpressAi.weightEditorMaxEvaluations, weightEditorMaxMs: raw.stanpressAi.weightEditorMaxMs, weightEditorMaxDelta: raw.stanpressAi.weightEditorMaxDelta, chimeraWeightEditorEnabled: raw.stanpressAi.chimeraWeightEditorEnabled, chimeraWeightBranchBudget: raw.stanpressAi.chimeraWeightBranchBudget, chimeraWeightMaxCoordinatesPerBranch: raw.stanpressAi.chimeraWeightMaxCoordinatesPerBranch }
+      ? (() => { const a = raw.stanpressAi; const on = (v: Any) => aiBool(v, true); return {
+        enabled: aiBool(a.enabled, false), chatPage: on(a.chatPage), widget: on(a.widget),
+        siteName: typeof a.siteName === 'string' ? a.siteName.slice(0, 200) : undefined,
+        personaName: a.personaName, personaVoice: a.personaVoice,
+        soulMd: a.soulMd, memoryMd: a.memoryMd, personalityMd: a.personalityMd,
+        chimeraEnabled: on(a.chimeraEnabled), chimeraMode: a.chimeraMode,
+        jepaEnabled: on(a.jepaEnabled), calculatorGroundingEnabled: on(a.calculatorGroundingEnabled),
+        reasoningPreset: a.reasoningPreset,
+        sleepConsolidationEnabled: on(a.sleepConsolidationEnabled),
+        uncertaintyRouterEnabled: on(a.uncertaintyRouterEnabled),
+        escalationEnabled: aiBool(a.escalationEnabled, false), escalationUrl: a.escalationUrl,
+        proofTraceEnabled: on(a.proofTraceEnabled),
+        codeVerificationEnabled: on(a.codeVerificationEnabled),
+        codeVerifyEnabled: on(a.codeVerifyEnabled),
+        codeVerifyMaxMs: aiNum(a.codeVerifyMaxMs, 5000),
+        multihopEnabled: on(a.multihopEnabled), skillLibraryEnabled: on(a.skillLibraryEnabled),
+        frontierTrainingEnabled: on(a.frontierTrainingEnabled), webgpuEnabled: on(a.webgpuEnabled),
+        failureCurriculumEnabled: on(a.failureCurriculumEnabled), selfConsistencyEnabled: on(a.selfConsistencyEnabled), citationVerifierEnabled: on(a.citationVerifierEnabled), goldenRegressionEnabled: on(a.goldenRegressionEnabled), redTeamEnabled: on(a.redTeamEnabled), proofCheckerEnabled: on(a.proofCheckerEnabled), provenanceManifestEnabled: on(a.provenanceManifestEnabled), diagnosticsEnabled: on(a.diagnosticsEnabled), multilingualEnabled: on(a.multilingualEnabled), accessibilityEnabled: on(a.accessibilityEnabled),
+        errorTaxonomyEnabled: on(a.errorTaxonomyEnabled),
+        knowledgeCoverageEnabled: on(a.knowledgeCoverageEnabled),
+        hierarchicalMemoryEnabled: on(a.hierarchicalMemoryEnabled),
+        repoCodingEnabled: on(a.repoCodingEnabled), multimodalEnabled: on(a.multimodalEnabled),
+        weightEditorEnabled: on(a.weightEditorEnabled),
+        weightEditorMaxEvaluations: aiNum(a.weightEditorMaxEvaluations, 240),
+        weightEditorMaxMs: aiNum(a.weightEditorMaxMs, 8000),
+        weightEditorMaxDelta: aiNum(a.weightEditorMaxDelta, 1.0),
+        chimeraWeightEditorEnabled: on(a.chimeraWeightEditorEnabled),
+        chimeraWeightBranchBudget: aiNum(a.chimeraWeightBranchBudget, 0.35),
+        chimeraWeightMaxCoordinatesPerBranch: aiNum(a.chimeraWeightMaxCoordinatesPerBranch, 512),
+      }; })()
       : undefined,
   };
 }
@@ -745,21 +793,37 @@ export const localAdapter = {
       files.map((f) => ({ path: f.path, content: f.base64 ? undefined : f.content, base64: f.base64 })),
       drafts,
     ) as Any[];
-    // Orion-Synthexis plugin export: knowledge pack + chat page + widget,
-    // only when enabled for the site; otherwise zero footprint.
-    const augmented = ai?.enabled
-      ? (Lib.augmentExportWithAi(exported, ai) as Any[])
+    // Orion-Synthexis plugin export. Always run augment when AI state
+    // is known: disabled / chat+widget off strips any stale footprint
+    // from a previous publish instead of leaving it in the export.
+    const augmented = ai
+      ? (Lib.augmentExportWithAi(exported, { ...ai, enabled: aiBool(ai.enabled, false) }) as Any[])
       : exported;
     return toUiFiles(augmented);
   },
 
-  /** Files a GitHub push must include: drafts + Orion-Synthexis changes. */
-  aiPushFiles(files: UiFile[], drafts: Record<string, string>, ai?: Any): Array<{ path: string; content: string }> {
-    if (!ai?.enabled) return Object.entries(drafts).map(([path, content]) => ({ path, content }));
-    const base = new Map(files.map((f) => [f.path, f.content]));
-    return this.exportFileList(files, drafts, ai)
-      .filter((f) => f.content !== undefined && base.get(f.path) !== f.content)
-      .map((f) => ({ path: f.path, content: f.content as string }));
+  /** Files a GitHub push must include: drafts + Orion-Synthexis
+   * changes, including deletions of stale AI footprint (generated
+   * ai-chat.html, stanpress-ai/*) when the plugin/chat/widget was
+   * turned off after a previous publish. */
+  aiPushFiles(files: UiFile[], drafts: Record<string, string>, ai?: Any):
+    Array<{ path: string; content: string; deleted?: boolean }> {
+    if (!ai) return Object.entries(drafts).map(([path, content]) => ({ path, content }));
+    const base = new Map(files.map((f) => [f.path, f]));
+    const exported = this.exportFileList(files, drafts, ai);
+    const exportedPaths = new Set(exported.map((f) => f.path));
+    const out: Array<{ path: string; content: string; deleted?: boolean }> = exported
+      .filter((f) => !f.base64 && base.get(f.path)?.content !== f.content)
+      .map((f) => ({ path: f.path, content: f.content }));
+    for (const f of files) {
+      if (exportedPaths.has(f.path)) continue;
+      // Only AI-owned paths are ever deletion-planned here; a user's
+      // own ai-chat.html survives (augment keeps it, so it is in
+      // exportedPaths). Drafts never delete.
+      if (f.path.startsWith('stanpress-ai/') || f.path === 'ai-chat.html')
+        out.push({ path: f.path, content: '', deleted: true });
+    }
+    return out;
   },
 
   /** Tauri save-dialog zip export. Returns saved path or null (cancelled). */
@@ -1344,7 +1408,7 @@ export const githubAdapter = {
       branch: site.branch,
       expectedHeadSha: pulled.headSha,
       message,
-      files: files.map((f) => ({ path: f.path, content: f.content })),
+      files: files.map((f) => ({ path: f.path, content: f.content, deleted: (f as Any).deleted === true })),
       remoteTree: pulled.tree ?? [],
     });
     const raw = await client.atomicPush(plan);

@@ -165,67 +165,354 @@
 	var SHADOW_NAMES = ['fetch', 'XMLHttpRequest', 'WebSocket',
 		'importScripts', 'Worker', 'document', 'window', 'localStorage',
 		'sessionStorage', 'indexedDB', 'navigator', 'location',
-		'globalThis', 'self', 'require', 'process'];
+		'globalThis', 'self', 'require', 'process', 'Buffer',
+		'BroadcastChannel', 'EventSource', 'caches'];
 	var NETWORK_ERROR = 'network disabled in code sandbox';
-	var HARNESS_HELPERS =
-		'function __deepEqual(a,b){if(a===b)return true;' +
-		'if(typeof a==="number"&&typeof b==="number"&&a!==a&&b!==b)return true;' +
-		'if(!a||!b||typeof a!=="object"||typeof b!=="object")return false;' +
-		'if(Array.isArray(a)!==Array.isArray(b))return false;' +
-		'var ka=Object.keys(a),kb=Object.keys(b);' +
-		'if(ka.length!==kb.length)return false;' +
-		'for(var i=0;i<ka.length;i++){var k=ka[i];' +
-		'if(!Object.prototype.hasOwnProperty.call(b,k))return false;' +
-		'if(!__deepEqual(a[k],b[k]))return false;}return true;}\n' +
-		'function __repr(v){try{var s=JSON.stringify(v);' +
-		'if(s===undefined)s=String(v);}catch(e){s=String(v);}' +
-		'return s.length>500?s.slice(0,500)+"...":s;}\n';
+	var FALLBACK_WARNING = 'unverified-sandbox: function-fallback ' +
+		'is not a security boundary';
+	function clampFinite(v, lo, hi, dflt) {
+		v = Number(v);
+		if (!isFinite(v)) return dflt;
+		return Math.max(lo, Math.min(hi, v));
+	}
+	function sandboxMarker(sandbox) {
+		return {
+			sandbox: sandbox,
+			sandboxVerified: sandbox === 'worker',
+			sandboxSecurityBoundary: sandbox === 'worker',
+			sandboxWarning: sandbox === 'function-fallback'
+				? FALLBACK_WARNING : null,
+		};
+	}
+	/* Host-side deep equality (expected values never enter the
+	 * candidate scope): Map/Set/Date/RegExp/BigInt/typed arrays
+	 * and circular structures compare structurally. */
+	function deepEqualHost(a, b, seen) {
+		if (a === b) return true;
+		if (typeof a === 'number' && typeof b === 'number' &&
+			a !== a && b !== b) return true;
+		if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
+			return false;
+		}
+		seen = seen || new Map();
+		if (seen.get(a) === b) return true;
+		seen.set(a, b);
+		var tagA = Object.prototype.toString.call(a);
+		var tagB = Object.prototype.toString.call(b);
+		if (tagA === '[object Date]' || tagB === '[object Date]') {
+			return tagA === tagB && a.getTime() === b.getTime();
+		}
+		if (tagA === '[object RegExp]' || tagB === '[object RegExp]') {
+			return tagA === tagB && a.source === b.source &&
+				a.flags === b.flags;
+		}
+		if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+			if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b) ||
+				a.constructor !== b.constructor ||
+				a.length !== b.length) return false;
+			for (var ti = 0; ti < a.length; ti++) {
+				if (!deepEqualHost(a[ti], b[ti], seen)) return false;
+			}
+			return true;
+		}
+		if (tagA === '[object Map]' || tagB === '[object Map]') {
+			if (tagA !== tagB || a.size !== b.size) return false;
+			var bEntries = Array.from(b.entries());
+			var used = new Array(bEntries.length).fill(false);
+			for (var entry of a.entries()) {
+				var found = false;
+				for (var mi = 0; mi < bEntries.length; mi++) {
+					if (used[mi]) continue;
+					if (deepEqualHost(entry[0], bEntries[mi][0],
+							new Map(seen)) &&
+						deepEqualHost(entry[1], bEntries[mi][1],
+							new Map(seen))) {
+						used[mi] = true; found = true; break;
+					}
+				}
+				if (!found) return false;
+			}
+			return true;
+		}
+		if (tagA === '[object Set]' || tagB === '[object Set]') {
+			if (tagA !== tagB || a.size !== b.size) return false;
+			var bVals = Array.from(b.values());
+			var usedS = new Array(bVals.length).fill(false);
+			for (var val of a.values()) {
+				var foundS = false;
+				for (var si = 0; si < bVals.length; si++) {
+					if (usedS[si]) continue;
+					if (deepEqualHost(val, bVals[si], new Map(seen))) {
+						usedS[si] = true; foundS = true; break;
+					}
+				}
+				if (!foundS) return false;
+			}
+			return true;
+		}
+		if (Array.isArray(a) !== Array.isArray(b)) return false;
+		var ka = Object.keys(a), kb = Object.keys(b);
+		if (ka.length !== kb.length) return false;
+		for (var i = 0; i < ka.length; i++) {
+			if (!Object.prototype.hasOwnProperty.call(b, ka[i])) return false;
+			if (!deepEqualHost(a[ka[i]], b[ka[i]], seen)) return false;
+		}
+		return true;
+	}
+	function reprValue(v) {
+		try {
+			if (typeof v === 'bigint') return String(v) + 'n';
+			if (Object.prototype.toString.call(v) === '[object Date]') return 'Date(' + v.toISOString() + ')';
+			if (Object.prototype.toString.call(v) === '[object Map]') return 'Map(' + v.size + ')';
+			if (Object.prototype.toString.call(v) === '[object Set]') return 'Set(' + v.size + ')';
+			var seen = new WeakSet();
+			var s = JSON.stringify(v, function (k, val) {
+				if (typeof val === 'bigint') return String(val) + 'n';
+				if (val && typeof val === 'object') {
+					if (seen.has(val)) return '[circular]';
+					seen.add(val);
+				}
+				return val;
+			});
+			if (s === undefined) s = String(v);
+			return s.length > 500 ? s.slice(0, 500) + '...' : s;
+		} catch (e) {
+			try { return String(v).slice(0, 500); }
+			catch (e2) { return '[unprintable]'; }
+		}
+	}
+	/* Encode an actual value into structured-clone-safe data
+	 * inside the harness (outside candidate scope); the host
+	 * decodes and compares against the expected value, which
+	 * the candidate never sees. */
+	var ENCODE_FN = [
+		'function(v,seen,depth,state){',
+		'if(depth>50||++state.n>10000)return["truncated"];',
+		'if(v===undefined)return["undef"];',
+		'if(typeof v==="bigint")return["bigint",String(v)];',
+		'if(typeof v==="number"){if(v!==v)return["nan"];',
+		'if(v===Infinity)return["inf",1];',
+		'if(v===-Infinity)return["inf",-1];return["prim",v];}',
+		'if(v===null||typeof v==="string"||typeof v==="boolean")',
+		'return["prim",v];',
+		'if(typeof v!=="object")return["other",typeof v];',
+		'if(seen.has(v))return["circular",seen.get(v)];',
+		'var id=state.id++;seen.set(v,id);',
+		'var enc=function(x){return ENCODE(x,seen,depth+1,state);};',
+		'if(v instanceof Date)return["date",id,v.getTime()];',
+		'if(v instanceof RegExp)return["regexp",id,v.source,v.flags];',
+		'if(typeof Map!=="undefined"&&v instanceof Map){var me=[];',
+		'v.forEach(function(val,key){me.push([enc(key),enc(val)]);});',
+		'return["map",id,me];}',
+		'if(typeof Set!=="undefined"&&v instanceof Set){var se=[];',
+		'v.forEach(function(val){se.push(enc(val));});',
+		'return["set",id,se];}',
+		'if(ArrayBuffer.isView(v))return["typed",id,',
+		'v.constructor&&v.constructor.name,Array.prototype.slice.call(v)];',
+		'if(Array.isArray(v))return["array",id,v.map(enc)];',
+		'var entries=Object.keys(v).map(function(k){',
+		'return[k,enc(v[k])];});',
+		'return["object",id,entries];}',
+	].join('');
+	function decodeActual(enc, memo) {
+		memo = memo || new Map();
+		if (!Array.isArray(enc)) return undefined;
+		switch (enc[0]) {
+		case 'undef': return undefined;
+		case 'prim': return enc[1];
+		case 'nan': return NaN;
+		case 'inf': return enc[1] > 0 ? Infinity : -Infinity;
+		case 'bigint':
+			try { return BigInt(enc[1]); } catch (e) { return null; }
+		case 'other': return { __unencodableType: enc[1] };
+		case 'truncated': return { __truncated: true };
+		case 'circular': return memo.get(enc[1]);
+		case 'date': {
+			var d = new Date(enc[2]); memo.set(enc[1], d); return d;
+		}
+		case 'regexp': {
+			var r = new RegExp(enc[2], enc[3]); memo.set(enc[1], r);
+			return r;
+		}
+		case 'map': {
+			var m = new Map(); memo.set(enc[1], m);
+			(enc[2] || []).forEach(function (pair) {
+				m.set(decodeActual(pair[0], memo),
+					decodeActual(pair[1], memo));
+			});
+			return m;
+		}
+		case 'set': {
+			var st = new Set(); memo.set(enc[1], st);
+			(enc[2] || []).forEach(function (item) {
+				st.add(decodeActual(item, memo));
+			});
+			return st;
+		}
+		case 'typed': {
+			var Ctor = global[enc[2]];
+			var tv = typeof Ctor === 'function'
+				? Ctor.from(enc[3] || []) : (enc[3] || []).slice();
+			memo.set(enc[1], tv); return tv;
+		}
+		case 'array': {
+			var arr = []; memo.set(enc[1], arr);
+			(enc[2] || []).forEach(function (item) {
+				arr.push(decodeActual(item, memo));
+			});
+			return arr;
+		}
+		case 'object': {
+			var obj = {}; memo.set(enc[1], obj);
+			(enc[2] || []).forEach(function (pair) {
+				Object.defineProperty(obj, pair[0], {
+					value: decodeActual(pair[1], memo),
+					enumerable: true, writable: true, configurable: true,
+				});
+			});
+			return obj;
+		}
+		default: return undefined;
+		}
+	}
+	function cloneArg(v) {
+		/* Isolate test args from candidate mutation when the
+		 * value is encodable; functions/symbols pass through. */
+		try {
+			var state = { n: 0, id: 1 };
+			var encode = new Function('ENCODE',
+				'return ' + ENCODE_FN + ';');
+			var encFn;
+			encFn = encode(function (x, seen, depth, st) {
+				return encFn(x, seen, depth, st);
+			});
+			/* ENCODE_FN references ENCODE for recursion; bind it
+			 * to itself through a self-referential wrapper. */
+			var selfEnc = function (x, seen, depth, st) {
+				return encFn(x, seen, depth, st);
+			};
+			encFn = encode(selfEnc);
+			var encoded = encFn(v, new Map(), 0, state);
+			if (JSON.stringify(encoded).indexOf('"other"') !== -1) return v;
+			return decodeActual(encoded);
+		} catch (e) { return v; }
+	}
 
-	function testExpr(test) {
-		if (!test || typeof test !== 'object') return 'undefined';
-		if (typeof test.expr === 'string') return test.expr;
-		if (typeof test.call === 'string') {
-			if (/^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/.test(test.call.trim())) {
+	function testSpec(test) {
+		if (!test || typeof test !== 'object') {
+			return { expr: 'undefined', args: null };
+		}
+		if (typeof test.expr === 'string') {
+			return { expr: test.expr, args: null };
+		}
+		var call = typeof test.call === 'string' ? test.call
+			: typeof test.fn === 'string' ? test.fn : null;
+		if (call != null) {
+			if (/^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/
+					.test(call.trim())) {
 				var args = Array.isArray(test.args) ? test.args
 					: (Array.isArray(test.input) ? test.input : []);
-				return '(' + test.call.trim() + ')(' +
-					args.map(function (a) { return JSON.stringify(a); })
-						.join(',') + ')';
+				return { call: call.trim(), args: args };
 			}
-			return test.call;
+			return { expr: call, args: null };
 		}
-		if (typeof test.fn === 'string') {
-			return testExpr({ call: test.fn, args: test.args });
-		}
-		return 'undefined';
+		return { expr: 'undefined', args: null };
 	}
-	function harnessBody(code, tests) {
+	function testExpr(test) {
+		var spec = testSpec(test);
+		return spec.expr || (spec.call + '(...)');
+	}
+	var harnessCounter = 0;
+	function harnessToken() {
+		harnessCounter++;
+		return harnessCounter.toString(36) + Math.floor(
+			Math.random() * 0xffffffff).toString(36);
+	}
+	/* Candidate + test thunks share an inner scope whose
+	 * parameters shadow every harness name (expected values and
+	 * the comparator are not in that scope at all; comparison
+	 * happens host-side). Thunks are captured BEFORE candidate
+	 * code runs, so a top-level return cannot skip the tests,
+	 * and a returned thenable is awaited so async setup /
+	 * rejection always settles. Harness identifiers carry a
+	 * per-run random token the candidate cannot guess. */
+	function harnessBody(code, tests, token) {
 		var src = String(code || '');
-		/* Bare function/arrow expression: bind fn/solution/main. */
 		if (/^\s*(async\s*)?(\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.test(src) ||
 			/^\s*(async\s+)?function\s*\(/.test(src)) {
 			src = 'var fn = (' + src + '); var solution = fn; var main = fn;';
 		}
-		var thunks = tests.map(function (t) {
-			return 'function(){ return (' + testExpr(t) + '); }';
+		var T = '__h' + token + '_';
+		var thunks = tests.map(function (t, i) {
+			var spec = testSpec(t);
+			if (spec.call) {
+				return 'function(){ return (' + spec.call + ')(...(' +
+					T + 'args[' + i + '] || [])); }';
+			}
+			return 'function(){ return (' + spec.expr + '); }';
 		}).join(',');
-		return HARNESS_HELPERS +
-			'var module = { exports: {} }; var exports = module.exports;\n' +
+		var shadowParams = SHADOW_NAMES.concat([
+			'__expected', '__deepEqual', '__repr', '__results',
+			'__thunks', '__capture', 'constructor', 'Function',
+			'console', 'Promise', 'setTimeout', 'setInterval',
+			'clearTimeout', 'clearInterval', 'queueMicrotask',
+		]);
+		return '"use strict";\nreturn (async function(){\n' +
+			'var ' + T + 'thunks=null,' + T + 'load=null,' +
+			T + 'captured=false,' + T + 'asyncErrors=[];\n' +
+			'function ' + T + 'capture(list){if(!' + T + 'captured){' +
+			T + 'captured=true;' + T + 'thunks=' +
+			'Array.prototype.slice.call(list);}}\n' +
+			'var ' + T + 'encode=(function(){var ENCODE=' +
+			ENCODE_FN + ';return function(v){' +
+			'return ENCODE(v,new Map(),0,{n:0,id:1});};})();\n' +
+			'var ' + T + 'Promise=(function(){' +
+			'function Tracked(executor){' +
+			'var p=new Promise(executor);' +
+			'p.catch(function(e){' + T + 'asyncErrors.push(' +
+			'String((e&&e.message)||e));});return p;}' +
+			'Tracked.resolve=function(v){return Promise.resolve(v);};' +
+			'Tracked.reject=function(e){var p=Promise.reject(e);' +
+			'p.catch(function(err){' + T + 'asyncErrors.push(' +
+			'String((err&&err.message)||err));});return p;};' +
+			'Tracked.all=function(v){return Promise.all(v);};' +
+			'Tracked.race=function(v){return Promise.race(v);};' +
+			'Tracked.allSettled=function(v){return Promise.allSettled(v);};' +
+			'Tracked.any=function(v){return Promise.any(v);};' +
+			'Tracked.prototype=Promise.prototype;return Tracked;})();\n' +
+			'function ' + T + 'timer(fn,ms,repeat){' +
+			'var args=Array.prototype.slice.call(arguments,3);' +
+			'var wrapped=function(){try{return fn.apply(null,args);}' +
+			'catch(e){' + T + 'asyncErrors.push(' +
+			'String((e&&e.message)||e));}};' +
+			'return repeat&&typeof setInterval!=="undefined"?setInterval(wrapped,ms):setTimeout(wrapped,ms);}\n' +
+			'try{\n' +
+			'var ' + T + 'ret=(function(' + shadowParams.join(',') + '){\n' +
+			'var module={exports:{}};var exports=module.exports;\n' +
+			T + 'capture([' + thunks + ']);\n' +
 			src + '\n' +
-			';var __tests = [' + thunks + '];\n' +
-			'return (async function () {\n' +
-			'var __results = [];\n' +
-			'for (var __i = 0; __i < __tests.length; __i++) {\n' +
-			'try {\n' +
-			'var __actual = await __tests[__i]();\n' +
-			'__results.push({ pass: __deepEqual(__actual, __expected[__i]),' +
-			' actual: __repr(__actual),' +
-			' expected: __repr(__expected[__i]), error: null });\n' +
-			'} catch (__e) {\n' +
-			'__results.push({ pass: false, actual: null,' +
-			' expected: __repr(__expected[__i]),' +
-			' error: String((__e && __e.message) || __e) });\n' +
-			'}}\nreturn __results;\n})();';
+			'}).apply(' + T + 'thisArg,' + T + 'shadowVals);\n' +
+			'if(' + T + 'ret&&typeof ' + T + 'ret.then==="function"){' +
+			'await ' + T + 'ret;}\n' +
+			'}catch(e){' + T + 'load=e;}\n' +
+			'var ' + T + 'results=[];\n' +
+			'if(!' + T + 'thunks){' +
+			'for(var i=0;i<' + tests.length + ';i++)' +
+			T + 'results.push({actualEncoded:null,error:' +
+			'String((' + T + 'load&&' + T + 'load.message)||' +
+			T + 'load||"candidate failed to load")});\n' +
+			'}else{\n' +
+			'for(var i=0;i<' + T + 'thunks.length;i++){\n' +
+			'try{var actual=await ' + T + 'thunks[i]();' +
+			T + 'results.push({actualEncoded:' + T + 'encode(actual),' +
+			'error:null});}\n' +
+			'catch(e){' + T + 'results.push({actualEncoded:null,' +
+			'error:String((e&&e.message)||e)});}\n' +
+			'}}\n' +
+			'return {results:' + T + 'results,loadError:' + T + 'load?' +
+			'String((' + T + 'load.message)||' + T + 'load):null,' +
+			'asyncErrors:' + T + 'asyncErrors};\n' +
+			'})();';
 	}
 	function consoleStub(logs) {
 		function push(level) {
@@ -239,102 +526,287 @@
 				logs.push(level + ': ' + parts.join(' ').slice(0, 500));
 			};
 		}
-		return { log: push('log'), info: push('info'),
+		var stub = { log: push('log'), info: push('info'),
 			warn: push('warn'), error: push('error') };
+		try {
+			Object.defineProperty(stub, 'constructor', {
+				value: undefined, writable: false, configurable: false,
+			});
+			Object.freeze(stub);
+		} catch (e) {}
+		return stub;
 	}
-	function shadowValues() {
+	function blockedFn() {
 		function blocked() { throw new Error(NETWORK_ERROR); }
-		function BlockedCtor() { throw new Error(NETWORK_ERROR); }
-		return [blocked, BlockedCtor, BlockedCtor, blocked, BlockedCtor,
+		try {
+			Object.defineProperty(blocked, 'constructor', {
+				value: undefined, writable: false, configurable: false,
+			});
+			Object.freeze(blocked);
+		} catch (e) {}
+		return blocked;
+	}
+	function shadowValues(logs) {
+		var blocked = blockedFn();
+		var byName = {
+			fetch: blocked, XMLHttpRequest: blocked, WebSocket: blocked,
+			importScripts: blocked, Worker: blocked,
+			BroadcastChannel: blocked, EventSource: blocked,
+		};
+		var vals = SHADOW_NAMES.map(function (name) {
+			return Object.prototype.hasOwnProperty.call(byName, name)
+				? byName[name] : undefined;
+		});
+		/* Extra shadow params after SHADOW_NAMES, in harnessBody
+		 * order: __expected, __deepEqual, __repr, __results,
+		 * __thunks, __capture, constructor, Function, eval,
+		 * console, Promise, timers, queueMicrotask. Promise and
+		 * timers are filled in by the harness itself via token
+		 * variables, so placeholders here are replaced below. */
+		return vals.concat([
 			undefined, undefined, undefined, undefined, undefined,
-			undefined, undefined, undefined, undefined, undefined,
-			undefined];
+			undefined, undefined, blocked,
+			consoleStub(logs), null, null, null, null, null, null,
+		]);
+	}
+	/* The harness references token-named outer variables for
+	 * args / thisArg / shadowVals; wrap the body so those are
+	 * bound from the Function parameters without exposing
+	 * expected values. Promise/timer slots in shadowVals are
+	 * patched by generated code referencing the token vars. */
+	function harnessProgram(code, tests, token) {
+		var T = '__h' + token + '_';
+		var body = harnessBody(code, tests, token);
+		/* Patch Promise/timer shadow slots (last six entries of
+		 * the shadow list: Promise, setTimeout, setInterval,
+		 * clearTimeout, clearInterval, queueMicrotask) inside
+		 * the async runner where the tracked versions live. */
+		var base = SHADOW_NAMES.length + 9;
+		body = body.replace(
+			'var ' + T + 'ret=(function(',
+			T + 'shadowVals[' + base + ']=' + T + 'Promise;' +
+			T + 'shadowVals[' + (base + 1) + ']=function(fn,ms){' +
+			'return ' + T + 'timer.apply(null,[fn,ms,false]' +
+			'.concat(Array.prototype.slice.call(arguments,2)));};' +
+			T + 'shadowVals[' + (base + 2) + ']=function(fn,ms){' +
+			'return ' + T + 'timer.apply(null,[fn,ms,true]' +
+			'.concat(Array.prototype.slice.call(arguments,2)));};' +
+			T + 'shadowVals[' + (base + 3) + ']=clearTimeout;' +
+			T + 'shadowVals[' + (base + 4) + ']=typeof clearInterval' +
+			'!=="undefined"?clearInterval:clearTimeout;' +
+			T + 'shadowVals[' + (base + 5) + ']=function(fn){' +
+			'(typeof queueMicrotask!=="undefined"?queueMicrotask:' +
+			'function(f){Promise.resolve().then(f);})' +
+			'(function(){try{fn();}catch(e){' +
+			T + 'asyncErrors.push(String((e&&e.message)||e));}});};' +
+			'var ' + T + 'ret=(function(');
+		return body;
+	}
+	function finalizeRun(out, tests, sandbox, logs, timedOut, error) {
+		var raw = (out && out.results) || [];
+		var results = tests.map(function (t, i) {
+			var r = raw[i] || { actualEncoded: null,
+				error: error || 'no result' };
+			var actual = r.error ? null : decodeActual(r.actualEncoded);
+			var pass = !r.error && deepEqualHost(actual, t && t.expected);
+			return {
+				pass: pass,
+				actual: r.error ? null : reprValue(actual),
+				expected: reprValue(t && t.expected),
+				error: r.error || null,
+			};
+		});
+		var asyncErrors = (out && out.asyncErrors) || [];
+		var ok = !error && !timedOut && !asyncErrors.length &&
+			results.length === tests.length &&
+			results.every(function (r) { return r.pass; });
+		var firstErr = error || null;
+		results.forEach(function (r) {
+			if (!firstErr && r.error) firstErr = r.error;
+		});
+		if (!firstErr && asyncErrors.length) {
+			firstErr = 'unhandled async error: ' + asyncErrors[0];
+		}
+		var marker = sandboxMarker(sandbox);
+		return {
+			ok: ok, sandbox: sandbox,
+			sandboxVerified: marker.sandboxVerified,
+			sandboxSecurityBoundary: marker.sandboxSecurityBoundary,
+			sandboxWarning: marker.sandboxWarning,
+			results: results, logs: logs, timedOut: !!timedOut,
+			asyncErrors: asyncErrors,
+			error: ok ? null : (firstErr || 'test failure'),
+		};
 	}
 	function runFunctionFallback(code, tests, timeoutMs) {
+		timeoutMs = clampFinite(timeoutMs, 10, 10000, DEFAULT_TIMEOUT_MS);
 		var logs = [];
-		var expected = tests.map(function (t) { return t.expected; });
-		var body = harnessBody(code, tests);
+		var token = harnessToken();
+		var T = '__h' + token + '_';
+		var args = tests.map(function (t) {
+			var spec = testSpec(t);
+			return spec.args ? spec.args.map(cloneArg) : [];
+		});
 		var run;
+		var unhandled = [];
+		var onUnhandled = null;
 		try {
-			var fn = new Function(SHADOW_NAMES.concat(
-				['__expected', 'console']).join(','), body);
-			run = Promise.resolve(fn.apply(null,
-				shadowValues().concat([expected, consoleStub(logs)])));
+			if (typeof global.addEventListener === 'function') {
+				onUnhandled = function (ev) {
+					unhandled.push(String(
+						(ev && ev.reason && ev.reason.message) ||
+						(ev && ev.reason) || 'unhandled rejection'));
+					if (ev && ev.preventDefault) ev.preventDefault();
+				};
+				global.addEventListener('unhandledrejection', onUnhandled);
+			} else if (global.process &&
+				typeof global.process.on === 'function') {
+				onUnhandled = function (reason) {
+					unhandled.push(String(
+						(reason && reason.message) || reason));
+				};
+				global.process.on('unhandledRejection', onUnhandled);
+			}
+		} catch (e) { onUnhandled = null; }
+		function cleanup() {
+			try {
+				if (onUnhandled &&
+					typeof global.removeEventListener === 'function') {
+					global.removeEventListener(
+						'unhandledrejection', onUnhandled);
+				} else if (onUnhandled && global.process &&
+					global.process.removeListener) {
+					global.process.removeListener(
+						'unhandledRejection', onUnhandled);
+				}
+			} catch (e) {}
+		}
+		try {
+			var fn = new Function(
+				T + 'args,' + T + 'thisArg,' + T + 'shadowVals',
+				harnessProgram(code, tests, token));
+			var thisArg = Object.freeze(Object.create(null));
+			run = Promise.resolve(fn(args, thisArg, shadowValues(logs)));
 		} catch (e) {
-			return Promise.resolve({ ok: false, sandbox: 'function-fallback',
-				results: [], logs: logs, timedOut: false,
-				error: String((e && e.message) || e) });
+			cleanup();
+			return Promise.resolve(finalizeRun(null, tests,
+				'function-fallback', logs, false,
+				String((e && e.message) || e)));
 		}
 		return new Promise(function (resolve) {
 			var settled = false;
 			var timer = setTimeout(function () {
 				if (settled) return;
 				settled = true;
-				resolve({ ok: false, sandbox: 'function-fallback',
-					results: [], logs: logs, timedOut: true,
-					error: 'timeout after ' + timeoutMs + 'ms' });
+				cleanup();
+				resolve(finalizeRun(null, tests, 'function-fallback',
+					logs, true, 'timeout after ' + timeoutMs + 'ms'));
 			}, timeoutMs);
-			run.then(function (results) {
+			function done(out, error) {
 				if (settled) return;
-				settled = true;
-				clearTimeout(timer);
-				var ok = results.length === tests.length &&
-					results.every(function (r) { return r.pass; });
-				var firstErr = null;
-				results.forEach(function (r) {
-					if (!firstErr && r.error) firstErr = r.error;
+				/* One macrotask grace period so immediately
+				 * spawned unhandled rejections are recorded
+				 * before settling. */
+				setTimeout(function () {
+					if (settled) return;
+					settled = true;
+					clearTimeout(timer);
+					cleanup();
+					if (unhandled.length && out) {
+						out.asyncErrors = (out.asyncErrors || [])
+							.concat(unhandled);
+					} else if (unhandled.length && !error) {
+						error = 'unhandled async error: ' + unhandled[0];
+					}
+					resolve(finalizeRun(out, tests,
+						'function-fallback', logs, false, error));
+				}, 0);
+			}
+			run.then(function (out) { done(out, null); },
+				function (e) {
+					done(null, String((e && e.message) || e));
 				});
-				resolve({ ok: ok, sandbox: 'function-fallback',
-					results: results, logs: logs, timedOut: false,
-					error: ok ? null : (firstErr || 'test failure') });
-			}, function (e) {
-				if (settled) return;
-				settled = true;
-				clearTimeout(timer);
-				resolve({ ok: false, sandbox: 'function-fallback',
-					results: [], logs: logs, timedOut: false,
-					error: String((e && e.message) || e) });
-			});
 		});
 	}
-	var WORKER_BOOTSTRAP =
-		'var __blocked=function(){throw new Error(' +
-		JSON.stringify(NETWORK_ERROR) + ');};\n' +
-		'var __BlockedCtor=function(){throw new Error(' +
-		JSON.stringify(NETWORK_ERROR) + ');};\n' +
-		'try{self.fetch=__blocked;}catch(e){}\n' +
-		'try{self.XMLHttpRequest=__BlockedCtor;}catch(e){}\n' +
-		'try{self.WebSocket=__BlockedCtor;}catch(e){}\n' +
-		'try{self.importScripts=__blocked;}catch(e){}\n' +
-		'try{self.Worker=__BlockedCtor;}catch(e){}\n' +
-		'self.onmessage=function(ev){\n' +
-		'var d=ev.data||{};var logs=[];\n' +
+	var WORKER_BOOTSTRAP = [
+		'(function(){',
+		'var origPost=self.postMessage.bind(self);',
+		'var origAdd=self.addEventListener?self.addEventListener.bind(self):null;',
+		'var blocked=function(){throw new Error(' +
+			JSON.stringify(NETWORK_ERROR) + ');};',
+		'var BlockedCtor=function(){throw new Error(' +
+			JSON.stringify(NETWORK_ERROR) + ');};',
+		'function lock(obj,name,value){try{' +
+			'Object.defineProperty(obj,name,{value:value,' +
+			'writable:false,configurable:false});}' +
+			'catch(e){try{obj[name]=value;}catch(e2){}}}',
+		'var asyncErrors=[];',
+		'if(origAdd){origAdd("unhandledrejection",function(ev){' +
+			'asyncErrors.push(String((ev.reason&&ev.reason.message)||ev.reason));' +
+			'if(ev.preventDefault)ev.preventDefault();});}',
+		'lock(self,"fetch",blocked);',
+		'lock(self,"XMLHttpRequest",BlockedCtor);',
+		'lock(self,"WebSocket",BlockedCtor);',
+		'lock(self,"importScripts",blocked);',
+		'lock(self,"Worker",BlockedCtor);',
+		'lock(self,"indexedDB",undefined);',
+		'lock(self,"caches",undefined);',
+		'lock(self,"BroadcastChannel",BlockedCtor);',
+		'lock(self,"EventSource",BlockedCtor);',
+		'try{lock(self.navigator,"sendBeacon",blocked);}catch(e){}',
+		'lock(self,"postMessage",blocked);',
+		'lock(self,"addEventListener",blocked);',
+		'lock(self,"removeEventListener",blocked);',
+		'lock(self,"close",blocked);',
+		'var handler=function(ev){',
+		'var d=ev.data||{};var logs=[];var nonce=d.nonce;',
 		'var con={log:function(){if(logs.length<50)' +
-		'logs.push("log: "+Array.prototype.join.call(arguments," ").slice(0,500));},' +
-		'info:function(){},warn:function(){},error:function(){}};\n' +
-		'var names=' + JSON.stringify(SHADOW_NAMES) + ';\n' +
-		'var vals=[__blocked,__BlockedCtor,__BlockedCtor,__blocked,' +
-		'__BlockedCtor,undefined,undefined,undefined,undefined,' +
-		'undefined,undefined,undefined,undefined,undefined,undefined,' +
-		'undefined];\n' +
-		'Promise.resolve().then(function(){\n' +
-		'var fn=new Function(names.concat(["__expected","console"])' +
-		'.join(","),d.body);\n' +
-		'return fn.apply(null,vals.concat([d.expected,con]));\n' +
-		'}).then(function(results){\n' +
-		'self.postMessage({results:results,logs:logs,error:null});\n' +
-		'},function(e){\n' +
-		'self.postMessage({results:[],logs:logs,' +
-		'error:String((e&&e.message)||e)});\n' +
-		'});};';
+			'logs.push("log: "+Array.prototype.join.call(arguments," ")' +
+			'.slice(0,500));},info:function(){},warn:function(){},' +
+			'error:function(){}};',
+		'try{Object.defineProperty(con,"constructor",' +
+			'{value:undefined,writable:false,configurable:false});' +
+			'Object.freeze(con);}catch(e){}',
+		'var names=' + JSON.stringify(SHADOW_NAMES) + ';',
+		'var byName={fetch:blocked,XMLHttpRequest:BlockedCtor,' +
+			'WebSocket:BlockedCtor,importScripts:blocked,' +
+			'Worker:BlockedCtor,BroadcastChannel:BlockedCtor,' +
+			'EventSource:BlockedCtor};',
+		'var vals=names.map(function(n){return ' +
+			'Object.prototype.hasOwnProperty.call(byName,n)?byName[n]:undefined;});',
+		'vals=vals.concat([undefined,undefined,undefined,undefined,' +
+			'undefined,undefined,undefined,blocked,con,' +
+			'null,null,null,null,null,null]);',
+		'Promise.resolve().then(function(){',
+		'var fn=new Function(d.paramNames.join(","),d.body);',
+		'var thisArg=Object.freeze(Object.create(null));',
+		'return fn(d.args,thisArg,vals);',
+		'}).then(function(out){',
+		'out=out||{};out.asyncErrors=(out.asyncErrors||[]).concat(asyncErrors);',
+		'origPost({nonce:nonce,out:out,logs:logs,error:null});',
+		'},function(e){',
+		'origPost({nonce:nonce,out:null,logs:logs,' +
+			'error:String((e&&e.message)||e)});',
+		'});};',
+		/* Register via captured addEventListener BEFORE locking:
+		 * defining onmessage as a data property shadows the IDL
+		 * event handler and message dispatch never calls it
+		 * (real-browser bug, 2026-12-26). Then lock onmessage
+		 * itself so candidate code cannot replace the handler. */
+		'if(origAdd){origAdd("message",handler);}',
+		'lock(self,"onmessage",blocked);',
+		'})();',
+	].join('\n');
 	function workerAvailable() {
 		return typeof Worker !== 'undefined' &&
 			typeof Blob !== 'undefined' &&
 			typeof URL !== 'undefined' && !!URL.createObjectURL;
 	}
 	function runWorker(code, tests, timeoutMs) {
+		timeoutMs = clampFinite(timeoutMs, 10, 10000, DEFAULT_TIMEOUT_MS);
 		return new Promise(function (resolve) {
 			var url = null, worker = null, settled = false;
+			var nonce = harnessToken() + harnessToken();
 			function finish(out) {
 				if (settled) return;
 				settled = true;
@@ -344,63 +816,80 @@
 				resolve(out);
 			}
 			var timer = setTimeout(function () {
-				finish({ ok: false, sandbox: 'worker', results: [],
-					logs: [], timedOut: true,
-					error: 'timeout after ' + timeoutMs + 'ms' });
+				finish(finalizeRun(null, tests, 'worker', [], true,
+					'timeout after ' + timeoutMs + 'ms'));
 			}, timeoutMs);
 			try {
 				url = URL.createObjectURL(new Blob([WORKER_BOOTSTRAP],
 					{ type: 'text/javascript' }));
 				worker = new Worker(url);
 			} catch (e) {
-				finish({ ok: false, sandbox: 'worker', results: [],
-					logs: [], timedOut: false, workerLoadError: true,
-					error: String((e && e.message) || e) });
+				var loadErr = finalizeRun(null, tests, 'worker', [],
+					false, String((e && e.message) || e));
+				loadErr.workerLoadError = true;
+				finish(loadErr);
 				return;
 			}
 			worker.onmessage = function (ev) {
 				var d = ev.data || {};
-				var results = d.results || [];
-				var ok = !d.error && results.length === tests.length &&
-					results.every(function (r) { return r.pass; });
-				var firstErr = d.error || null;
-				results.forEach(function (r) {
-					if (!firstErr && r.error) firstErr = r.error;
-				});
-				finish({ ok: ok, sandbox: 'worker', results: results,
-					logs: d.logs || [], timedOut: false,
-					error: ok ? null : (firstErr || 'test failure') });
+				/* Authenticate: forged postMessage from candidate
+				 * code cannot know the per-run nonce (and
+				 * postMessage itself is locked in the worker). */
+				if (d.nonce !== nonce) return;
+				finish(finalizeRun(d.out, tests, 'worker',
+					d.logs || [], false, d.error || null));
 			};
 			worker.onerror = function (ev) {
-				/* Bootstrap catches candidate errors itself, so an
-				 * error event means the worker failed to load
-				 * (CSP etc.) — caller may fall back, labeled. */
-				finish({ ok: false, sandbox: 'worker', results: [],
-					logs: [], timedOut: false, workerLoadError: true,
-					error: String((ev && ev.message) || 'worker error') });
+				var err = finalizeRun(null, tests, 'worker', [], false,
+					String((ev && ev.message) || 'worker error'));
+				err.workerLoadError = true;
+				finish(err);
 			};
 			try {
+				var token = harnessToken();
+				var T = '__h' + token + '_';
+				var args = tests.map(function (t) {
+					var spec = testSpec(t);
+					return spec.args ? spec.args.map(cloneArg) : [];
+				});
 				worker.postMessage({
-					body: harnessBody(code, tests),
-					expected: tests.map(function (t) { return t.expected; }),
+					nonce: nonce,
+					paramNames: [T + 'args', T + 'thisArg',
+						T + 'shadowVals'],
+					body: harnessProgram(code, tests, token),
+					args: args,
 				});
 			} catch (e) {
-				finish({ ok: false, sandbox: 'worker', results: [],
-					logs: [], timedOut: false, workerLoadError: true,
-					error: String((e && e.message) || e) });
+				var postErr = finalizeRun(null, tests, 'worker', [],
+					false, String((e && e.message) || e));
+				postErr.workerLoadError = true;
+				finish(postErr);
 			}
 		});
 	}
 	function runSandbox(code, tests, timeoutMs, sandboxPref) {
-		var pref = sandboxPref || 'auto';
+		var pref = sandboxPref == null ? 'auto' : sandboxPref;
+		if (pref !== 'auto' && pref !== 'worker' &&
+			pref !== 'function-fallback') {
+			var marker = sandboxMarker('none');
+			return Promise.resolve({
+				ok: false, sandbox: 'none',
+				sandboxVerified: false,
+				sandboxSecurityBoundary: false,
+				sandboxWarning: 'invalid sandbox preference: ' +
+					String(pref),
+				results: [], logs: [], timedOut: false,
+				error: 'invalid sandbox preference: ' + String(pref),
+			});
+		}
+		timeoutMs = clampFinite(timeoutMs, 10, 10000, DEFAULT_TIMEOUT_MS);
 		if (pref === 'function-fallback' ||
 			(pref === 'auto' && !workerAvailable())) {
 			return runFunctionFallback(code, tests, timeoutMs);
 		}
 		if (pref === 'worker' && !workerAvailable()) {
-			return Promise.resolve({ ok: false, sandbox: 'worker',
-				results: [], logs: [], timedOut: false,
-				error: 'Worker unavailable in this environment' });
+			return Promise.resolve(finalizeRun(null, tests, 'worker',
+				[], false, 'Worker unavailable in this environment'));
 		}
 		return runWorker(code, tests, timeoutMs).then(function (out) {
 			if (out.workerLoadError && pref === 'auto') {
@@ -447,21 +936,39 @@
 		}
 		return out.join('');
 	}
-	function generateMutations(code) {
+	/* Materialization cap: total candidate bytes bounded by
+	 * code size, so a 32 KiB operator-dense file cannot expand
+	 * into gigabytes of mutated copies. Seen-set stores hashes,
+	 * not full candidate strings. */
+	function mutationCap(code, limit) {
+		var byBytes = Math.floor(4194304 / Math.max(1, code.length + 64));
+		var cap = Math.max(16, Math.min(1024, byBytes));
+		if (isFinite(limit)) {
+			cap = Math.min(cap, Math.max(0, Math.floor(limit)));
+		}
+		return cap;
+	}
+	function generateMutations(code, limit) {
+		code = String(code == null ? '' : code);
+		var cap = mutationCap(code, limit);
 		var masked = maskCode(code);
-		var candidates = [], seen = {};
-		seen[code] = true;
+		var candidates = [], seen = new Set();
+		seen.add(fnvHex(code) + ':' + code.length);
 		function add(mutated, repair) {
-			if (!mutated || seen[mutated]) return;
-			seen[mutated] = true;
+			if (!mutated || candidates.length >= cap) return;
+			var key = fnvHex(mutated) + ':' + mutated.length;
+			if (seen.has(key)) return;
+			seen.add(key);
 			candidates.push({ code: mutated, repair: repair });
 		}
+		function full() { return candidates.length >= cap; }
 		function replaceAt(idx, len, text) {
 			return code.slice(0, idx) + text + code.slice(idx + len);
 		}
 		/* 1. Missing return: bare expression statement lines. */
 		var lines = code.split('\n'), offset = 0;
 		lines.forEach(function (line) {
+			if (full()) return;
 			var m = line.match(/^(\s*)([A-Za-z_$][\w$.]*(?:\s*\([^)]*\))?(?:\s*[-+*/%]\s*[\w$.]+(?:\s*\([^)]*\))?)+)\s*;?\s*$/);
 			if (m && !/\breturn\b/.test(line) && line.indexOf('=') === -1) {
 				var indentLen = m[1].length;
@@ -473,7 +980,7 @@
 		});
 		/* One-line body: function f(a,b){ a + b; } */
 		var reBare = /\{\s*([A-Za-z_$][\w$.]*(?:\s*\([^)]*\))?(?:\s*[-+*/%]\s*[\w$.]+(?:\s*\([^)]*\))?)+)\s*;?\s*\}/g, mB;
-		while ((mB = reBare.exec(masked)) !== null) {
+		while (!full() && (mB = reBare.exec(masked)) !== null) {
 			var exprStart = mB.index + mB[0].indexOf(mB[1]);
 			add(replaceAt(exprStart, 0, 'return '),
 				'add missing return before "' +
@@ -482,7 +989,7 @@
 		/* 2. Arithmetic operator swaps. */
 		var arith = ['+', '-', '*', '/', '%'];
 		var reArith = /[-+*/%]/g, mA;
-		while ((mA = reArith.exec(masked)) !== null) {
+		while (!full() && (mA = reArith.exec(masked)) !== null) {
 			var idx = mA.index, op = mA[0];
 			var before = masked[idx - 1] || '', after = masked[idx + 1] || '';
 			if (before === op || after === op || after === '=' ||
@@ -495,7 +1002,7 @@
 				continue;
 			}
 			arith.forEach(function (alt) {
-				if (alt === op) return;
+				if (alt === op || full()) return;
 				add(replaceAt(idx, 1, alt),
 					"operator '" + op + "' -> '" + alt +
 					"' at offset " + idx);
@@ -509,7 +1016,7 @@
 			'!=': ['==', '!=='], '!==': ['===', '!='],
 		};
 		var reCmp = /===|!==|==|!=|<=|>=|<|>/g, mC;
-		while ((mC = reCmp.exec(masked)) !== null) {
+		while (!full() && (mC = reCmp.exec(masked)) !== null) {
 			/* Skip => arrows and << >> shifts. */
 			if (masked[mC.index + 1] === '>' && mC[0] === '=') continue;
 			if ((mC[0] === '<' && masked[mC.index + 1] === '<') ||
@@ -524,7 +1031,7 @@
 		}
 		/* 4. Logical flips. */
 		var reLog = /&&|\|\|/g, mL;
-		while ((mL = reLog.exec(masked)) !== null) {
+		while (!full() && (mL = reLog.exec(masked)) !== null) {
 			var altLog = mL[0] === '&&' ? '||' : '&&';
 			add(replaceAt(mL.index, 2, altLog),
 				"logical '" + mL[0] + "' -> '" + altLog +
@@ -532,7 +1039,7 @@
 		}
 		/* 5. Off-by-one numeric literals. */
 		var reNum = /\b\d+(?:\.\d+)?\b/g, mN;
-		while ((mN = reNum.exec(masked)) !== null) {
+		while (!full() && (mN = reNum.exec(masked)) !== null) {
 			(function (idx, text) {
 				var val = parseFloat(text);
 				var isInt = text.indexOf('.') === -1;
@@ -599,15 +1106,27 @@
 		var started = nowMs();
 		var code = String(opts.code == null ? '' : opts.code);
 		var tests = Array.isArray(opts.tests) ? opts.tests : [];
-		var timeoutMs = clamp(
-			typeof opts.timeoutMs === 'number' ? opts.timeoutMs
-				: DEFAULT_TIMEOUT_MS, 10, 10000);
-		var maxRepairs = clamp(
-			typeof opts.maxRepairs === 'number' ? opts.maxRepairs
-				: DEFAULT_MAX_REPAIRS, 0, MAX_REPAIRS_CAP);
+		var timeoutMs = clampFinite(opts.timeoutMs, 10, 10000,
+			DEFAULT_TIMEOUT_MS);
+		var maxRepairs = Math.floor(clampFinite(opts.maxRepairs, 0,
+			MAX_REPAIRS_CAP, DEFAULT_MAX_REPAIRS));
 		function finish(fields) {
 			fields.durationMs = nowMs() - started;
 			fields.label = fields.verified ? 'verified' : 'unverified';
+			var marker = sandboxMarker(fields.sandbox || 'none');
+			fields.sandboxVerified = marker.sandboxVerified;
+			fields.sandboxSecurityBoundary =
+				marker.sandboxSecurityBoundary;
+			if (fields.sandboxWarning == null) {
+				fields.sandboxWarning = marker.sandboxWarning;
+			}
+			/* Label contract kept ('verified'), but a fallback
+			 * verification carries the explicit unverified-
+			 * sandbox marker alongside it. */
+			fields.verificationLabel = fields.verified
+				? (fields.sandbox === 'function-fallback'
+					? 'verified (unverified-sandbox)' : 'verified')
+				: 'unverified';
 			return fields;
 		}
 		if (byteLength(code) > CODE_SIZE_CAP) {
@@ -625,6 +1144,13 @@
 		}
 		if (tests.length > TEST_COUNT_CAP) tests = tests.slice(0, TEST_COUNT_CAP);
 		for (var ti = 0; ti < tests.length; ti++) {
+			var spec0 = testSpec(tests[ti]);
+			if (spec0.args && spec0.args.length > 100) {
+				return Promise.resolve(finish({ verified: false,
+					code: code, repairs: [], attempts: 0,
+					sandbox: 'none', results: [], logs: [],
+					error: 'test argument count exceeds cap' }));
+			}
 			if (testExpr(tests[ti]).length > TEST_EXPR_CAP) {
 				return Promise.resolve(finish({ verified: false,
 					code: code, repairs: [], attempts: 0,
@@ -633,18 +1159,20 @@
 			}
 		}
 		var attempts = 0;
-		var tried = {};
-		tried[code] = true;
+		var tried = new Set();
+		tried.add(fnvHex(code) + ':' + code.length);
 		function attempt(candidateCode) {
 			attempts++;
-			tried[candidateCode] = true;
+			tried.add(fnvHex(candidateCode) + ':' + candidateCode.length);
 			return runSandbox(candidateCode, tests, timeoutMs,
 				opts.sandbox);
 		}
 		function success(candidateCode, repairs, run) {
 			var out = finish({ verified: true, code: candidateCode,
 				repairs: repairs, attempts: attempts,
-				sandbox: run.sandbox, results: run.results,
+				sandbox: run.sandbox,
+				sandboxWarning: run.sandboxWarning || null,
+				results: run.results,
 				logs: run.logs, error: null });
 			if (opts.brain) {
 				out.trained = trainVerified(opts.brain,
@@ -663,14 +1191,20 @@
 				 * one repair per candidate, until the repair
 				 * budget is spent. */
 				var frontier = [];
+				var frontierCap = Math.max(0, maxRepairs - repairsTried);
 				best.slice(0, 3).forEach(function (parent) {
-					generateMutations(parent.code).forEach(function (mut) {
-						if (!tried[mut.code]) {
-							frontier.push({ code: mut.code,
-								repairs: parent.repairs.concat(
-									[mut.repair]) });
-						}
-					});
+					if (frontier.length >= frontierCap) return;
+					generateMutations(parent.code,
+						frontierCap - frontier.length)
+						.forEach(function (mut) {
+							if (frontier.length >= frontierCap) return;
+							if (!tried.has(fnvHex(mut.code) + ':' +
+									mut.code.length)) {
+								frontier.push({ code: mut.code,
+									repairs: parent.repairs.concat(
+										[mut.repair]) });
+							}
+						});
 				});
 				if (!frontier.length || repairsTried >= maxRepairs) {
 					return Promise.resolve(null);
@@ -715,10 +1249,18 @@
 				return finish({ verified: false, code: code,
 					repairs: [], attempts: attempts,
 					sandbox: lastRun.sandbox,
+					sandboxWarning: lastRun.sandboxWarning || null,
 					results: first.results, logs: first.logs,
 					timedOut: !!first.timedOut,
 					error: first.error || 'tests failed' });
 			});
+		}).catch(function (e) {
+			/* Always settle: any unexpected verifier failure is
+			 * an unverified result, never a hang or rejection. */
+			return finish({ verified: false, code: code, repairs: [],
+				attempts: attempts, sandbox: 'none', results: [],
+				logs: [], timedOut: false,
+				error: String((e && e.message) || e) });
 		});
 	}
 	var CodeVerifier = {
@@ -858,25 +1400,36 @@
 		opts = opts || {};
 		this.kb = kb || null;
 		this.brain = opts.brain || (kb && kb.brain) || null;
-		this.maxHops = clamp(opts.maxHops || 3, 1, 6);
-		this.perHop = clamp(opts.perHop || 5, 1, 20);
-		this.threshold = typeof opts.threshold === 'number'
-			? opts.threshold : 0.12;
+		this.maxHops = Math.floor(clampFinite(opts.maxHops, 1, 6, 3));
+		this.perHop = Math.floor(clampFinite(opts.perHop, 1, 20, 5));
+		this.threshold = isFinite(opts.threshold)
+			? clamp(opts.threshold, 0, 1) : 0.12;
 		this.now = opts.now || null;
-		this._bundleCache = new Map();
-		this._bridgeCache = new Map();
+		/* WeakMap keyed by chunk identity + exact title/text:
+		 * a replaced or mutated chunk at the same index can
+		 * never serve a stale bundle/bridge embedding. */
+		this._bundleCache = new WeakMap();
+		this._bridgeCache = new WeakMap();
+		this._bundleCacheCount = 0;
+		this._bridgeCacheCount = 0;
 		this.reasoningBridgeUsed = false;
 	}
 	MultiHopRetriever.prototype._chunks = function () {
 		return (this.kb && this.kb.chunks) || [];
 	};
 	MultiHopRetriever.prototype._chunkBundle = function (index, chunk) {
-		var hit = this._bundleCache.get(index);
-		if (hit) return hit;
-		var v = bundle((chunk.title || '') + ' ' + (chunk.text || ''));
-		if (this._bundleCache.size < BUNDLE_CACHE_CAP) {
-			this._bundleCache.set(index, v);
+		var title = chunk.title || '', text = chunk.text || '';
+		var hit = this._bundleCache.get(chunk);
+		if (hit && hit.title === title && hit.text === text) return hit.v;
+		var v = bundle(title + ' ' + text);
+		if (this._bundleCacheCount >= BUNDLE_CACHE_CAP) {
+			/* Evict wholesale (WeakMap has no iteration); the
+			 * cap is a hard bound, not a stop-caching cliff. */
+			this._bundleCache = new WeakMap();
+			this._bundleCacheCount = 0;
 		}
+		if (!hit) this._bundleCacheCount++;
+		this._bundleCache.set(chunk, { title: title, text: text, v: v });
 		return v;
 	};
 	MultiHopRetriever.prototype._bridgeEmbed = function (text) {
@@ -899,7 +1452,7 @@
 	MultiHopRetriever.prototype.hybridSearch = function (query, limit,
 		exclude) {
 		var chunks = this._chunks();
-		limit = limit || this.perHop;
+		limit = Math.floor(clampFinite(limit, 1, 100, this.perHop));
 		exclude = exclude || new Set();
 		var bmMap = {}, maxBm = 0;
 		if (this.kb && this.kb.bm25 && this.kb.bm25.search) {
@@ -945,14 +1498,21 @@
 		if (qBridge) {
 			this.reasoningBridgeUsed = true;
 			scored.slice(0, 25).forEach(function (hit) {
-				var key = hit.index;
-				var emb = self._bridgeCache.get(key);
+				var title = hit.chunk.title || '';
+				var text = hit.chunk.text || '';
+				var cached = self._bridgeCache.get(hit.chunk);
+				var emb = cached && cached.title === title &&
+					cached.text === text ? cached.v : null;
 				if (!emb) {
-					emb = self._bridgeEmbed(
-						(hit.chunk.title || '') + ' ' +
-						(hit.chunk.text || ''));
-					if (emb && self._bridgeCache.size < BRIDGE_CACHE_CAP) {
-						self._bridgeCache.set(key, emb);
+					emb = self._bridgeEmbed(title + ' ' + text);
+					if (emb) {
+						if (self._bridgeCacheCount >= BRIDGE_CACHE_CAP) {
+							self._bridgeCache = new WeakMap();
+							self._bridgeCacheCount = 0;
+						}
+						if (!cached) self._bridgeCacheCount++;
+						self._bridgeCache.set(hit.chunk,
+							{ title: title, text: text, v: emb });
 					}
 				}
 				if (emb) {
@@ -977,8 +1537,10 @@
 	 */
 	MultiHopRetriever.prototype.retrieve = function (question, opts) {
 		opts = opts || {};
+		/* Per-call flag: never sticky from an earlier retrieve. */
+		this.reasoningBridgeUsed = false;
 		var decomposition = decomposeQuery(question);
-		var maxHops = clamp(opts.maxHops || this.maxHops, 1, 6);
+		var maxHops = Math.floor(clampFinite(opts.maxHops, 1, 6, this.maxHops));
 		if (!decomposition.multiHopCue && !opts.forceMultiHop) {
 			maxHops = 1;
 		}
@@ -1126,8 +1688,8 @@
 			durationMs: nowMs() - started };
 	};
 	MultiHopRetriever.prototype.residentBytes = function () {
-		return this._bundleCache.size * 32 * 4 +
-			this._bridgeCache.size * 768 * 4 + 4096;
+		return this._bundleCacheCount * 32 * 4 +
+			this._bridgeCacheCount * 768 * 4 + 4096;
 	};
 
 	/* ================================= 6. skill library / synthesis */
@@ -1249,13 +1811,50 @@
 		try { return new RegExp(escaped, 'i'); }
 		catch (e) { return null; }
 	}
+	function crc32Utf8(text) {
+		var c = 0xffffffff;
+		var bytes = typeof TextEncoder !== 'undefined'
+			? new TextEncoder().encode(String(text))
+			: null;
+		if (!bytes) {
+			var bin = unescape(encodeURIComponent(String(text)));
+			bytes = new Uint8Array(bin.length);
+			for (var b = 0; b < bin.length; b++) bytes[b] = bin.charCodeAt(b);
+		}
+		for (var i = 0; i < bytes.length; i++) {
+			c ^= bytes[i];
+			for (var k = 0; k < 8; k++) {
+				c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+			}
+		}
+		return (c ^ 0xffffffff) >>> 0;
+	}
+	var skillStoreLastSavedAt = 0;
+	function skillEnvelope(text) {
+		var savedAt = Math.max(Date.now(), skillStoreLastSavedAt + 1);
+		skillStoreLastSavedAt = savedAt;
+		return JSON.stringify({ magic: 'STANPRESS-SKILLS-STORE-1',
+			savedAt: savedAt, body: String(text) });
+	}
+	function skillUnwrap(text) {
+		if (typeof text !== 'string' || !text) return null;
+		try {
+			var outer = JSON.parse(text);
+			if (outer && outer.magic === 'STANPRESS-SKILLS-STORE-1') {
+				if (typeof outer.body !== 'string' ||
+					!isFinite(outer.savedAt)) return null;
+				return { body: outer.body, savedAt: Number(outer.savedAt) };
+			}
+		} catch (e) {}
+		return { body: text, savedAt: 0 };
+	}
 	function SkillLibrary(opts) {
 		opts = opts || {};
 		this.storageKey = opts.storageKey || 'stanpress-ai-skills';
-		this.maxSkills = clamp(opts.maxSkills || SKILL_MAX_DEFAULT,
-			1, 4096);
-		this.maxBytes = clamp(opts.maxBytes || SKILL_BYTES_DEFAULT,
-			1024, 4194304);
+		this.maxSkills = Math.floor(clampFinite(opts.maxSkills, 1, 4096,
+			SKILL_MAX_DEFAULT));
+		this.maxBytes = Math.floor(clampFinite(opts.maxBytes, 1024,
+			4194304, SKILL_BYTES_DEFAULT));
 		this.storage = opts.storage || null; /* injectable for tests */
 		this.skills = new Map();
 		this._now = opts.now || function () { return Date.now(); };
@@ -1282,9 +1881,9 @@
 	 */
 	SkillLibrary.prototype.learnFromTrace = function (trace) {
 		trace = trace || {};
-		var problem = String(trace.problem || '');
+		var problem = String(trace.problem || '').slice(0, 32768);
 		var solution = trace.solution == null ? ''
-			: String(trace.solution);
+			: String(trace.solution).slice(0, 32768);
 		var kind = trace.kind || 'macro';
 		var numbers = extractNumbers(problem);
 		var entities = extractEntities(problem);
@@ -1347,7 +1946,16 @@
 			updatedAt: now,
 		};
 		this.skills.set(id, skill);
-		this._enforceCaps();
+		this._enforceCaps(id);
+		var report = this.sizeReport();
+		try {
+			Object.defineProperty(skill, 'oversize', {
+				value: !report.withinCaps, enumerable: false,
+			});
+			Object.defineProperty(skill, 'stored', {
+				value: this.skills.has(id), enumerable: false,
+			});
+		} catch (e) {}
 		return this._attachRecord(skill);
 	};
 	SkillLibrary.prototype.extractBindings = function (skill, problem) {
@@ -1397,7 +2005,7 @@
 				similarity: sim });
 		});
 		out.sort(function (a, b) { return b.score - a.score; });
-		return out.slice(0, limit || 5);
+		return out.slice(0, Math.floor(clampFinite(limit, 0, 1000, 5)));
 	};
 	/**
 	 * apply(skillOrRetrieveResult, problem, opts) executes the
@@ -1418,6 +2026,23 @@
 			return { ok: false, text: '', value: null, bindings: null,
 				skillId: null, trace: [], error: 'no skill' };
 		}
+		var depth = isFinite(opts._depth) ? opts._depth : 0;
+		var visited = opts._visited || new Set();
+		if (depth > 10 || (skill.id && visited.has(skill.id))) {
+			return { ok: false, text: '', value: null, bindings: null,
+				skillId: skill.id || null, trace: [],
+				error: 'compose recursion guard: cycle or depth exceeded' };
+		}
+		if (skill.id) visited.add(skill.id);
+		if (!skill.stats || typeof skill.stats !== 'object') {
+			skill.stats = { uses: 0, successes: 0, failures: 0,
+				createdAt: this._now(), lastUsedAt: null };
+		}
+		['uses', 'successes', 'failures'].forEach(function (k) {
+			if (!isFinite(skill.stats[k]) || skill.stats[k] < 0) {
+				skill.stats[k] = 0;
+			}
+		});
 		var bindings = (skillOrResult && skillOrResult.bindings) ||
 			this.extractBindings(skill, problem) || {};
 		var env = Object.assign({}, bindings);
@@ -1459,7 +2084,8 @@
 						break;
 					}
 					var subOut = this.apply(sub, problem,
-						{ _nested: true });
+						{ _nested: true, _depth: depth + 1,
+							_visited: visited });
 					trace.push({ op: 'compose', skillId: ids[j],
 						ok: subOut.ok, text: subOut.text });
 					if (!subOut.ok) {
@@ -1498,7 +2124,9 @@
 	SkillLibrary.prototype.compose = function (skills, name) {
 		var list = (skills || []).map(function (s) {
 			return s && s.skill ? s.skill : s;
-		}).filter(Boolean);
+		}).filter(function (s) {
+			return s && s.id && Array.isArray(s.steps);
+		}).slice(0, 32);
 		if (!list.length) return null;
 		var self = this;
 		list.forEach(function (s) {
@@ -1507,7 +2135,9 @@
 		var steps = [];
 		list.forEach(function (s) {
 			s.steps.forEach(function (step) {
-				steps.push(JSON.parse(JSON.stringify(step)));
+				if (steps.length < 200) {
+					steps.push(JSON.parse(JSON.stringify(step)));
+				}
 			});
 		});
 		/* Drop all but the last template step when a later calc
@@ -1523,20 +2153,34 @@
 			kind: 'composed',
 			pattern: list[0].pattern,
 			steps: steps,
-			examples: list[0].examples.slice(),
+			examples: (list[0].examples || []).slice(0, 8),
 			stats: { uses: 0, successes: 0, failures: 0,
 				createdAt: now, lastUsedAt: null },
-			bundle: list[0].bundle.slice(),
+			bundle: (list[0].bundle || []).slice(),
 			createdAt: now,
 			updatedAt: now,
 		};
 		this.skills.set(skill.id, skill);
-		this._enforceCaps();
+		this._enforceCaps(skill.id);
+		try {
+			Object.defineProperty(skill, 'oversize', {
+				value: !this.sizeReport().withinCaps, enumerable: false,
+			});
+			Object.defineProperty(skill, 'stored', {
+				value: this.skills.has(skill.id), enumerable: false,
+			});
+		} catch (e) {}
 		return this._attachRecord(skill);
 	};
 	SkillLibrary.prototype.record = function (skillId, success) {
 		var skill = this.skills.get(skillId);
 		if (!skill) return false;
+		if (!skill.stats) skill.stats = { uses: 0, successes: 0, failures: 0 };
+		['uses', 'successes', 'failures'].forEach(function (k) {
+			if (!isFinite(skill.stats[k]) || skill.stats[k] < 0) {
+				skill.stats[k] = 0;
+			}
+		});
 		if (success) skill.stats.successes++;
 		else skill.stats.failures++;
 		skill.stats.lastUsedAt = this._now();
@@ -1548,23 +2192,102 @@
 		this.skills.forEach(function (skill) {
 			skills.push(JSON.parse(JSON.stringify(skill)));
 		});
-		return JSON.stringify({ magic: 'STANPRESS-SKILLS-1',
-			version: 1, skills: skills });
+		var payload = { magic: 'STANPRESS-SKILLS-1',
+			version: 1, skills: skills };
+		payload.crc = crc32Utf8(JSON.stringify(payload));
+		return JSON.stringify(payload);
 	};
+	function validSkill(skill) {
+		if (!skill || typeof skill !== 'object' || Array.isArray(skill)) {
+			return false;
+		}
+		if (typeof skill.id !== 'string' || !skill.id ||
+			skill.id.length > 256) return false;
+		if (typeof skill.pattern !== 'string' ||
+			skill.pattern.length > 32768) return false;
+		if (skill.name != null && (typeof skill.name !== 'string' ||
+			skill.name.length > 1024)) return false;
+		if (skill.kind != null && (typeof skill.kind !== 'string' ||
+			skill.kind.length > 128)) return false;
+		if (!Array.isArray(skill.steps) || !skill.steps.length ||
+			skill.steps.length > 200) return false;
+		for (var i = 0; i < skill.steps.length; i++) {
+			var step = skill.steps[i];
+			if (!step || typeof step !== 'object' ||
+				Array.isArray(step)) return false;
+			if (step.op === 'calc') {
+				if (typeof step.template !== 'string' ||
+					step.template.length > 8192) return false;
+				if (step.as != null && typeof step.as !== 'string') {
+					return false;
+				}
+			} else if (step.op === 'template') {
+				if (typeof step.text !== 'string' ||
+					step.text.length > 32768) return false;
+			} else if (step.op === 'compose') {
+				if (!Array.isArray(step.skillIds) ||
+					step.skillIds.length > 100 ||
+					!step.skillIds.every(function (id) {
+						return typeof id === 'string' && id.length <= 256;
+					})) return false;
+			} else return false;
+		}
+		if (skill.examples != null &&
+			(!Array.isArray(skill.examples) ||
+				skill.examples.length > 100 ||
+				!skill.examples.every(function (e) {
+					return typeof e === 'string' && e.length <= 32768;
+				}))) return false;
+		if (skill.bundle != null &&
+			(!Array.isArray(skill.bundle) || skill.bundle.length > 4096 ||
+				!skill.bundle.every(function (v) {
+					return isFinite(v);
+				}))) return false;
+		if (skill.stats != null) {
+			if (typeof skill.stats !== 'object' ||
+				Array.isArray(skill.stats)) return false;
+			var statKeys = ['uses', 'successes', 'failures'];
+			for (var k = 0; k < statKeys.length; k++) {
+				var v = skill.stats[statKeys[k]];
+				if (v != null && (!isFinite(v) || v < 0)) return false;
+			}
+		}
+		if (skill.createdAt != null && !isFinite(skill.createdAt)) {
+			return false;
+		}
+		if (skill.updatedAt != null && !isFinite(skill.updatedAt)) {
+			return false;
+		}
+		return true;
+	}
 	SkillLibrary.prototype.load = function (text) {
 		try {
-			var parsed = JSON.parse(String(text || ''));
+			if (typeof text !== 'string' || !text ||
+				byteLength(text) > 4194304) return false;
+			var parsed = JSON.parse(text);
 			if (!parsed || parsed.magic !== 'STANPRESS-SKILLS-1' ||
-				!Array.isArray(parsed.skills)) return false;
-			var next = new Map();
-			parsed.skills.forEach(function (skill) {
-				if (skill && skill.id && skill.pattern &&
-					Array.isArray(skill.steps)) {
-					skill.stats = skill.stats ||
-						{ uses: 0, successes: 0, failures: 0 };
-					next.set(skill.id, skill);
+				parsed.version !== 1 ||
+				!Array.isArray(parsed.skills) ||
+				parsed.skills.length > 4096) return false;
+			if (parsed.crc != null) {
+				var sealed = { magic: parsed.magic,
+					version: parsed.version, skills: parsed.skills };
+				if (crc32Utf8(JSON.stringify(sealed)) !== parsed.crc) {
+					return false;
 				}
-			});
+			}
+			/* Deep-validate EVERY skill before mutating: a
+			 * corrupt load never wipes the live library. */
+			var next = new Map();
+			for (var i = 0; i < parsed.skills.length; i++) {
+				var skill = parsed.skills[i];
+				if (!validSkill(skill) || next.has(skill.id)) return false;
+				skill.stats = skill.stats ||
+					{ uses: 0, successes: 0, failures: 0 };
+				skill.examples = skill.examples || [];
+				skill.bundle = skill.bundle || [];
+				next.set(skill.id, skill);
+			}
 			this.skills = next;
 			this._enforceCaps();
 			return true;
@@ -1587,21 +2310,20 @@
 		return rate * 2 + Math.min(1, stats.uses / 10) -
 			Math.min(1, ageDays / 90);
 	}
-	SkillLibrary.prototype._enforceCaps = function () {
+	SkillLibrary.prototype._enforceCaps = function (protectedId) {
 		var now = this._now(), self = this;
 		while (this.skills.size > this.maxSkills ||
 			byteLength(this.serialize()) > this.maxBytes) {
 			var worst = null, worstValue = Infinity;
 			this.skills.forEach(function (skill) {
-				var v = skillValue(skill, now) -
-					(skill.updatedAt === now ? 0.001 : 0);
+				/* Never evict the just-learned/composed skill. */
+				if (protectedId && skill.id === protectedId) return;
+				var v = skillValue(skill, now);
 				if (v < worstValue) {
 					worstValue = v; worst = skill;
 				}
 			});
 			if (!worst) break;
-			/* Never evict the only skill to satisfy byte cap if it
-			 * alone exceeds it; report via sizeReport instead. */
 			if (this.skills.size === 1) break;
 			this.skills.delete(worst.id);
 			if (self.skills.size === 0) break;
@@ -1618,9 +2340,9 @@
 	SkillLibrary.prototype.consolidate = function (opts) {
 		opts = opts || {};
 		var now = this._now();
-		var minRate = typeof opts.minRate === 'number'
-			? opts.minRate : 0.34;
-		var maxAgeMs = typeof opts.maxAgeMs === 'number'
+		var minRate = isFinite(opts.minRate)
+			? clamp(opts.minRate, 0, 1) : 0.34;
+		var maxAgeMs = isFinite(opts.maxAgeMs) && opts.maxAgeMs >= 0
 			? opts.maxAgeMs : 90 * 86400000;
 		var bytesBefore = byteLength(this.serialize());
 		var removed = [];
@@ -1638,10 +2360,10 @@
 				removed.push(skill.id);
 			}
 		});
-		var capSkills = typeof opts.maxSkills === 'number'
-			? opts.maxSkills : this.maxSkills;
-		var capBytes = typeof opts.maxBytes === 'number'
-			? opts.maxBytes : this.maxBytes;
+		var capSkills = isFinite(opts.maxSkills)
+			? Math.max(0, Math.floor(opts.maxSkills)) : this.maxSkills;
+		var capBytes = isFinite(opts.maxBytes)
+			? Math.max(0, opts.maxBytes) : this.maxBytes;
 		while (this.skills.size > capSkills ||
 			(this.skills.size > 1 &&
 				byteLength(this.serialize()) > capBytes)) {
@@ -1670,16 +2392,27 @@
 			return global.localStorage || null;
 		} catch (e) { return null; }
 	};
-	SkillLibrary.prototype.save = function () {
-		var storage = this._syncStorage();
-		if (!storage) return false;
+	SkillLibrary.prototype._prepareSave = function () {
 		if (byteLength(this.serialize()) > this.maxBytes) {
 			this.consolidate();
 		}
-		if (byteLength(this.serialize()) > this.maxBytes) return false;
+		if (byteLength(this.serialize()) > this.maxBytes) return null;
+		return this.serialize();
+	};
+	SkillLibrary.prototype.save = function () {
+		var storage = this._syncStorage();
+		if (!storage) return false;
+		var text = this._prepareSave();
+		if (text == null) return false;
 		try {
-			storage.setItem(this.storageKey, this.serialize());
-			return true;
+			var result = storage.setItem(this.storageKey,
+				skillEnvelope(text));
+			/* Sync save cannot claim success for async storage. */
+			if (result && typeof result.then === 'function') {
+				result.catch(function () {});
+				return false;
+			}
+			return result !== false;
 		} catch (e) { return false; }
 	};
 	SkillLibrary.prototype.loadFromStorage = function () {
@@ -1687,7 +2420,12 @@
 		if (!storage) return false;
 		try {
 			var text = storage.getItem(this.storageKey);
-			return text ? this.load(text) : false;
+			if (text && typeof text.then === 'function') {
+				text.catch(function () {});
+				return false;
+			}
+			var unwrapped = skillUnwrap(text);
+			return unwrapped ? this.load(unwrapped.body) : false;
 		} catch (e) { return false; }
 	};
 	function idbOpen() {
@@ -1703,46 +2441,94 @@
 			} catch (e) { resolve(null); }
 		});
 	}
-	SkillLibrary.prototype.saveAsync = function () {
-		var self = this;
-		if (byteLength(this.serialize()) > this.maxBytes) {
-			this.consolidate();
-		}
-		if (byteLength(this.serialize()) > this.maxBytes) {
-			return Promise.resolve(false);
-		}
-		var text = this.serialize();
+	function idbPutSkill(key, value) {
 		return idbOpen().then(function (db) {
-			if (!db) return self.save();
+			if (!db) return false;
 			return new Promise(function (resolve) {
 				try {
 					var tx = db.transaction('kv', 'readwrite');
-					tx.objectStore('kv').put(text, self.storageKey);
+					tx.objectStore('kv').put(value, key);
 					tx.oncomplete = function () { resolve(true); };
-					tx.onerror = function () { resolve(self.save()); };
-				} catch (e) { resolve(self.save()); }
+					tx.onerror = function () { resolve(false); };
+					tx.onabort = function () { resolve(false); };
+				} catch (e) { resolve(false); }
 			});
 		});
-	};
-	SkillLibrary.prototype.loadAsync = function () {
-		var self = this;
+	}
+	function idbGetSkill(key) {
 		return idbOpen().then(function (db) {
-			if (!db) return self.loadFromStorage();
+			if (!db) return null;
 			return new Promise(function (resolve) {
 				try {
 					var req = db.transaction('kv')
-						.objectStore('kv').get(self.storageKey);
+						.objectStore('kv').get(key);
 					req.onsuccess = function () {
-						resolve(req.result
-							? self.load(req.result)
-							: self.loadFromStorage());
+						resolve(req.result == null ? null : req.result);
 					};
-					req.onerror = function () {
-						resolve(self.loadFromStorage());
-					};
-				} catch (e) { resolve(self.loadFromStorage()); }
+					req.onerror = function () { resolve(null); };
+				} catch (e) { resolve(null); }
 			});
 		});
+	}
+	/* Awaits the actual storage result (injected async adapter
+	 * included) and writes BOTH backends inside a timestamp
+	 * envelope so neither can shadow a newer copy. */
+	SkillLibrary.prototype.saveAsync = function () {
+		var self = this;
+		var text = this._prepareSave();
+		if (text == null) return Promise.resolve(false);
+		var enveloped = skillEnvelope(text);
+		if (this.storage) {
+			return Promise.resolve()
+				.then(function () {
+					return self.storage.setItem(self.storageKey, enveloped);
+				})
+				.then(function (result) { return result !== false; })
+				.catch(function () { return false; });
+		}
+		return idbPutSkill(this.storageKey, enveloped)
+			.then(function (idbOk) {
+				var lsOk = false;
+				try {
+					var ls = global.localStorage;
+					if (ls) {
+						ls.setItem(this.storageKey, enveloped);
+						lsOk = true;
+					}
+				} catch (e) { lsOk = false; }
+				return !!(idbOk || lsOk);
+			}.bind(this))
+			.catch(function () { return false; });
+	};
+	SkillLibrary.prototype.loadAsync = function () {
+		var self = this;
+		if (this.storage) {
+			return Promise.resolve()
+				.then(function () {
+					return self.storage.getItem(self.storageKey);
+				})
+				.then(function (text) {
+					var unwrapped = skillUnwrap(text);
+					return unwrapped ? self.load(unwrapped.body) : false;
+				})
+				.catch(function () { return false; });
+		}
+		return idbGetSkill(this.storageKey).then(function (idbText) {
+			var lsText = null;
+			try {
+				lsText = global.localStorage &&
+					global.localStorage.getItem(self.storageKey);
+			} catch (e) { lsText = null; }
+			var candidates = [skillUnwrap(idbText), skillUnwrap(lsText)]
+				.filter(Boolean)
+				.sort(function (a, b) { return b.savedAt - a.savedAt; });
+			/* Newest valid wins; a corrupt newest falls back to
+			 * the older valid copy instead of wiping the library. */
+			for (var i = 0; i < candidates.length; i++) {
+				if (self.load(candidates[i].body)) return true;
+			}
+			return false;
+		}).catch(function () { return false; });
 	};
 	SkillLibrary.prototype.residentBytes = function () {
 		return byteLength(this.serialize()) +

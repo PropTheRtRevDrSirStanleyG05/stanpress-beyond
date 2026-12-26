@@ -39,14 +39,17 @@
 (function (global) {
 	'use strict';
 
-	var PRESETS = {
-		off: { label: 'off', branches: 1, loops: 1, passCap: 1 },
-		'1b': { label: '1b', branches: 2, loops: 5, passCap: 10 },
-		'4b': { label: '4b', branches: 4, loops: 10, passCap: 40 },
-		'9b': { label: '9b', branches: 6, loops: 15, passCap: 90 },
-	};
+	/* Frozen: presets are protocol constants, not settings a
+	 * caller (or a poisoned config) can rewrite at runtime. */
+	var PRESETS = Object.freeze({
+		off: Object.freeze({ label: 'off', branches: 1, loops: 1, passCap: 1 }),
+		'1b': Object.freeze({ label: '1b', branches: 2, loops: 5, passCap: 10 }),
+		'4b': Object.freeze({ label: '4b', branches: 4, loops: 10, passCap: 40 }),
+		'9b': Object.freeze({ label: '9b', branches: 6, loops: 15, passCap: 90 }),
+	});
 	function normalizePreset(p) {
-		var s = String(p == null ? '1b' : p).trim().toLowerCase();
+		var s = (typeof p === 'string' || typeof p === 'number')
+			? String(p).trim().toLowerCase() : '1b';
 		if (s === '0' || s === 'off' || s === 'pure') return 'off';
 		if (s === '1' || s === '1b') return '1b';
 		if (s === '4' || s === '4b') return '4b';
@@ -64,7 +67,28 @@
 			expertHidden: 16, jepaHidden: 96, titansHidden: 32,
 			rmaWidth: 32, bridgeVocab: 512, residualRank: 2 };
 	}
+	var CONFIG_FIELDS = ['dim', 'blocks', 'experts', 'topK',
+		'expertHidden', 'jepaHidden', 'titansHidden', 'rmaWidth',
+		'bridgeVocab', 'residualRank'];
+	function validateConfig(cfg) {
+		if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+			throw new TypeError('reasoning config must be an object');
+		}
+		for (var i = 0; i < CONFIG_FIELDS.length; i++) {
+			var v = cfg[CONFIG_FIELDS[i]];
+			if (typeof v !== 'number' || !Number.isInteger(v) ||
+				v <= 0 || v > 1048576) {
+				throw new TypeError('reasoning config field ' +
+					CONFIG_FIELDS[i] + ' must be a positive integer');
+			}
+		}
+		if (cfg.topK > cfg.experts) {
+			throw new TypeError('reasoning config topK exceeds experts');
+		}
+		return cfg;
+	}
 	function parameterBreakdown(cfg) {
+		validateConfig(cfg);
 		var d = cfg.dim, b = cfg.blocks;
 		var bridge = cfg.bridgeVocab * d + d * d;
 		var mixersPerBlock = 4 * d * d +
@@ -133,7 +157,12 @@
 	 * loops never re-materialize; lower it on memory-tight devices
 	 * via setTileCacheCap (slower: tiles regenerate per loop). */
 	var TILE_CACHE_CAP = 112 * 1024 * 1024;
-	function setTileCacheCap(bytes) { TILE_CACHE_CAP = Math.max(1024 * 1024, bytes | 0); evictTiles(-1); }
+	function setTileCacheCap(bytes) {
+		var n = Number(bytes);
+		TILE_CACHE_CAP = isFinite(n)
+			? Math.max(1024 * 1024, Math.floor(n)) : 112 * 1024 * 1024;
+		evictTiles(-1);
+	}
 	function evictTiles(keepId) {
 		while (tileCacheBytes > TILE_CACHE_CAP && tileCache.size > 1) {
 			var first = tileCache.keys().next().value;
@@ -279,9 +308,16 @@
 			: frac < 0.85 ? 'verify/prune' : 'synthesize';
 	}
 	function crc32(str) {
+		/* Full UTF-8 bytes: truncating to the low byte made
+		 * distinct non-ASCII bodies collide. */
+		var s = String(str == null ? '' : str);
+		var bytes = typeof TextEncoder !== 'undefined'
+			? new TextEncoder().encode(s)
+			: unescape(encodeURIComponent(s)).split('')
+				.map(function (ch) { return ch.charCodeAt(0); });
 		var c = 0xffffffff;
-		for (var i = 0; i < str.length; i++) {
-			c ^= str.charCodeAt(i) & 0xff;
+		for (var i = 0; i < bytes.length; i++) {
+			c ^= bytes[i] & 0xff;
 			for (var k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
 		}
 		return (c ^ 0xffffffff) >>> 0;
@@ -309,7 +345,7 @@
 	}
 
 	function ReasoningCore(config) {
-		this.config = config || fullConfig();
+		this.config = Object.assign({}, validateConfig(config || fullConfig()));
 		var cfg = this.config, d = cfg.dim;
 		var salt = 0x52454153;
 		var mk = function (rows, cols) {
@@ -339,15 +375,22 @@
 		var cfg = this.config, d = cfg.dim;
 		var z = new Float32Array(d);
 		var codes = this.bridge.materialize();
-		var s = String(text || '');
+		/* Bounded input: embedding is O(chars x dim). */
+		var s = String(text == null ? '' : text).slice(0, 8192);
 		for (var i = 0; i + 2 < s.length; i++) {
 			var h = (s.charCodeAt(i) * 65599 + s.charCodeAt(i + 1) * 257 +
 				s.charCodeAt(i + 2)) % cfg.bridgeVocab;
 			var o = h * d;
 			for (var j = 0; j < d; j++) z[j] += codes[o + j] * this.bridge.scale;
 		}
-		if (brainLatent) {
-			for (var k = 0; k < brainLatent.length; k++) z[k % d] += brainLatent[k] * 0.5;
+		if (brainLatent && typeof brainLatent.length === 'number') {
+			var bn = Math.min(brainLatent.length, 4096);
+			for (var k = 0; k < bn; k++) {
+				var bv = Number(brainLatent[k]);
+				if (isFinite(bv)) {
+					z[k % d] += Math.max(-4, Math.min(4, bv)) * 0.5;
+				}
+			}
 		}
 		var out = this.bridgeProj.matvec(z);
 		for (var m = 0; m < d; m++) out[m] = Math.tanh(out[m] + z[m]);
@@ -417,8 +460,47 @@
 	 * retrieved: bool }. Scratchpad isolation: anchor/negative and
 	 * persistent state are never mutated by reasoning.
 	 */
+	function validateLatent(v, dim, what) {
+		if (!v || typeof v.length !== 'number' || v.length !== dim) {
+			throw new TypeError(what + ' must be a ' + dim +
+				'-wide latent vector');
+		}
+		var out = new Float32Array(dim);
+		for (var i = 0; i < dim; i++) {
+			if (typeof v[i] !== 'number' || !isFinite(v[i])) {
+				throw new TypeError(what + ' has a non-finite ' +
+					'component at ' + i);
+			}
+			out[i] = v[i];
+		}
+		return out;
+	}
 	ReasoningCore.prototype.reason = function (anchor, preset, options) {
 		options = options || {};
+		if (typeof options !== 'object' || Array.isArray(options)) {
+			throw new TypeError('reasoning options must be an object');
+		}
+		anchor = validateLatent(anchor, this.config.dim, 'anchor');
+		if (options.expectedNumeric != null &&
+			(typeof options.expectedNumeric !== 'number' ||
+				!isFinite(options.expectedNumeric))) {
+			throw new TypeError('expectedNumeric must be finite');
+		}
+		if (options.calcCheckpoint != null &&
+			typeof options.calcCheckpoint !== 'function') {
+			throw new TypeError('calcCheckpoint must be a function');
+		}
+		var optionNegative = [];
+		if (options.negative != null) {
+			if (!Array.isArray(options.negative)) {
+				throw new TypeError(
+					'negative must be an array of latent vectors');
+			}
+			var selfDim = this.config.dim;
+			optionNegative = options.negative.map(function (n, i) {
+				return validateLatent(n, selfDim, 'negative[' + i + ']');
+			});
+		}
 		var t0 = (typeof performance !== 'undefined' ? performance.now() : Date.now());
 		var p = PRESETS[normalizePreset(preset)];
 		this.calls++;
@@ -432,7 +514,7 @@
 			}
 			states.push(s);
 		}
-		var negative = (options.negative || []).concat(this.negativeLatents);
+		var negative = optionNegative.concat(this.negativeLatents);
 		var report = {
 			preset: p.label, branches: branches, loopsRun: 0,
 			passesExecuted: 0, passCap: p.passCap,
@@ -465,7 +547,9 @@
 				norm(states[br2]);
 			}
 			report.loopsRun = loop + 1;
-			report.passesExecuted = report.loopsRun * branches;
+			/* Actual passes: branches rejected in earlier
+			 * loops do not run (or count) in later ones. */
+			report.passesExecuted += states.length;
 			if (states.length > 1 && negative.length) {
 				var before = states.length;
 				states = states.filter(function (st) {
@@ -553,11 +637,22 @@
 	}
 	/* Fold d=768 reasoning latent to brain DIM=32. */
 	function foldLatent(latent, dim) {
-		var out = new Float32Array(dim || 32);
+		var d = dim == null ? 32 : Number(dim);
+		if (!Number.isInteger(d) || d <= 0 || d > 4096) {
+			throw new TypeError('foldLatent dim must be a positive integer');
+		}
+		if (!latent || typeof latent.length !== 'number' ||
+			!latent.length) {
+			throw new TypeError('foldLatent latent required');
+		}
+		var out = new Float32Array(d);
 		var chunk = Math.max(1, Math.floor(latent.length / out.length));
 		for (var i = 0; i < out.length; i++) {
 			var s = 0;
-			for (var j = 0; j < chunk; j++) s += latent[i * chunk + j] || 0;
+			for (var j = 0; j < chunk; j++) {
+				var lv = Number(latent[i * chunk + j]);
+				s += isFinite(lv) ? lv : 0;
+			}
 			out[i] = Math.tanh(s / chunk);
 		}
 		return out;
@@ -587,6 +682,30 @@
 	}
 	ReasoningCore.prototype.trainCurriculum = function (examples, heldOut, steps, lr) {
 		var self = this;
+		/* Validate fully before any residual moves: a NaN
+		 * example/lr must not poison the trained state. */
+		if (!Array.isArray(examples) || !Array.isArray(heldOut)) {
+			throw new TypeError('curriculum sets must be arrays');
+		}
+		if (typeof steps !== 'number' || !Number.isInteger(steps) ||
+			steps < 0 || steps > 100000) {
+			throw new TypeError('training steps must be an integer >= 0');
+		}
+		if (typeof lr !== 'number' || !isFinite(lr)) {
+			throw new TypeError('training lr must be finite');
+		}
+		[examples, heldOut].forEach(function (set) {
+			set.forEach(function (ex, i) {
+				if (!Array.isArray(ex) || ex.length !== 2) {
+					throw new TypeError('curriculum example ' + i +
+						' must be an [input, target] pair');
+				}
+				validateLatent(ex[0], self.config.dim,
+					'curriculum input ' + i);
+				validateLatent(ex[1], self.config.dim,
+					'curriculum target ' + i);
+			});
+		});
 		function mse(set) {
 			if (!set.length) return 0;
 			var total = 0;
@@ -642,7 +761,8 @@
 		return this.trainCurriculum(ex, ex, 1, 0.02);
 	};
 	ReasoningCore.prototype.addNegative = function (latent) {
-		this.negativeLatents.push(Float32Array.from(latent));
+		this.negativeLatents.push(
+			validateLatent(latent, this.config.dim, 'negative latent'));
 		if (this.negativeLatents.length > 32) this.negativeLatents.shift();
 	};
 	/* Versioned on-device state: trained readout residual +
@@ -660,23 +780,60 @@
 		return JSON.stringify({ magic: 'STANPRESS-REASONING-1', crc: crc32(body), body: body });
 	};
 	ReasoningCore.prototype.loadState = function (text) {
+		/* Fail-closed: every field is type- and range-checked
+		 * BEFORE any state mutates. Strict numbers only — a
+		 * NaN residual serializes to JSON null and must be
+		 * rejected, never silently zeroed on load. */
 		try {
+			if (typeof text !== 'string') return false;
 			var outer = JSON.parse(text);
-			if (!outer || outer.magic !== 'STANPRESS-REASONING-1') return false;
+			if (!outer || typeof outer !== 'object' ||
+				outer.magic !== 'STANPRESS-REASONING-1') return false;
+			if (typeof outer.body !== 'string' ||
+				typeof outer.crc !== 'number' ||
+				!Number.isInteger(outer.crc) || outer.crc < 0) return false;
 			if (crc32(outer.body) !== outer.crc) return false;
 			var p = JSON.parse(outer.body);
-			if (p.version !== 1 || !p.config || p.config.dim !== this.config.dim ||
-				p.config.blocks !== this.config.blocks) return false;
+			if (!p || typeof p !== 'object' || p.version !== 1) return false;
+			try { validateConfig(p.config); } catch (e) { return false; }
+			for (var f = 0; f < CONFIG_FIELDS.length; f++) {
+				if (p.config[CONFIG_FIELDS[f]] !==
+					this.config[CONFIG_FIELDS[f]]) return false;
+			}
+			if (typeof p.trainedSteps !== 'number' ||
+				!Number.isInteger(p.trainedSteps) ||
+				p.trainedSteps < 0) return false;
+			var resULen = this.readout.rows * this.readout.rank;
+			var resVLen = this.readout.rank * this.readout.cols;
+			function strictVector(v, len) {
+				if (!Array.isArray(v) || v.length !== len) return null;
+				var out = new Float32Array(len);
+				for (var i = 0; i < len; i++) {
+					if (typeof v[i] !== 'number' || !isFinite(v[i])) {
+						return null;
+					}
+					out[i] = v[i];
+				}
+				return out;
+			}
+			var resU = strictVector(p.resU, resULen);
+			var resV = strictVector(p.resV, resVLen);
+			if (!resU || !resV) return false;
+			if (!Array.isArray(p.negative) || p.negative.length > 32) {
+				return false;
+			}
+			var negative = [];
+			for (var ni = 0; ni < p.negative.length; ni++) {
+				var nv = strictVector(p.negative[ni], this.config.dim);
+				if (!nv) return false;
+				negative.push(nv);
+			}
+			/* All validation passed: only now mutate. */
 			this.readout.ensureResidual();
-			if (p.resU.length !== this.readout.resU.length ||
-				p.resV.length !== this.readout.resV.length) return false;
-			if (!p.resU.every(isFinite) || !p.resV.every(isFinite)) return false;
-			this.readout.resU.set(p.resU);
-			this.readout.resV.set(p.resV);
-			this.trainedSteps = p.trainedSteps | 0;
-			this.negativeLatents = (p.negative || [])
-				.filter(function (v) { return v.length === p.config.dim; })
-				.slice(-32).map(function (v) { return Float32Array.from(v); });
+			this.readout.resU.set(resU);
+			this.readout.resV.set(resV);
+			this.trainedSteps = p.trainedSteps;
+			this.negativeLatents = negative;
 			return true;
 		} catch (e) { return false; }
 	};

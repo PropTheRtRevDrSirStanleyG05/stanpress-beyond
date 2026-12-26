@@ -48,6 +48,26 @@ with per-branch delta budgets, snapshot + canary gate +
 byte-exact rollback, proof traces, and delta export/import.
 No server, no GGUF, no Seed weights.
 
+Code verification by language (lazy-loaded, Plugins settings
+`code_verify_enabled`/`code_verify_max_ms`): twelve mechanisms
+(static, types, unit, property, fuzz, differential, mutation,
+contracts, symbolic, taint, complexity, coverage) plus
+dependency/license audit across 18 language adapters.
+JavaScript/TypeScript execute in a nonce-authenticated Worker and
+earn 'verified' only with a passing oracle; SQL is static in the
+answer path, WAT validate/compile-only, and the other 14 languages
+(including Python — no runtime ships) are static-only, capped at
+'static-verified', never claimed as run.
+
+Ten additions (lazy-loaded, Plugins toggles): failure-driven
+curriculum, self-consistency voting, lexical+semantic hybrid
+citation verifier (hard numeral/entity/negation gates; similarity
+is not formal entailment), golden regression canary, red-team
+suite, math proof checker lite, provenance/licensing manifest,
+local-only diagnostics, multilingual perception, accessibility.
+The standard-WordPress widget loads only a small loader; the engine
+and knowledge fetch on first click.
+
 **Privacy disclosure (fixed, non-removable):** Orion-Synthexis runs
 locally in your browser. Your personal Knowledge Packs and chats
 stay on your device — the website you are visiting never harvests

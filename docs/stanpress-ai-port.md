@@ -295,7 +295,7 @@ it does not promote this small fixture into a product similarity cutoff.
 Existing `AgentMemory` product thresholds remain unchanged. Scope remains the
 client-side Chimera Layers + Pseudo-AI port; Seed AI and GGUF are excluded.
 
-## Calculator grounding (2026-12-25, unreleased)
+## Calculator grounding (2026-12-25, shipped plugin 0.6.5)
 
 Stanley's ruling: the STANBEYOND Labs Calculator implemented into
 the Pseudo-AI "not as a callable tool but as an active part of
@@ -591,3 +591,38 @@ prevent hallucinations." Mirrors KeimKern
   fallback); default 8 s session budget bounds depth on slow
   devices — raise evaluations/ms in Plugins for deeper
   sessions.
+
+## Plugin 0.6.6 (2026-12-26): bug hunt, code verification, additions
+
+- Bug hunt A/B/C fixed toggle round-trip (18 toggles could never
+  turn off), stale footprint on re-publish, host-mirror drops,
+  verifier forgery, repo-loop test overwrite, calculator
+  date-subtraction override, Titans/Chimera NaN poisoning, stale
+  IndexedDB shadowing, weight-editor budget bypass/prototype
+  pollution, DoS paths, REST leaks, missing disclosures, eager
+  loading. 101 new regression tests.
+- Code verification by language: 12 mechanisms + dependency/license
+  audit, 18 adapters, lazy `stanpress-ai-verify.js` (100,514 B) +
+  `stanpress-ai-verify-langs.js` (85,969 B), settings
+  `code_verify_enabled`/`code_verify_max_ms`. JS/TS execute in a
+  nonce-authenticated Worker (verified only with oracle); SQL static
+  in answer path; WAT compile-only; 14 static-only incl. Python.
+  18/18 seeded bugs caught, clean 0 false positives.
+- Remainders: PHP 8.3.13 `php -l` clean 9/9; widget loader-only
+  deferral (4,451 B, `/widget-payload` on first click);
+  real-browser validation (headless Chromium) found/fixed Worker
+  `onmessage` shadowing that timed out every Worker verification;
+  WebGPU dispatch validated on SwiftShader, not physical GPU.
+- Ten additions in lazy `stanpress-ai-additions.js` (106,183 B),
+  Plugins toggles through export/host mirror: failure curriculum,
+  self-consistency voting, citation verifier, golden regression,
+  red team, proof checker lite, provenance manifest, local-only
+  diagnostics, multilingual perception, accessibility.
+- Citation verifier lexical+semantic hybrid (0.75 semantic HDC768 +
+  0.25 lexical, hard gates win): precision 1.000, recall 1.000 on
+  36-case fixture. Bound: similarity + gates is not formal
+  entailment.
+- Current asset sizes supersede the dated module-size table above:
+  core 327,785 B, ml 536,114 B, additions 106,183 B, verify
+  100,514 B, verify-langs 85,969 B, loader 4,451 B; total ~2.7 MB
+  raw, lazy except core.

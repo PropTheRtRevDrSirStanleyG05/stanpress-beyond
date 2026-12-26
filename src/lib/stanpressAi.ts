@@ -23,6 +23,9 @@ import frontierTrainingSource from "../../wordpress/plugins/stanpress-ai/assets/
 import frontierKnowledgeSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-frontier-knowledge.js?raw";
 import frontierCodeSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-frontier-code.js?raw";
 import frontierWeightsSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-frontier-weights.js?raw";
+import verifySource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-verify.js?raw";
+import verifyLangsSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-verify-langs.js?raw";
+import additionsSource from "../../wordpress/plugins/stanpress-ai/assets/stanpress-ai-additions.js?raw";
 import type { LocalSiteFile } from "./localSite";
 
 export interface StanPressAiPersona {
@@ -69,6 +72,11 @@ export interface StanPressAiOptions {
   escalationUrl?: string;
   proofTraceEnabled?: boolean;
   codeVerificationEnabled?: boolean;
+  /** Phase-2 verify modules (lazy siblings, default on; exported
+   * only when this AND codeVerificationEnabled are on). */
+  codeVerifyEnabled?: boolean;
+  /** Phase-2 verification budget per code answer (ms). */
+  codeVerifyMaxMs?: number;
   multihopEnabled?: boolean;
   skillLibraryEnabled?: boolean;
   frontierTrainingEnabled?: boolean;
@@ -87,6 +95,16 @@ export interface StanPressAiOptions {
   chimeraWeightEditorEnabled?: boolean;
   chimeraWeightBranchBudget?: number;
   chimeraWeightMaxCoordinatesPerBranch?: number;
+  failureCurriculumEnabled?: boolean;
+  selfConsistencyEnabled?: boolean;
+  citationVerifierEnabled?: boolean;
+  goldenRegressionEnabled?: boolean;
+  redTeamEnabled?: boolean;
+  proofCheckerEnabled?: boolean;
+  provenanceManifestEnabled?: boolean;
+  diagnosticsEnabled?: boolean;
+  multilingualEnabled?: boolean;
+  accessibilityEnabled?: boolean;
 }
 
 export type ChimeraMode = "mal" | "mac" | "mag";
@@ -100,6 +118,49 @@ export function normalizeReasoningPreset(p?: string | null): ReasoningPreset {
 export function normalizeChimeraMode(mode?: string | null): ChimeraMode {
   const m = String(mode ?? "mal").toLowerCase();
   return m === "mac" || m === "mag" ? m : "mal";
+}
+
+/** Coerce settings that may arrive as strings/numbers from WP options,
+ * restored profiles, or hand-edited JSON. 'false'/'0'/0 are OFF (never
+ * truthy-on); unrecognized values fall back to the default. */
+export function coerceAiBool(value: unknown, fallback: boolean): boolean {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) && value !== 0;
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    if (["false", "0", "no", "off", ""].includes(v)) return false;
+    if (["true", "1", "yes", "on"].includes(v)) return true;
+  }
+  return fallback;
+}
+
+/** Escalation endpoint: http(s) only, no embedded credentials.
+ * javascript:/data:/etc. are rejected (exported as empty). */
+export function sanitizeEscalationUrl(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) return "";
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    url.username = "";
+    url.password = "";
+    return url.toString();
+  } catch { return ""; }
+}
+
+function clampNum(value: unknown, fallback: number, min: number, max: number, integer = false): number {
+  const n = typeof value === "number" ? value
+    : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  if (!Number.isFinite(n)) return fallback;
+  const clamped = Math.max(min, Math.min(max, n));
+  return integer ? Math.trunc(clamped) : clamped;
+}
+
+export const SITE_NAME_CAP = 200;
+export function sanitizeSiteName(value: unknown): string {
+  return typeof value === "string"
+    ? value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, SITE_NAME_CAP)
+    : "";
 }
 
 /** Same sanitization as the plugin + client engine: strip control
@@ -238,41 +299,56 @@ function personaOf(options: StanPressAiOptions): StanPressAiPersona {
  * client engine renders them via textContent only. */
 export function personaConfigScript(
   persona: StanPressAiPersona,
-  chimera?: { chimeraEnabled?: boolean; chimeraMode?: string; jepaEnabled?: boolean; calculatorGroundingEnabled?: boolean; reasoningPreset?: string; sleepConsolidationEnabled?: boolean; uncertaintyRouterEnabled?: boolean; escalationEnabled?: boolean; escalationUrl?: string; proofTraceEnabled?: boolean; codeVerificationEnabled?: boolean; multihopEnabled?: boolean; skillLibraryEnabled?: boolean; frontierTrainingEnabled?: boolean; webgpuEnabled?: boolean; errorTaxonomyEnabled?: boolean; knowledgeCoverageEnabled?: boolean; hierarchicalMemoryEnabled?: boolean; repoCodingEnabled?: boolean; multimodalEnabled?: boolean; weightEditorEnabled?: boolean; weightEditorMaxEvaluations?: number; weightEditorMaxMs?: number; weightEditorMaxDelta?: number; chimeraWeightEditorEnabled?: boolean; chimeraWeightBranchBudget?: number; chimeraWeightMaxCoordinatesPerBranch?: number; },
+  chimera?: { chimeraEnabled?: boolean; chimeraMode?: string; jepaEnabled?: boolean; calculatorGroundingEnabled?: boolean; reasoningPreset?: string; sleepConsolidationEnabled?: boolean; uncertaintyRouterEnabled?: boolean; escalationEnabled?: boolean; escalationUrl?: string; proofTraceEnabled?: boolean; codeVerificationEnabled?: boolean; codeVerifyEnabled?: boolean; codeVerifyMaxMs?: number; multihopEnabled?: boolean; skillLibraryEnabled?: boolean; frontierTrainingEnabled?: boolean; webgpuEnabled?: boolean; errorTaxonomyEnabled?: boolean; knowledgeCoverageEnabled?: boolean; hierarchicalMemoryEnabled?: boolean; repoCodingEnabled?: boolean; multimodalEnabled?: boolean; weightEditorEnabled?: boolean; weightEditorMaxEvaluations?: number; weightEditorMaxMs?: number; weightEditorMaxDelta?: number; chimeraWeightEditorEnabled?: boolean; chimeraWeightBranchBudget?: number; chimeraWeightMaxCoordinatesPerBranch?: number; failureCurriculumEnabled?: boolean; selfConsistencyEnabled?: boolean; citationVerifierEnabled?: boolean; goldenRegressionEnabled?: boolean; redTeamEnabled?: boolean; proofCheckerEnabled?: boolean; provenanceManifestEnabled?: boolean; diagnosticsEnabled?: boolean; multilingualEnabled?: boolean; accessibilityEnabled?: boolean; },
 ): string {
+  const on = (v: unknown) => coerceAiBool(v, true);
   const json = JSON.stringify({
     ...sanitizePersona(persona),
-    chimeraEnabled: chimera?.chimeraEnabled !== false,
+    chimeraEnabled: on(chimera?.chimeraEnabled),
     chimeraMode: normalizeChimeraMode(chimera?.chimeraMode),
-    jepaEnabled: chimera?.jepaEnabled !== false,
-    calculatorGroundingEnabled: chimera?.calculatorGroundingEnabled !== false,
+    jepaEnabled: on(chimera?.jepaEnabled),
+    calculatorGroundingEnabled: on(chimera?.calculatorGroundingEnabled),
     reasoningPreset: normalizeReasoningPreset(chimera?.reasoningPreset),
-    sleepConsolidationEnabled: chimera?.sleepConsolidationEnabled !== false,
-    uncertaintyRouterEnabled: chimera?.uncertaintyRouterEnabled !== false,
-    escalationEnabled: chimera?.escalationEnabled === true,
-    escalationUrl: typeof chimera?.escalationUrl === "string" ? chimera.escalationUrl : "",
-    proofTraceEnabled: chimera?.proofTraceEnabled !== false,
-    codeVerificationEnabled: chimera?.codeVerificationEnabled !== false,
-    multihopEnabled: chimera?.multihopEnabled !== false,
-    skillLibraryEnabled: chimera?.skillLibraryEnabled !== false,
-    multimodalEnabled: chimera?.multimodalEnabled !== false,
-    weightEditorEnabled: chimera?.weightEditorEnabled !== false,
-    weightEditorMaxEvaluations: Math.max(1, Math.min(5000, chimera?.weightEditorMaxEvaluations ?? 240)),
-    weightEditorMaxMs: Math.max(100, Math.min(120000, chimera?.weightEditorMaxMs ?? 8000)),
-    weightEditorMaxDelta: Math.max(0.01, Math.min(10, chimera?.weightEditorMaxDelta ?? 1.0)),
-    chimeraWeightEditorEnabled: chimera?.chimeraWeightEditorEnabled !== false,
-    chimeraWeightBranchBudget: Math.max(0.01, Math.min(10, chimera?.chimeraWeightBranchBudget ?? 0.35)),
-    chimeraWeightMaxCoordinatesPerBranch: Math.max(1, Math.min(8192, chimera?.chimeraWeightMaxCoordinatesPerBranch ?? 512)),
-    repoCodingEnabled: chimera?.repoCodingEnabled !== false,
-    hierarchicalMemoryEnabled: chimera?.hierarchicalMemoryEnabled !== false,
-    knowledgeCoverageEnabled: chimera?.knowledgeCoverageEnabled !== false,
-    errorTaxonomyEnabled: chimera?.errorTaxonomyEnabled !== false,
-    webgpuEnabled: chimera?.webgpuEnabled !== false,
-    frontierTrainingEnabled: chimera?.frontierTrainingEnabled !== false,
+    sleepConsolidationEnabled: on(chimera?.sleepConsolidationEnabled),
+    uncertaintyRouterEnabled: on(chimera?.uncertaintyRouterEnabled),
+    // Escalation is config-only today: no network call is made to this
+    // URL (see Plugins settings text). Scheme-validated regardless.
+    escalationEnabled: coerceAiBool(chimera?.escalationEnabled, false),
+    escalationUrl: sanitizeEscalationUrl(chimera?.escalationUrl),
+    proofTraceEnabled: on(chimera?.proofTraceEnabled),
+    codeVerificationEnabled: on(chimera?.codeVerificationEnabled),
+    codeVerifyEnabled: on(chimera?.codeVerifyEnabled),
+    codeVerifyMaxMs: clampNum(chimera?.codeVerifyMaxMs, 5000, 100, 60000, true),
+    multihopEnabled: on(chimera?.multihopEnabled),
+    skillLibraryEnabled: on(chimera?.skillLibraryEnabled),
+    multimodalEnabled: on(chimera?.multimodalEnabled),
+    weightEditorEnabled: on(chimera?.weightEditorEnabled),
+    weightEditorMaxEvaluations: clampNum(chimera?.weightEditorMaxEvaluations, 240, 1, 5000, true),
+    weightEditorMaxMs: clampNum(chimera?.weightEditorMaxMs, 8000, 100, 120000, true),
+    weightEditorMaxDelta: clampNum(chimera?.weightEditorMaxDelta, 1.0, 0.01, 10),
+    chimeraWeightEditorEnabled: on(chimera?.chimeraWeightEditorEnabled),
+    chimeraWeightBranchBudget: clampNum(chimera?.chimeraWeightBranchBudget, 0.35, 0.01, 10),
+    chimeraWeightMaxCoordinatesPerBranch: clampNum(chimera?.chimeraWeightMaxCoordinatesPerBranch, 512, 1, 8192, true),
+    repoCodingEnabled: on(chimera?.repoCodingEnabled),
+    hierarchicalMemoryEnabled: on(chimera?.hierarchicalMemoryEnabled),
+    knowledgeCoverageEnabled: on(chimera?.knowledgeCoverageEnabled),
+    errorTaxonomyEnabled: on(chimera?.errorTaxonomyEnabled),
+    webgpuEnabled: on(chimera?.webgpuEnabled),
+    frontierTrainingEnabled: on(chimera?.frontierTrainingEnabled),
+    failureCurriculumEnabled: on(chimera?.failureCurriculumEnabled),
+    selfConsistencyEnabled: on(chimera?.selfConsistencyEnabled),
+    citationVerifierEnabled: on(chimera?.citationVerifierEnabled),
+    goldenRegressionEnabled: on(chimera?.goldenRegressionEnabled),
+    redTeamEnabled: on(chimera?.redTeamEnabled),
+    proofCheckerEnabled: on(chimera?.proofCheckerEnabled),
+    provenanceManifestEnabled: on(chimera?.provenanceManifestEnabled),
+    diagnosticsEnabled: on(chimera?.diagnosticsEnabled),
+    multilingualEnabled: on(chimera?.multilingualEnabled),
+    accessibilityEnabled: on(chimera?.accessibilityEnabled),
   })
     .replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026")
     .replace(/'/g, "\\u0027").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
-  return `<script>window.STANPRESS_AI_CONFIG=${json};</script>`;
+  return `<script data-stanpress-ai-config>window.STANPRESS_AI_CONFIG=${json};</script>`;
 }
 
 export interface KnowledgeChunk {
@@ -424,7 +500,7 @@ export function buildKnowledgeIndex(
   return {
     version: 1,
     generator: "stanpress-ai",
-    siteName: options.siteName ?? "",
+    siteName: sanitizeSiteName(options.siteName),
     persona: sanitizePersona(
       options.persona ?? { personaName: options.personaName, personaVoice: options.personaVoice },
     ),
@@ -465,9 +541,9 @@ export function aiPrivacyDisclosure(personaName: string): string {
 export function aiChatPageHtml(
   siteName: string,
   personaInput?: StanPressAiOptions["persona"] | string,
-  chimera?: { chimeraEnabled?: boolean; chimeraMode?: string; jepaEnabled?: boolean; calculatorGroundingEnabled?: boolean; reasoningPreset?: string; sleepConsolidationEnabled?: boolean; uncertaintyRouterEnabled?: boolean; escalationEnabled?: boolean; escalationUrl?: string; proofTraceEnabled?: boolean; codeVerificationEnabled?: boolean; multihopEnabled?: boolean; skillLibraryEnabled?: boolean; frontierTrainingEnabled?: boolean; webgpuEnabled?: boolean; errorTaxonomyEnabled?: boolean; knowledgeCoverageEnabled?: boolean; hierarchicalMemoryEnabled?: boolean; repoCodingEnabled?: boolean; multimodalEnabled?: boolean; weightEditorEnabled?: boolean; weightEditorMaxEvaluations?: number; weightEditorMaxMs?: number; weightEditorMaxDelta?: number; chimeraWeightEditorEnabled?: boolean; chimeraWeightBranchBudget?: number; chimeraWeightMaxCoordinatesPerBranch?: number; },
+  chimera?: { chimeraEnabled?: boolean; chimeraMode?: string; jepaEnabled?: boolean; calculatorGroundingEnabled?: boolean; reasoningPreset?: string; sleepConsolidationEnabled?: boolean; uncertaintyRouterEnabled?: boolean; escalationEnabled?: boolean; escalationUrl?: string; proofTraceEnabled?: boolean; codeVerificationEnabled?: boolean; codeVerifyEnabled?: boolean; codeVerifyMaxMs?: number; multihopEnabled?: boolean; skillLibraryEnabled?: boolean; frontierTrainingEnabled?: boolean; webgpuEnabled?: boolean; errorTaxonomyEnabled?: boolean; knowledgeCoverageEnabled?: boolean; hierarchicalMemoryEnabled?: boolean; repoCodingEnabled?: boolean; multimodalEnabled?: boolean; weightEditorEnabled?: boolean; weightEditorMaxEvaluations?: number; weightEditorMaxMs?: number; weightEditorMaxDelta?: number; chimeraWeightEditorEnabled?: boolean; chimeraWeightBranchBudget?: number; chimeraWeightMaxCoordinatesPerBranch?: number; failureCurriculumEnabled?: boolean; selfConsistencyEnabled?: boolean; citationVerifierEnabled?: boolean; goldenRegressionEnabled?: boolean; redTeamEnabled?: boolean; proofCheckerEnabled?: boolean; provenanceManifestEnabled?: boolean; diagnosticsEnabled?: boolean; multilingualEnabled?: boolean; accessibilityEnabled?: boolean; },
 ): string {
-  const name = escapeHtml(siteName || "this website");
+  const name = escapeHtml(sanitizeSiteName(siteName) || "this website");
   const persona = sanitizePersona(personaInput);
   const personaName = escapeHtml(persona.personaName);
   const voice = persona.personaVoice
@@ -475,6 +551,7 @@ export function aiChatPageHtml(
     : "";
   return [
     "<!DOCTYPE html>",
+    "<!-- stanpress-ai:generated ai-chat page; safe to overwrite/remove on re-publish -->",
     '<html lang="en">',
     "<head>",
     '<meta charset="utf-8">',
@@ -502,36 +579,220 @@ function rootPrefix(path: string): string {
   return "../".repeat(depth);
 }
 
+/* Widget injection / removal. Matching is tag-aware: a mere text or
+ * comment mention of the engine path is not an injection, and script
+ * bodies/comments are never rewritten. The injected form is a lazy
+ * loader: knowledge.json and the engine are fetched only after the
+ * visitor clicks the chat button (first open), never on page load. */
+const ENGINE_SRC_RE = /(?:^|\/)stanpress-ai\/stanpress-ai\.js(?:[?#].*)?$/i;
+
+interface TagSpan { start: number; end: number; tag: string; attrs: string }
+
+function scanTags(html: string, name: string): TagSpan[] {
+  const spans: TagSpan[] = [];
+  const lower = html.toLowerCase();
+  let i = 0;
+  while (i < html.length) {
+    const comment = lower.indexOf("<!--", i);
+    const open = lower.indexOf(`<${name}`, i);
+    if (open === -1) break;
+    if (comment !== -1 && comment < open) {
+      const close = lower.indexOf("-->", comment + 4);
+      i = close === -1 ? html.length : close + 3;
+      continue;
+    }
+    const after = html[open + name.length + 1];
+    if (after !== undefined && !/[\s>/]/.test(after)) { i = open + name.length + 1; continue; }
+    const gt = html.indexOf(">", open);
+    if (gt === -1) break;
+    let end = gt + 1;
+    if (name === "script" && !/\/\s*>$/.test(html.slice(open, gt + 1))) {
+      const close = lower.indexOf("</script", gt + 1);
+      if (close !== -1) {
+        const closeGt = html.indexOf(">", close);
+        end = closeGt === -1 ? html.length : closeGt + 1;
+      }
+    }
+    spans.push({ start: open, end, tag: html.slice(open, end), attrs: html.slice(open + name.length + 1, gt) });
+    i = end;
+  }
+  return spans;
+}
+
+function attrValue(attrs: string, name: string): string | null {
+  const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(attrs);
+  return m ? (m[1] ?? m[2] ?? m[3] ?? "") : null;
+}
+const hasAttr = (attrs: string, name: string): boolean =>
+  new RegExp(`\\b${name}(?=[\\s=>/]|$)`, "i").test(attrs);
+
+const isEngineScript = (t: TagSpan): boolean => {
+  const src = attrValue(t.attrs, "src");
+  return src !== null && ENGINE_SRC_RE.test(src.trim());
+};
+const isConfigScript = (t: TagSpan): boolean =>
+  hasAttr(t.attrs, "data-stanpress-ai-config") ||
+  /^\s*<script[^>]*>\s*window\.STANPRESS_AI_CONFIG\s*=/.test(t.tag);
+const isLoaderScript = (t: TagSpan): boolean =>
+  hasAttr(t.attrs, "data-stanpress-ai-widget-loader");
+
+function widgetLoaderScript(prefix: string, personaName: string): string {
+  // Placeholder button; first click loads config+engine (which then
+  // fetches knowledge.json), then opens the engine's own panel.
+  const label = JSON.stringify(`Ask ${sanitizePersona({ personaName }).personaName}`)
+    .replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+  return `<script data-stanpress-ai-widget-loader>(function(){var loaded=false;`
+    + `var b=document.createElement("button");b.type="button";b.textContent=${label};`
+    + `b.setAttribute("aria-label",${label});`
+    + `b.style.cssText="position:fixed;right:16px;bottom:16px;z-index:99999;border:0;border-radius:999px;padding:12px 18px;background:#14213d;color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.25)";`
+    + `b.addEventListener("click",function(){if(loaded)return;loaded=true;b.disabled=true;b.textContent="Loading…";`
+    + `var s=document.createElement("script");s.src=${JSON.stringify(`${prefix}stanpress-ai/stanpress-ai.js`)};s.defer=true;`
+    + `s.onload=function(){var tries=0;var t=setInterval(function(){var fab=document.querySelector(".spai-fab");`
+    + `if(fab){clearInterval(t);b.remove();fab.click();}else if(++tries>100){clearInterval(t);b.remove();}},100);};`
+    + `s.onerror=function(){loaded=false;b.disabled=false;b.textContent=${label};};`
+    + `document.body.appendChild(s);});`
+    + `if(document.body)document.body.appendChild(b);`
+    + `else document.addEventListener("DOMContentLoaded",function(){document.body.appendChild(b);});})();</script>`;
+}
+
+function widgetInjection(prefix: string, persona: StanPressAiPersona, chimera?: Parameters<typeof personaConfigScript>[1]): string {
+  // Inert carrier (type=text/plain is never fetched/executed) records
+  // the engine URL for tooling; the loader does the real lazy load.
+  return `${personaConfigScript(persona, chimera)}\n`
+    + `<script type="text/plain" data-stanpress-ai-engine src="${prefix}stanpress-ai/stanpress-ai.js"></script>\n`
+    + widgetLoaderScript(prefix, persona.personaName);
+}
+
+function ensureBodyAttr(html: string): string {
+  const body = scanTags(html, "body")[0];
+  if (!body || hasAttr(body.attrs, "data-stanpress-ai-widget")) return html;
+  const insertAt = body.start + "<body".length + body.attrs.length;
+  return `${html.slice(0, insertAt)} data-stanpress-ai-widget${html.slice(insertAt)}`;
+}
+
+/** Remove every widget injection (config, engine, loader, body attr).
+ * Text/comment mentions of the engine path are left alone. */
+export function stripWidgetInjection(html: string): string {
+  const scripts = scanTags(html, "script")
+    .filter((t) => isEngineScript(t) || isConfigScript(t) || isLoaderScript(t));
+  let out = html;
+  for (const t of [...scripts].sort((a, b) => b.start - a.start)) {
+    let { start, end } = t;
+    if (out[start - 1] === "\n") start -= 1;
+    out = out.slice(0, start) + out.slice(end);
+  }
+  const body = scanTags(out, "body")[0];
+  if (body && hasAttr(body.attrs, "data-stanpress-ai-widget")) {
+    const cleaned = body.tag.replace(/\s+data-stanpress-ai-widget(?=[\s>])/i, "");
+    out = out.slice(0, body.start) + cleaned + out.slice(body.start + body.tag.length);
+  }
+  const htmlTag = scanTags(out, "html")[0];
+  if (htmlTag && hasAttr(htmlTag.attrs, "data-stanpress-ai-widget")) {
+    const cleaned = htmlTag.tag.replace(/\s+data-stanpress-ai-widget(?=[\s>])/i, "");
+    out = out.slice(0, htmlTag.start) + cleaned + out.slice(htmlTag.start + htmlTag.tag.length);
+  }
+  return out;
+}
+
+export function hasWidgetInjection(html: string): boolean {
+  return scanTags(html, "script").some(
+    (t) => isEngineScript(t) || isLoaderScript(t));
+}
+
+/** A generated ai-chat.html (current marker, or the pre-marker shape)
+ * may be overwritten/removed; a user's own page is never touched. */
+export function isGeneratedAiChatPage(html: string): boolean {
+  return html.includes("<!-- stanpress-ai:generated")
+    || (html.includes("data-stanpress-ai-harness")
+      && html.includes("spai-disclosure")
+      && /stanpress-ai\/stanpress-ai\.js/.test(html));
+}
+
 export function injectWidget(
   html: string,
   pagePath: string,
   personaInput?: StanPressAiOptions["persona"] | string,
-  chimera?: { chimeraEnabled?: boolean; chimeraMode?: string; jepaEnabled?: boolean; calculatorGroundingEnabled?: boolean; reasoningPreset?: string; sleepConsolidationEnabled?: boolean; uncertaintyRouterEnabled?: boolean; escalationEnabled?: boolean; escalationUrl?: string; proofTraceEnabled?: boolean; codeVerificationEnabled?: boolean; multihopEnabled?: boolean; skillLibraryEnabled?: boolean; frontierTrainingEnabled?: boolean; webgpuEnabled?: boolean; errorTaxonomyEnabled?: boolean; knowledgeCoverageEnabled?: boolean; hierarchicalMemoryEnabled?: boolean; repoCodingEnabled?: boolean; multimodalEnabled?: boolean; weightEditorEnabled?: boolean; weightEditorMaxEvaluations?: number; weightEditorMaxMs?: number; weightEditorMaxDelta?: number; chimeraWeightEditorEnabled?: boolean; chimeraWeightBranchBudget?: number; chimeraWeightMaxCoordinatesPerBranch?: number; },
+  chimera?: Parameters<typeof personaConfigScript>[1],
 ): string {
-  if (html.includes("stanpress-ai/stanpress-ai.js")) return html;
   const prefix = rootPrefix(pagePath);
-  let out = html.replace(/<body([^>]*)>/i, (m, attrs: string) =>
-    attrs.includes("data-stanpress-ai-widget") ? m : `<body${attrs} data-stanpress-ai-widget>`);
-  const tag = `${personaConfigScript(sanitizePersona(personaInput), chimera)}\n` +
-    `<script src="${prefix}stanpress-ai/stanpress-ai.js" defer></script>`;
-  out = out.includes("</body>") ? out.replace("</body>", `${tag}\n</body>`) : `${out}\n${tag}\n`;
+  const persona = sanitizePersona(personaInput);
+  const injection = widgetInjection(prefix, persona, chimera);
+  // Already exactly this injection: byte-identical no-op.
+  if (html.includes(injection)
+    && scanTags(html, "body").some((b) => hasAttr(b.attrs, "data-stanpress-ai-widget"))) {
+    return html;
+  }
+  const scripts = scanTags(html, "script");
+  const existing = scripts.filter(
+    (t) => isEngineScript(t) || isConfigScript(t) || isLoaderScript(t));
+  if (existing.length) {
+    // Re-publish: update the inline config/injection in place instead
+    // of skipping because an engine tag is already present.
+    const stripped = stripWidgetInjection(html);
+    const first = existing[0]!;
+    // Insertion point in the stripped document: same offset minus the
+    // removed spans before it (none — first is earliest), clamped.
+    const at = Math.min(first.start, stripped.length);
+    const before = stripped.slice(0, at).replace(/\n$/, "");
+    const after = stripped.slice(at).replace(/^\n/, "");
+    const joined = `${before}\n${injection}${after ? `\n${after}` : "\n"}`;
+    const out = ensureBodyAttr(joined);
+    // Idempotent: identical re-injection returns the input unchanged.
+    return out === html ? html : out;
+  }
+  let out = ensureBodyAttr(html);
+  const bodyClose = out.toLowerCase().lastIndexOf("</body>");
+  out = bodyClose === -1
+    ? `${out}\n${injection}\n`
+    : `${out.slice(0, bodyClose)}${injection}\n${out.slice(bodyClose)}`;
   return out;
 }
 
+/** Remove all Orion-Synthexis footprint from an export list: generated
+ * ai-chat.html, stanpress-ai/*, and widget injections. A user's own
+ * ai-chat.html (no generated marker) is preserved. Returns the input
+ * unchanged (same reference) when there is no footprint. */
+export function stripAiFootprint(files: LocalSiteFile[]): LocalSiteFile[] {
+  let changed = false;
+  const out: LocalSiteFile[] = [];
+  for (const file of files) {
+    if (file.path.startsWith(AI_ASSET_DIR)) { changed = true; continue; }
+    if (file.path === AI_CHAT_PAGE && file.content !== undefined
+      && isGeneratedAiChatPage(file.content)) { changed = true; continue; }
+    if (file.content !== undefined && /\.html?$/i.test(file.path)) {
+      const stripped = stripWidgetInjection(file.content);
+      if (stripped !== file.content) {
+        changed = true;
+        out.push({ ...file, content: stripped });
+        continue;
+      }
+    }
+    out.push(file);
+  }
+  return changed ? out : files;
+}
+
 /**
- * Apply Orion-Synthexis to an export file list. Disabled (plugin inactive /
- * toggle off) returns the input unchanged — zero footprint.
+ * Apply Orion-Synthexis to an export file list. Disabled (plugin
+ * inactive / toggle off), or chat page AND widget both off, removes
+ * any stale footprint from a previous publish — zero footprint, not
+ * merely "no new files". Chat-page off removes the generated
+ * ai-chat.html; widget off removes injections; gated-off modules are
+ * not written (and stale copies are removed).
  */
 export function augmentExportWithAi(
   files: LocalSiteFile[],
   options: StanPressAiOptions,
 ): LocalSiteFile[] {
-  if (!options.enabled) return files;
-  const chatPage = options.chatPage !== false;
-  const widget = options.widget !== false;
+  const enabled = coerceAiBool(options.enabled, false);
+  const chatPage = coerceAiBool(options.chatPage, true);
+  const widget = coerceAiBool(options.widget, true);
+  if (!enabled || (!chatPage && !widget)) return stripAiFootprint(files);
+  const on = (v: unknown) => coerceAiBool(v, true);
   const persona = personaOf(options);
+  const siteName = sanitizeSiteName(options.siteName);
   const index = buildKnowledgeIndex(files, {
-    siteName: options.siteName ?? "",
+    siteName,
     persona,
     identity: options.identity,
     soulMd: options.soulMd,
@@ -539,39 +800,59 @@ export function augmentExportWithAi(
     personalityMd: options.personalityMd,
   });
   const byPath = new Map(files.map((f) => [f.path, { ...f }]));
-  byPath.set(`${AI_ASSET_DIR}stanpress-ai.js`, {
-    path: `${AI_ASSET_DIR}stanpress-ai.js`,
-    content: engineSource,
-  });
-  byPath.set(`${AI_ASSET_DIR}stanpress-ai-reason.js`, {
-    path: `${AI_ASSET_DIR}stanpress-ai-reason.js`,
-    content: reasonSource,
-  });
-  // Lazy modules: loaded by the core engine only when a question needs
-  // them. All purely static, relative paths — GitHub Pages (project
-  // subpath or custom domain) and Cloudflare Pages free tiers both OK;
-  // every file is far under Cloudflare's 25 MiB per-file limit.
-  for (const [name, content] of [
-    ["stanpress-ai-harness.js", harnessSource],
-    ["stanpress-ai-kb.js", kbSource],
-    ["stanpress-ai-fluency.js", fluencySource],
-    ["stanpress-ai-symbolic.js", symbolicSource],
-    ["stanpress-ai-ml.js", mlSource],
-    ["stanpress-ai-extra.js", extraSource],
-    ["stanpress-ai-reasoning.js", reasoningSource],
-    // Architecture additions (sleep consolidation/router/proof/
-    // injection/governor/adapters + code verification/multi-hop/
-    // skill library): lazy, chat-open only, never default payload.
-    ["stanpress-ai-plus.js", plusSource],
-    ["stanpress-ai-skills.js", skillsSource],
-    // Frontier-gap round: training/WebGPU, taxonomy/coverage/
-    // hierarchical memory, repo coding/multimodal — lazy.
-    ["stanpress-ai-frontier-training.js", frontierTrainingSource],
-    ["stanpress-ai-frontier-knowledge.js", frontierKnowledgeSource],
-    ["stanpress-ai-frontier-code.js", frontierCodeSource],
-    ["stanpress-ai-frontier-weights.js", frontierWeightsSource],
-  ] as const) {
+  // Start from a clean AI asset dir so gated-off/stale modules vanish.
+  for (const path of [...byPath.keys()]) {
+    if (path.startsWith(AI_ASSET_DIR)) byPath.delete(path);
+  }
+  const put = (name: string, content: string) =>
     byPath.set(`${AI_ASSET_DIR}${name}`, { path: `${AI_ASSET_DIR}${name}`, content });
+  put("stanpress-ai.js", engineSource);
+  put("stanpress-ai-reason.js", reasonSource);
+  // Lazy modules, gated by their toggles/preset: a disabled feature's
+  // module is not exported at all (the engine's lazy loader treats a
+  // missing module as unavailable). All purely static, relative
+  // paths — GitHub Pages and Cloudflare Pages free tiers both OK.
+  const modules: Array<[string, string, boolean]> = [
+    ["stanpress-ai-harness.js", harnessSource, chatPage],
+    ["stanpress-ai-kb.js", kbSource, true],
+    ["stanpress-ai-fluency.js", fluencySource, true],
+    ["stanpress-ai-symbolic.js", symbolicSource, true],
+    ["stanpress-ai-ml.js", mlSource, on(options.multimodalEnabled)],
+    ["stanpress-ai-extra.js", extraSource, true],
+    ["stanpress-ai-reasoning.js", reasoningSource,
+      normalizeReasoningPreset(options.reasoningPreset) !== "off"],
+    ["stanpress-ai-plus.js", plusSource,
+      on(options.sleepConsolidationEnabled) || on(options.uncertaintyRouterEnabled)
+      || on(options.proofTraceEnabled) || coerceAiBool(options.escalationEnabled, false)],
+    ["stanpress-ai-skills.js", skillsSource,
+      on(options.skillLibraryEnabled) || on(options.codeVerificationEnabled)
+      || on(options.multihopEnabled)],
+    ["stanpress-ai-frontier-training.js", frontierTrainingSource,
+      on(options.frontierTrainingEnabled)],
+    ["stanpress-ai-frontier-knowledge.js", frontierKnowledgeSource,
+      on(options.knowledgeCoverageEnabled) || on(options.hierarchicalMemoryEnabled)
+      || on(options.errorTaxonomyEnabled)],
+    ["stanpress-ai-frontier-code.js", frontierCodeSource,
+      on(options.repoCodingEnabled) || on(options.multimodalEnabled)],
+    ["stanpress-ai-frontier-weights.js", frontierWeightsSource,
+      on(options.weightEditorEnabled) || on(options.chimeraWeightEditorEnabled)],
+    // Phase-2 verification: lazy siblings, exported only when BOTH
+    // the code-verification loop and the verify toggle are on;
+    // never part of the default (core) payload.
+    ["stanpress-ai-verify.js", verifySource,
+      on(options.codeVerificationEnabled) && on(options.codeVerifyEnabled)],
+    ["stanpress-ai-verify-langs.js", verifyLangsSource,
+      on(options.codeVerificationEnabled) && on(options.codeVerifyEnabled)],
+    // Additions round: lazy, exported when any addition toggle on.
+    ["stanpress-ai-additions.js", additionsSource,
+      on(options.failureCurriculumEnabled) || on(options.selfConsistencyEnabled)
+      || on(options.citationVerifierEnabled) || on(options.goldenRegressionEnabled)
+      || on(options.redTeamEnabled) || on(options.proofCheckerEnabled)
+      || on(options.provenanceManifestEnabled) || on(options.diagnosticsEnabled)
+      || on(options.multilingualEnabled) || on(options.accessibilityEnabled)],
+  ];
+  for (const [name, content, include] of modules) {
+    if (include) put(name, content);
   }
   // GitHub Pages: bypass Jekyll so underscore folders in the site are
   // served as-is. Harmless on Cloudflare Pages / other static hosts.
@@ -579,34 +860,33 @@ export function augmentExportWithAi(
   // Identity defaults exported as editable files + JSON. Visitors
   // override locally in the harness; their versions never leave
   // their browser and are never harvested by this site.
-  byPath.set(`${AI_ASSET_DIR}identity.json`, {
-    path: `${AI_ASSET_DIR}identity.json`,
-    content: `${JSON.stringify({
-      version: 1, generator: "stanpress-ai", identity: index.identity,
-    }, null, 2)}\n`,
-  });
+  put("identity.json", `${JSON.stringify({
+    version: 1, generator: "stanpress-ai", identity: index.identity,
+  }, null, 2)}\n`);
   for (const f of IDENTITY_FILES) {
-    byPath.set(`${AI_ASSET_DIR}${f.file}`, {
-      path: `${AI_ASSET_DIR}${f.file}`,
-      content: `${index.identity[f.key]}\n`,
-    });
+    put(f.file, `${index.identity[f.key]}\n`);
   }
-  byPath.set(`${AI_ASSET_DIR}knowledge.json`, {
-    path: `${AI_ASSET_DIR}knowledge.json`,
-    content: `${JSON.stringify(index)}\n`,
-  });
+  put("knowledge.json", `${JSON.stringify(index)}\n`);
+  const existingChat = byPath.get(AI_CHAT_PAGE);
   if (chatPage) {
-    byPath.set(AI_CHAT_PAGE, {
-      path: AI_CHAT_PAGE,
-      content: aiChatPageHtml(options.siteName ?? "", persona, options),
-    });
-  }
-  if (widget) {
-    for (const file of byPath.values()) {
-      if (file.content !== undefined && /\.html?$/i.test(file.path) && file.path !== AI_CHAT_PAGE) {
-        file.content = injectWidget(file.content, file.path, persona, options);
-      }
+    // Never overwrite a user's own ai-chat.html (no generated marker).
+    if (!existingChat || existingChat.content === undefined
+      || isGeneratedAiChatPage(existingChat.content)) {
+      byPath.set(AI_CHAT_PAGE, {
+        path: AI_CHAT_PAGE,
+        content: aiChatPageHtml(siteName, persona, options),
+      });
     }
+  } else if (existingChat?.content !== undefined
+    && isGeneratedAiChatPage(existingChat.content)) {
+    byPath.delete(AI_CHAT_PAGE);
+  }
+  for (const file of byPath.values()) {
+    if (file.content === undefined || !/\.html?$/i.test(file.path)
+      || file.path === AI_CHAT_PAGE) continue;
+    file.content = widget
+      ? injectWidget(file.content, file.path, persona, options)
+      : stripWidgetInjection(file.content);
   }
   return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
@@ -633,6 +913,9 @@ export const stanpressAiModuleBytes = (): Record<string, number> => {
     "stanpress-ai-frontier-knowledge.js": enc.encode(frontierKnowledgeSource).length,
     "stanpress-ai-frontier-code.js": enc.encode(frontierCodeSource).length,
     "stanpress-ai-frontier-weights.js": enc.encode(frontierWeightsSource).length,
+    "stanpress-ai-verify.js": enc.encode(verifySource).length,
+    "stanpress-ai-verify-langs.js": enc.encode(verifyLangsSource).length,
+    "stanpress-ai-additions.js": enc.encode(additionsSource).length,
   };
 };
 /** Cloudflare Pages free-tier per-file ceiling (25 MiB); GitHub Pages

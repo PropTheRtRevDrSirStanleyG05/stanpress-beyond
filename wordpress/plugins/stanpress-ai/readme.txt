@@ -4,7 +4,7 @@ Tags: ai, chat, knowledge base, coding, static site
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.5
+Stable tag: 0.6.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -74,6 +74,51 @@ No. Standard WordPress is fully supported. StanPress Beyond is only
 needed for the static-export workflow.
 
 == Changelog ==
+
+= 0.6.6 =
+* Bug hunt A/B/C: Plugins toggles that could never turn off,
+  stale AI footprint on re-publish, host mirror dropping
+  toggles, verifier forgery, repo-loop test overwrite,
+  calculator date-subtraction override, Titans/Chimera NaN
+  poisoning, stale IndexedDB shadowing, weight-editor budget
+  bypass + prototype pollution, quadratic/memory DoS, REST
+  leaks, missing disclosures, eager loading — all fixed with
+  regression tests.
+* Remainders: PHP linted with a real PHP 8.3 binary (9/9
+  clean); standard-WP widget now loads only a 4,451 B loader
+  (engine/knowledge fetch on first click, disclosures in the
+  button's accessible name); real-browser validation found and
+  fixed a Worker bootstrap bug that timed out every Worker
+  verification in a real browser.
+* Ten additions (lazy, Plugins toggles): failure-driven
+  curriculum, self-consistency voting, citation verifier,
+  golden regression canary, red-team suite, math proof
+  checker lite, provenance/licensing manifest, local-only
+  diagnostics, multilingual perception, accessibility.
+* Citation verifier is a lexical+semantic hybrid (0.75
+  semantic HDC768 + 0.25 lexical, hard numeral/entity/
+  negation/antonym gates win): precision 1.000, recall 1.000
+  on the 36-case fixture. Similarity + gates is not formal
+  entailment.
+* Phase-2 code verification: twelve mechanisms (static, types,
+  unit, property, fuzz, differential, mutation, contracts,
+  symbolic, taint, complexity, coverage) plus dependency/license
+  audit, and 18 language adapters, as lazy-loaded client-side
+  siblings — exported/loaded only when both code-verification
+  toggles are on in Plugins settings (code_verify_enabled,
+  default on; code_verify_max_ms budget, default 5000), never in
+  the default payload. JavaScript/TypeScript execute in a Worker
+  sandbox and earn 'verified' only with a passing oracle (unit
+  examples, spec properties, or differential reference); SQL is
+  static in the answer path (mini-engine SELECT subset is
+  caller-invoked only) and WAT is validate/compile-only (never
+  assembled or run), both capped at 'static-verified'; the other
+  14 languages (Python — no runtime ships — Rust, C, C++, Java,
+  Kotlin, C#, Go, PHP, Ruby, Swift, Lua, HTML/CSS, Shell) are
+  static-only and likewise capped at 'static-verified', never
+  'verified'. Labels/proof attach to the answer attribution and
+  proof trace; a Titans verified trace is written only for
+  'verified' code.
 
 = 0.6.5 =
 * Chimera Memory Layer weight programming: the Weight-Space

@@ -264,8 +264,8 @@ describe("export integration", () => {
   });
 
   it("engine version bumped, harness version matches", () => {
-    expect(AI.version).toBe("0.6.5");
-    expect(H.version).toBe("0.6.5");
+    expect(AI.version).toBe("0.6.6");
+    expect(H.version).toBe("0.6.6");
   });
 
   it("privacy disclosure: fixed wording, every exported surface", () => {
@@ -293,11 +293,11 @@ describe("export integration", () => {
       expect(byPath.get(asset)).toContain("never harvests them to improve");
       expect(byPath.get(asset)).toContain("help build other AI");
     }
-    // PHP shortcode/block + settings carry it too; plugin is 0.6.5.
+    // PHP shortcode/block + settings carry it too; plugin is 0.6.6.
     const php = readFileSync(join(assets, "../stanpress-ai.php"), "utf8");
     expect(php).toContain("stanpress-ai-privacy-disclosure");
     expect(php).toContain("never harvests them to improve");
-    expect(php).toContain("Version:           0.6.5");
-    expect(php).toContain("'STANPRESS_AI_VERSION', '0.6.5'");
+    expect(php).toContain("Version:           0.6.6");
+    expect(php).toContain("'STANPRESS_AI_VERSION', '0.6.6'");
   });
 });

@@ -33,6 +33,87 @@ interface ImportProgressUi {
   batch: number; batches: number; attempt?: number;
 }
 
+
+type AiMirror = NonNullable<UiSite['stanpressAi']>;
+
+/** WP option values may be booleans, 0/1, or 'false'/'0' strings
+ * (restored/hand-edited profiles): 'false' is OFF, never truthy-on. */
+function aiBool(value: unknown, fallback: boolean): boolean {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) && value !== 0;
+  if (typeof value === 'string') {
+    const v = value.trim().toLowerCase();
+    if (['false', '0', 'no', 'off', ''].includes(v)) return false;
+    if (['true', '1', 'yes', 'on'].includes(v)) return true;
+  }
+  return fallback;
+}
+function aiNum(value: unknown, fallback: number): number {
+  const n = typeof value === 'number' ? value
+    : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  return Number.isFinite(n) ? n : fallback;
+}
+function aiStr(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/** Map the live WP stanpress_ai_settings option to the host mirror.
+ * Every Plugins toggle is carried, including the frontier seven and
+ * site_name — dropping any here silently reverts it on publish. */
+export function mapAiSettings(ai: Record<string, unknown>): AiMirror {
+  const st = (ai.settings ?? {}) as Record<string, unknown>;
+  return {
+    enabled: aiBool(ai.pluginActive, false) && aiBool(st.enabled, true),
+    chatPage: aiBool(st.chat_page, true), widget: aiBool(st.widget, true),
+    siteName: aiStr(st.site_name).slice(0, 200),
+    personaName: aiStr(st.persona_name),
+    personaVoice: aiStr(st.persona_voice),
+    soulMd: aiStr(st.soul_md),
+    memoryMd: aiStr(st.memory_md),
+    personalityMd: aiStr(st.personality_md),
+    chimeraEnabled: aiBool(st.chimera_enabled, true),
+    chimeraMode: aiStr(st.chimera_mode) || 'mal',
+    jepaEnabled: aiBool(st.jepa_enabled, true),
+    calculatorGroundingEnabled: aiBool(st.calculator_grounding_enabled, true),
+    reasoningPreset: aiStr(st.reasoning_preset) || '1b',
+    sleepConsolidationEnabled: aiBool(st.sleep_consolidation_enabled, true),
+    uncertaintyRouterEnabled: aiBool(st.uncertainty_router_enabled, true),
+    escalationEnabled: aiBool(st.escalation_enabled, false),
+    escalationUrl: aiStr(st.escalation_url),
+    proofTraceEnabled: aiBool(st.proof_trace_enabled, true),
+    codeVerificationEnabled: aiBool(st.code_verification_enabled, true),
+    codeVerifyEnabled: aiBool(st.code_verify_enabled, true),
+    codeVerifyMaxMs: aiNum(st.code_verify_max_ms, 5000),
+    multihopEnabled: aiBool(st.multihop_enabled, true),
+    skillLibraryEnabled: aiBool(st.skill_library_enabled, true),
+    frontierTrainingEnabled: aiBool(st.frontier_training_enabled, true),
+    failureCurriculumEnabled: aiBool(st.failure_curriculum_enabled, true),
+    selfConsistencyEnabled: aiBool(st.self_consistency_enabled, true),
+    citationVerifierEnabled: aiBool(st.citation_verifier_enabled, true),
+    goldenRegressionEnabled: aiBool(st.golden_regression_enabled, true),
+    redTeamEnabled: aiBool(st.red_team_enabled, true),
+    proofCheckerEnabled: aiBool(st.proof_checker_enabled, true),
+    provenanceManifestEnabled: aiBool(st.provenance_manifest_enabled, true),
+    diagnosticsEnabled: aiBool(st.diagnostics_enabled, true),
+    multilingualEnabled: aiBool(st.multilingual_enabled, true),
+    accessibilityEnabled: aiBool(st.accessibility_enabled, true),
+    webgpuEnabled: aiBool(st.webgpu_enabled, true),
+    errorTaxonomyEnabled: aiBool(st.error_taxonomy_enabled, true),
+    knowledgeCoverageEnabled: aiBool(st.knowledge_coverage_enabled, true),
+    hierarchicalMemoryEnabled: aiBool(st.hierarchical_memory_enabled, true),
+    repoCodingEnabled: aiBool(st.repo_coding_enabled, true),
+    multimodalEnabled: aiBool(st.multimodal_enabled, true),
+    weightEditorEnabled: aiBool(st.weight_editor_enabled, true),
+    weightEditorMaxEvaluations: aiNum(st.weight_editor_max_evaluations, 240),
+    weightEditorMaxMs: aiNum(st.weight_editor_max_ms, 8000),
+    weightEditorMaxDelta: aiNum(st.weight_editor_max_delta, 1.0),
+    chimeraWeightEditorEnabled: aiBool(st.chimera_weight_editor_enabled, true),
+    chimeraWeightBranchBudget: aiNum(st.chimera_weight_branch_budget, 0.35),
+    chimeraWeightMaxCoordinatesPerBranch: aiNum(st.chimera_weight_max_coordinates_per_branch, 512),
+  };
+}
+
 export function EditorScreen({
   site, pulled, dirty, onEdit, onPull, pulling, conflict, githubConnected,
   iaSession, iaEmail, onOpenPush, onExportZip, onExportFolder, onNavigate, notify, onStanpressAiSync,
@@ -47,9 +128,9 @@ export function EditorScreen({
   githubConnected: boolean;
   iaSession: IaSession | null;
   iaEmail: string;
-  onOpenPush: () => void;
-  onExportZip: () => void;
-  onExportFolder: () => void;
+  onOpenPush: (ai?: NonNullable<UiSite['stanpressAi']>) => void;
+  onExportZip: (ai?: NonNullable<UiSite['stanpressAi']>) => void;
+  onExportFolder: (ai?: NonNullable<UiSite['stanpressAi']>) => void;
   onNavigate: (screen: Screen) => void;
   notify: (kind: 'success' | 'error' | 'info', message: string) => void;
   onStanpressAiSync: (ai: NonNullable<UiSite['stanpressAi']>) => void;
@@ -151,38 +232,7 @@ export function EditorScreen({
         : handle.settingsSummary ?? '');
       try {
         const ai = await handle.readAiSettings?.();
-        if (ai) {
-          const st = (ai.settings ?? {}) as Record<string, unknown>;
-          onStanpressAiSync({
-            enabled: Boolean(ai.pluginActive) && st.enabled !== false,
-            chatPage: st.chat_page !== false, widget: st.widget !== false,
-            personaName: typeof st.persona_name === 'string' ? st.persona_name : '',
-            personaVoice: typeof st.persona_voice === 'string' ? st.persona_voice : '',
-            soulMd: typeof st.soul_md === 'string' ? st.soul_md : '',
-            memoryMd: typeof st.memory_md === 'string' ? st.memory_md : '',
-            personalityMd: typeof st.personality_md === 'string' ? st.personality_md : '',
-            chimeraEnabled: st.chimera_enabled !== false,
-            chimeraMode: typeof st.chimera_mode === 'string' ? st.chimera_mode : 'mal',
-            jepaEnabled: st.jepa_enabled !== false,
-            calculatorGroundingEnabled: st.calculator_grounding_enabled !== false,
-            reasoningPreset: typeof st.reasoning_preset === 'string' ? st.reasoning_preset : '1b',
-            sleepConsolidationEnabled: st.sleep_consolidation_enabled !== false,
-            uncertaintyRouterEnabled: st.uncertainty_router_enabled !== false,
-            escalationEnabled: st.escalation_enabled === true,
-            escalationUrl: typeof st.escalation_url === 'string' ? st.escalation_url : '',
-            proofTraceEnabled: st.proof_trace_enabled !== false,
-            codeVerificationEnabled: st.code_verification_enabled !== false,
-            multihopEnabled: st.multihop_enabled !== false,
-            skillLibraryEnabled: st.skill_library_enabled !== false,
-            weightEditorEnabled: st.weight_editor_enabled !== false,
-            weightEditorMaxEvaluations: typeof st.weight_editor_max_evaluations === 'number' ? st.weight_editor_max_evaluations : 240,
-            weightEditorMaxMs: typeof st.weight_editor_max_ms === 'number' ? st.weight_editor_max_ms : 8000,
-            weightEditorMaxDelta: typeof st.weight_editor_max_delta === 'number' ? st.weight_editor_max_delta : 1.0,
-            chimeraWeightEditorEnabled: st.chimera_weight_editor_enabled !== false,
-            chimeraWeightBranchBudget: typeof st.chimera_weight_branch_budget === 'number' ? st.chimera_weight_branch_budget : 0.35,
-            chimeraWeightMaxCoordinatesPerBranch: typeof st.chimera_weight_max_coordinates_per_branch === 'number' ? st.chimera_weight_max_coordinates_per_branch : 512,
-          });
-        }
+        if (ai) onStanpressAiSync(mapAiSettings(ai));
       } catch { /* mirror keeps last synced values */ }
       if (handle.importCancelled) setBoot('cancelled');
       else if (handle.importError) { setBoot('import-error'); setBootError(handle.importError); }
@@ -222,8 +272,13 @@ export function EditorScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pulled, site?.id]);
 
-  /** Pull WP edits into the draft automatically before publish/export. */
-  async function syncThen(action: () => void) {
+  /** Pull WP edits into the draft automatically before publish/export.
+   * AI settings are re-read from WordPress at this moment (not the
+   * boot snapshot): toggles changed in Plugins since boot must be
+   * what publish/export uses, and the fresh mirror is handed to the
+   * action directly so stale React state cannot win. */
+  async function syncThen(action: (ai?: AiMirror) => void) {
+    let freshAi: AiMirror | undefined;
     if (boot === 'ready' && handleRef.current?.syncToDraft) {
       try {
         const changes = await handleRef.current.syncToDraft(settingsInRepo);
@@ -234,8 +289,15 @@ export function EditorScreen({
         notify('error', `Could not sync WordPress edits: ${errorMessage(err)}`);
         return;
       }
+      try {
+        const ai = await handleRef.current.readAiSettings?.();
+        if (ai) {
+          freshAi = mapAiSettings(ai);
+          onStanpressAiSync(freshAi);
+        }
+      } catch { /* keep last synced mirror */ }
     }
-    action();
+    action(freshAi);
   }
 
   if (!site) {
@@ -293,8 +355,10 @@ export function EditorScreen({
           WordPress). This panel only mirrors it: {site.stanpressAi?.enabled
             ? `on${site.stanpressAi.personaName ? ` · ${site.stanpressAi.personaName}` : ''}`
             : 'off — exports carry zero AI footprint'}.
-          It runs locally in each visitor&apos;s browser; their personal Knowledge Packs and chats stay on
-          their device — your website never harvests them.
+          {site.stanpressAi?.personaName || 'Orion-Synthexis'} is an Educational AI Technology developed by
+          STANBEYOND / The Stanley Garland Institute. It runs locally in each visitor&apos;s browser; their
+          personal Knowledge Packs and chats stay on their device — your website never harvests them to
+          improve this AI or to help build other AI.
         </p>
       </details>
 
