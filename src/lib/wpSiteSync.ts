@@ -5,10 +5,11 @@
 // reconstructEditedPage so paths/URLs/head/assets are preserved and
 // unedited pages produce no draft change at all. GPLv2+.
 import { htmlToBlocks, reconstructEditedPage } from "./transform";
+import { detectAuthors } from "./authorProfiles";
 
 export interface SiteFileLike { path: string; content: string; base64?: string }
-export interface WpPageImport { path: string; title: string; blocks: string }
-export interface WpPageExport { path: string; title: string; blocks: string; baseline: string }
+export interface WpPageImport { path: string; title: string; blocks: string; authorSlug?: string }
+export interface WpPageExport { path: string; title: string; blocks: string; baseline: string; authorSlug?: string }
 
 export const isHtmlPagePath = (p: string) => /\.html?$/i.test(p) && !/(^|\/)wp-(admin|includes|content|json)\//.test(p);
 
@@ -26,16 +27,22 @@ export function orderedPageFiles(files: SiteFileLike[]): SiteFileLike[] {
  *  never holds every page's blocks + one giant payload at once). */
 export function buildPageImportBatch(
   files: SiteFileLike[], dirty: Record<string, string> = {},
+  authorByPath: Record<string, string> = {},
 ): WpPageImport[] {
   return files.map((f) => {
     const imp = htmlToBlocks(dirty[f.path] ?? f.content);
-    return { path: f.path, title: imp.title || f.path, blocks: imp.blocks };
+    const authorSlug = authorByPath[f.path];
+    return { path: f.path, title: imp.title || f.path, blocks: imp.blocks,
+      ...(authorSlug ? { authorSlug } : {}) };
   });
 }
 
 /** All editable pages of a pulled site, homepage first. */
 export function buildPageImports(files: SiteFileLike[], dirty: Record<string, string> = {}): WpPageImport[] {
-  return buildPageImportBatch(orderedPageFiles(files), dirty);
+  // Confident primary author per page (archive/single byline/schema);
+  // listing pages stay with the administrator.
+  return buildPageImportBatch(orderedPageFiles(files), dirty,
+    detectAuthors(files).authorByPath);
 }
 
 /** Pages per runPHP import call. 412 pages = 17 small calls instead of
@@ -112,6 +119,10 @@ foreach ($d['pages'] as $p) {
     'meta_key' => '_stanpress_path', 'meta_value' => $p['path']]);
   $arr = ['post_type' => 'page', 'post_title' => $p['title'],
     'post_content' => $p['blocks'], 'post_status' => 'publish'];
+  if (!empty($p['authorSlug'])) {
+    $author = get_user_by('slug', $p['authorSlug']);
+    if ($author) $arr['post_author'] = $author->ID;
+  }
   if ($found) $arr['ID'] = $found[0]->ID;
   else $arr['post_name'] = sanitize_title(basename(dirname($p['path'])) === '.' ? basename($p['path'], '.html') : basename(dirname($p['path'])));
   $id = wp_insert_post(wp_slash($arr), true);
@@ -144,6 +155,10 @@ foreach ($d['pages'] as $p) {
     'meta_key' => '_stanpress_path', 'meta_value' => $p['path']]);
   $arr = ['post_type' => 'page', 'post_title' => $p['title'],
     'post_content' => $p['blocks'], 'post_status' => 'publish'];
+  if (!empty($p['authorSlug'])) {
+    $author = get_user_by('slug', $p['authorSlug']);
+    if ($author) $arr['post_author'] = $author->ID;
+  }
   if ($found) $arr['ID'] = $found[0]->ID;
   else $arr['post_name'] = sanitize_title(basename(dirname($p['path'])) === '.' ? basename($p['path'], '.html') : basename(dirname($p['path'])));
   $id = wp_insert_post(wp_slash($arr), true);
@@ -302,8 +317,10 @@ export const EXPORT_PHP = `<?php require '/wordpress/wp-load.php';
 $out = [];
 foreach (get_posts(['post_type' => ['page','post'], 'post_status' => ['publish','draft','private'],
   'posts_per_page' => -1, 'meta_key' => '_stanpress_path']) as $p) {
+  $author = get_user_by('id', $p->post_author);
   $out[] = ['path' => get_post_meta($p->ID, '_stanpress_path', true),
     'title' => $p->post_title, 'blocks' => $p->post_content,
+    'authorSlug' => $author ? $author->user_nicename : null,
     'baseline' => (string) get_post_meta($p->ID, '_stanpress_blocks', true)];
 }
 echo json_encode($out);`;

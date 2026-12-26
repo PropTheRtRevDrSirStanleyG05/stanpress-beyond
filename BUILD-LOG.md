@@ -1328,3 +1328,55 @@
   labels, plugin README verify/additions/citation sections,
   disclosures present on all surfaces. Local commit; push/tag/
   release handled by parent.
+
+- 2026-12-26 — **Author profile importing + pfps + password-less
+  profile selection (local, unreleased).** Synced local main with
+  remote f90ffee (trees were identical; merge af23a8b, qa/ untracked
+  preserved) and cherry-picked dependency sweep 998ac15 as cfaeb97
+  (Playground client/stage 3.1.72). New src/lib/authorProfiles.ts
+  detects authors generically (wp-json users, /author/<slug>/
+  archives, bylines, schema.org Person/Article, author feeds;
+  bio/website/socials; Gravatar/local/custom/remote pfp
+  classification, exact URL preserved) and assigns confident
+  primary-author pages (listings never assigned). Profiles ride in
+  .stanpress/settings.json (authors + authorSelection; no passwords,
+  no private emails — public only; deterministic, unedited publish
+  diff clean; reconstructed-theme mods no longer captured back, which
+  had drifted the profile each cycle). Patched-core
+  StanPress_Authors (wordpress/overlay/.../authors.php) creates/
+  updates WP users (conservative inferred roles, captured roles
+  preserved, existing admin never downgraded, random passwords
+  stored nowhere, local pfp -> media attachment, Gravatar/remote ->
+  avatar meta hotlink, initials only when no pfp/offline fallback)
+  and provides the password-less switcher inside WP (admin bar +
+  Users screen cards with pfps, switch back to administrator, new
+  posts default to selected author, selection persists per site),
+  gated on STANPRESS_AUTO_ADMIN so it is inert on any live/remote
+  WordPress. Host restores authors before page import (local pfp
+  bytes written to uploads) and surfaces the summary in the Editor.
+  Presence (read-only stanbeyond export): stanleyg (StanleyG, author,
+  Gravatar pfp, wp-json+archive+schema+byline, 158 assigned pages)
+  and trentenh (Trenten Hewitt, contributor, Gravatar pfp,
+  archive+schema only — absent from wp-json users, 1 assigned page);
+  nothing written to that repo. Verified: author unit tests 18/18;
+  live QA scripts/qa-authors.mjs 13/13 (generic multi-author fixture,
+  Users/switcher/post-as-author phone+desktop screenshots in
+  qa/authors/, fresh-boot round-trip, unedited diff clean); full
+  suite 1128/1128 (64 files; default-parallel run had 3 load
+  timeouts in AI tests, clean at --maxWorkers=2 --testTimeout=30000);
+  npm run build clean; Playground stage v3.1.72 verified
+  (NX_PARALLEL=1, 2465 files/325.1 MB staged, 42 delta files incl.
+  authors.php, manifest sha256 0fe1e3b95127…; default .cache path
+  hits an npm chown EPERM in this container's setgid dirs, staged
+  via --cache ~/workspace/pg-stage-cache). No push/tag/release.
+
+- 2026-12-26 — v0.1.12 version bump for release (Stanley approved push +
+  publish; plugin stays 0.6.6, unchanged). App 0.1.11->0.1.12 consistent:
+  package.json/lock, tauri.conf.json, Cargo.toml/lock (stanpress-beyond
+  entry only), core VERSION, UpdatesPanel; Android versionName 0.1.12 /
+  versionCode 1012 via Tauri scheme. Release notes
+  docs/release-notes-v0.1.12.md (author profiles + pfps, password-less
+  local profile switcher, dependency sweep). Docs audit: README status
+  through v0.1.12, checklist version proposal updated, VERSIONS.md sweep
+  table current. Preflight vs remote f90ffee: no file deletions, no
+  exec-mode changes — snapshot push viable.

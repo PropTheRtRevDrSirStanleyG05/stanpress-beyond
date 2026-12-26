@@ -43,6 +43,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 require_once ABSPATH . WPINC . '/stanpress/export.php';
 require_once ABSPATH . WPINC . '/stanpress/import.php';
 require_once ABSPATH . WPINC . '/stanpress/media.php';
+require_once ABSPATH . WPINC . '/stanpress/authors.php';
 require_once ABSPATH . WPINC . '/stanpress/rest-routes.php';
 
 /**
@@ -50,7 +51,7 @@ require_once ABSPATH . WPINC . '/stanpress/rest-routes.php';
  */
 class StanPress {
 
-	const VERSION        = '0.1.11';
+	const VERSION        = '0.1.12';
 	const REST_NAMESPACE = 'stanpress/v1';
 
 	const PROFILE_OPTION   = 'stanpress_site_profile';
@@ -80,6 +81,7 @@ class StanPress {
 	public static function bootstrap() {
 		StanPress_REST::register_hooks();
 		StanPress_Media::register_hooks();
+		StanPress_Authors::register_hooks();
 		self::register_branding_hooks();
 
 		add_action( 'wp_dashboard_setup', array( __CLASS__, 'register_dashboard_widget' ) );

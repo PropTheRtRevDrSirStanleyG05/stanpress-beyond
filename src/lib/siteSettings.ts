@@ -23,6 +23,11 @@
 //     the same profile never clobbers in-WordPress changes.
 // GPLv2+.
 import { parseSiteStyle } from "./siteStyle";
+import {
+  detectAuthors, mergeAuthors, sanitizeAuthors,
+  type AuthorProfile,
+} from "./authorProfiles";
+export type { AuthorProfile } from "./authorProfiles";
 import { orderedPageFiles, type SiteFileLike } from "./wpSiteSync";
 
 export const SETTINGS_PROFILE_PATH = ".stanpress/settings.json";
@@ -67,6 +72,13 @@ export interface SettingsProfile {
     og: Record<string, string>; twitter: Record<string, string>;
   };
   orionSynthexis: { pluginActive: boolean; settings: Record<string, unknown> };
+  /** Author profiles (display name/slug/bio/url/socials/pfp/role/
+   *  page assignment). No passwords, no private emails — see
+   *  authorProfiles.ts. Pfp URLs preserved byte-identical. */
+  authors: AuthorProfile[];
+  /** Selected local author profile slug for this site (password-less
+   *  switcher persists per site); absent = administrator. */
+  authorSelection?: string;
 }
 
 export function emptyProfile(source: SettingsProfile["source"]): SettingsProfile {
@@ -80,6 +92,7 @@ export function emptyProfile(source: SettingsProfile["source"]): SettingsProfile
     widgets: { sidebars: {}, options: {} },
     seo: { og: {}, twitter: {} },
     orionSynthexis: { pluginActive: false, settings: {} },
+    authors: [],
   };
 }
 
@@ -254,7 +267,11 @@ export function scrubProfile(p: SettingsProfile): SettingsProfile {
       }
       return { pluginActive: Boolean(orion.pluginActive), settings };
     })(),
-    menus: clean.menus ?? [] };
+    menus: clean.menus ?? [],
+    authors: sanitizeAuthors((clean as SettingsProfile).authors),
+    authorSelection: typeof (clean as SettingsProfile).authorSelection === "string"
+      && (clean as SettingsProfile).authorSelection
+      ? (clean as SettingsProfile).authorSelection : undefined };
 }
 
 /* ------------------------------------------------------------------ */
@@ -486,6 +503,10 @@ export function inferSettingsFromExport(files: SiteFileLike[]): SettingsProfile 
   if (footerItems.length)
     p.menus.push({ name: "Footer (reconstructed)", location: "footer", items: footerItems });
 
+  // Author profiles the export proves (archives/bylines/schema/
+  // wp-json/pfps). See authorProfiles.ts.
+  p.authors = detectAuthors(files).authors;
+
   // Inline plugin/theme config from sampled pages.
   for (const page of pages.slice(0, 10)) {
     for (const [k, v] of Object.entries(extractInlineConfig(page.content))) {
@@ -544,6 +565,8 @@ export function mergeProfiles(
     twitter: { ...inferred.seo.twitter, ...captured.seo.twitter },
   };
   merged.orionSynthexis = captured.orionSynthexis;
+  merged.authors = mergeAuthors(inferred.authors ?? [], captured.authors ?? []);
+  merged.authorSelection = captured.authorSelection ?? inferred.authorSelection;
   return scrubProfile(merged);
 }
 
@@ -636,6 +659,10 @@ $mods = [];
 foreach (wp_load_alloptions() as $name => $raw) {
   if (strpos($name, 'theme_mods_') !== 0) continue;
   $slug = substr($name, strlen('theme_mods_'));
+  // The reconstructed theme is a derived rendering copy: restore
+  // merges original-theme mods into it, so capturing it back would
+  // drift the profile on every cycle (unedited publish diff).
+  if ($slug === 'stanpress-reconstructed') continue;
   $value = maybe_unserialize($raw);
   if (is_array($value)) $mods[$slug] = $sp_scrub($value);
 }
@@ -710,6 +737,13 @@ echo json_encode([
     'pluginActive' => is_plugin_active('stanpress-ai/stanpress-ai.php'),
     'settings' => is_array($ai) ? $sp_scrub($ai) : [],
   ],
+  // Author profiles: no passwords, no private emails (public only
+  // when flagged public). Bootstrap admin is not a site author.
+  'authors' => class_exists('StanPress_Authors')
+    ? StanPress_Authors::capture_profiles() : [],
+  'authorSelection' => class_exists('StanPress_Authors')
+    && StanPress_Authors::selected_slug() !== ''
+    ? StanPress_Authors::selected_slug() : null,
 ]);`;
 }
 
@@ -942,6 +976,19 @@ if (!empty($d['orionSynthexis']['pluginActive'])) {
   $file = $plugin_file('stanpress-ai');
   if ($file && is_plugin_active($file)) deactivate_plugins($file, true);
 }
+// Author profiles: create/update WP users (random passwords stored
+// nowhere, private emails never restored), assign their imported
+// pages, restore the persisted local profile selection. Inferred
+// roles are capped in the core class; captured roles preserved.
+if (!empty($d['authors']) && is_array($d['authors'])
+  && class_exists('StanPress_Authors')) {
+  $author_result = StanPress_Authors::restore_profiles(
+    $d['authors'], $d['authorSelection'] ?? null,
+    (string) ($d['source'] ?? 'captured'));
+  $applied['authors'] = $author_result['users'] ?? 0;
+  if (empty($d['authorSelection']))
+    update_option('stanpress_selected_author_slug', '');
+}
 update_option('stanpress_settings_profile_applied', [
   'source' => $d['source'] ?? 'captured', 'applied' => $applied,
 ]);
@@ -958,5 +1005,6 @@ export function summarizeProfile(p: SettingsProfile): string {
   ];
   if (p.theme.customCss) parts.push("custom CSS");
   if (Object.keys(p.orionSynthexis.settings).length) parts.push("Orion-Synthexis settings");
+  if (p.authors?.length) parts.push(`${p.authors.length} author profile${p.authors.length === 1 ? "" : "s"}`);
   return parts.join(", ");
 }

@@ -25,6 +25,7 @@
 import * as LibModule from '../lib';
 import * as SiteStyle from '../lib/siteStyle';
 import * as WpSiteSync from '../lib/wpSiteSync';
+import * as AuthorProfiles from '../lib/authorProfiles';
 import type { ImportCheckpoint, ImportProgress } from '../lib/wpSiteSync';
 import { httpFetch } from '../lib/httpFetch';
 // Static import so Vite bundles the Playground client into dist/.
@@ -2141,6 +2142,9 @@ export interface PlaygroundHandle {
   /** Settings preservation summary / failure for this boot. */
   settingsSummary?: string;
   settingsError?: string;
+  /** Author profiles imported into WP (pfps + local switcher). */
+  authorsSummary?: string;
+  authorsError?: string;
   importedPages?: number;
   /** Set when WordPress booted but the site import failed/paused;
    *  the editor stays usable and resumeImport() retries in place. */
@@ -2225,7 +2229,7 @@ export async function bootPlaygroundAdapter(
     }),
   );
   // startPlaygroundWeb resolves with the client once connected; isReady()
-  // (3.1.71) settles when the blueprint has run and WP is navigable.
+  // (3.1.72) settles when the blueprint has run and WP is navigable.
   if (typeof raw?.isReady === 'function') await raw.isReady();
   else if (raw?.onReady && typeof raw.onReady.then === 'function') await raw.onReady;
   opts.onBooted?.();
@@ -2363,11 +2367,65 @@ export async function bootPlaygroundAdapter(
       settingsError = err instanceof Error ? err.message : String(err);
     }
   };
+  // Author profiles first: WP users (with pfps) must exist before
+  // pages import so each page lands with its correct author, and
+  // the password-less local switcher (admin bar + Users screen) has
+  // profiles to offer. Merged inferred+captured, same profile the
+  // settings restore uses; idempotent on re-boot/resume.
+  let authorsSummary: string | undefined;
+  let authorsError: string | undefined;
+  const doAuthors = async (): Promise<void> => {
+    if (!opts.files?.length) return;
+    try {
+      const settings = await import('../lib/siteSettings');
+      const inferred = settings.inferSettingsFromExport(opts.files);
+      const inRepo = settings.findSettingsProfile(opts.files, opts.dirty ?? {});
+      let cached: import('../lib/siteSettings').SettingsProfile | null = null;
+      try { cached = settings.parseProfile(localStorage.getItem(settingsCacheKey)); } catch { /* no cache */ }
+      const profile = settings.mergeProfiles(inferred, inRepo?.profile ?? cached);
+      if (!profile.authors.length) {
+        authorsSummary = 'No author profiles detected in this export.';
+        return;
+      }
+      // Local uploaded pfps: write the exact pulled bytes into WP
+      // uploads so PHP can register a media attachment. The repo
+      // file itself is never copied/altered on publish; Gravatar /
+      // remote pfps stay hotlinks (URL preserved byte-identical).
+      if (typeof raw?.writeFile === 'function') {
+        for (const author of profile.authors) {
+          const avatarPath = author.avatar?.path;
+          if (!avatarPath) continue;
+          const file = opts.files.find((f) => f.path === avatarPath);
+          if (!file) continue;
+          try {
+            await (raw.mkdirTree ?? raw.mkdir)?.call(
+              raw, '/wordpress/wp-content/uploads/stanpress-avatars');
+            const bytes = file.base64
+              ? Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0))
+              : new TextEncoder().encode(file.content);
+            await raw.writeFile(
+              `/wordpress/wp-content/uploads/stanpress-avatars/${avatarPath.split('/').pop()}`,
+              bytes);
+          } catch { /* avatar URL meta hotlink still applies */ }
+        }
+      }
+      const out = JSON.parse(await runPhp(AuthorProfiles.buildRestoreAuthorsPhp(
+        profile.authors,
+        { selection: profile.authorSelection, source: profile.source })));
+      if (out?.error) throw new Error(out.error);
+      authorsSummary = `Author profiles ready in WordPress: ${AuthorProfiles.summarizeAuthors(profile.authors)}. `
+        + 'Switch profiles password-less from the WordPress admin bar or Users screen (local Playground only).';
+      authorsError = undefined;
+    } catch (err) {
+      authorsError = err instanceof Error ? err.message : String(err);
+    }
+  };
   const doImport = async (signal?: AbortSignal): Promise<number> => {
     if (!opts.files?.length) return 0;
     try { await doStyle(); } catch (err) {
       styleError = err instanceof Error ? err.message : String(err);
     }
+    await doAuthors();
     const sync = WpSiteSync;
     const pageFiles = sync.orderedPageFiles(opts.files);
     const allPaths = pageFiles.map((f) => f.path);
@@ -2376,13 +2434,15 @@ export async function bootPlaygroundAdapter(
     let checkpoint: ImportCheckpoint | null = null;
     try { checkpoint = sync.parseImportCheckpoint(localStorage.getItem(LS_CHECKPOINT), key); } catch { /* fresh */ }
     const size = sync.IMPORT_BATCH_SIZE;
+    const authorByPath = AuthorProfiles.detectAuthors(opts.files).authorByPath;
     const result = await sync.runSiteImport({
       getAllPages: () => sync.buildPageImports(opts.files!, opts.dirty ?? {}),
       totalPages: pageFiles.length,
       allPaths,
       siteName: opts.siteName ?? 'StanPress Beyond',
       getBatch: (b) => sync.buildPageImportBatch(
-        pageFiles.slice(b * size, (b + 1) * size), opts.dirty ?? {}),
+        pageFiles.slice(b * size, (b + 1) * size), opts.dirty ?? {},
+        authorByPath),
       startBatch: checkpoint?.nextBatch ?? 0,
       alreadyImported: checkpoint?.imported ?? 0,
       runPhp,
@@ -2463,6 +2523,8 @@ export async function bootPlaygroundAdapter(
     styleError,
     settingsSummary,
     settingsError,
+    authorsSummary,
+    authorsError,
     inventory: inventoryItems,
     importError,
     importCancelled,

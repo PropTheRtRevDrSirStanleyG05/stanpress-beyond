@@ -140,6 +140,7 @@ export function EditorScreen({
   const [imported, setImported] = useState(0);
   const [styleNote, setStyleNote] = useState('');
   const [settingsNote, setSettingsNote] = useState('');
+  const [authorsNote, setAuthorsNote] = useState('');
   // Settings profile in repo on publish (default) vs device-only cache.
   const [settingsInRepo, setSettingsInRepo] = useState<boolean>(() => {
     try { return localStorage.getItem('stanpress-beyond:settings-in-repo') !== '0'; }
@@ -230,6 +231,9 @@ export function EditorScreen({
       setSettingsNote(handle.settingsError
         ? `Settings could not be restored: ${handle.settingsError}`
         : handle.settingsSummary ?? '');
+      setAuthorsNote(handle.authorsError
+        ? `Author profiles could not be imported: ${handle.authorsError}`
+        : handle.authorsSummary ?? '');
       try {
         const ai = await handle.readAiSettings?.();
         if (ai) onStanpressAiSync(mapAiSettings(ai));
@@ -359,6 +363,12 @@ export function EditorScreen({
           STANBEYOND / The Stanley Garland Institute. It runs locally in each visitor&apos;s browser; their
           personal Knowledge Packs and chats stay on their device — your website never harvests them to
           improve this AI or to help build other AI.
+        </p>
+      </details>
+
+      <details className="orion-details"><summary>Author profiles &amp; profile switching</summary>
+        <p className="field-hint">
+          {authorsNote || 'Author profiles detected in your export (archives, bylines, profile pictures) are imported as WordPress users. Switch who you are editing as — password-less, local Playground only — from the WordPress admin bar or Users screen; new posts default to the selected author. Profiles are preserved in .stanpress/settings.json with no passwords and no private emails.'}
         </p>
       </details>
 

@@ -23,3 +23,22 @@ updates:
       interval: weekly
     open-pull-requests-limit: 10
     labels: [dependencies, github-actions]
+
+  # Rust backend plugin manifest (path dependency of src-tauri; its own
+  # tauri/tauri-plugin pins are not covered by the /src-tauri entry).
+  - package-ecosystem: cargo
+    directory: /src-tauri/plugins/youtube-auth
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    labels: [dependencies, cargo]
+
+  # Committed Android Gradle files (YouTube-auth plugin + bundled
+  # tauri-api). The generated app project (src-tauri/gen/android) is
+  # gitignored and pinned by scripts/patch-android-deps.py instead.
+  - package-ecosystem: gradle
+    directory: /src-tauri/plugins/youtube-auth/android
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    labels: [dependencies, gradle]

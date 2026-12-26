@@ -1,0 +1,95 @@
+{
+  "results": [
+    {
+      "name": "fixture detection: 3 authors with pfps classified",
+      "ok": true,
+      "detail": "3 author profiles (Jane Doe, Marco Ruiz, Noor Haddad; 2 with profile pictures)"
+    },
+    {
+      "name": "stanbeyond (read-only): stanleyg + trentenh detected",
+      "ok": true,
+      "detail": "[{\"slug\":\"stanleyg\",\"displayName\":\"StanleyG\",\"role\":\"author\",\"avatarSource\":\"gravatar\",\"sources\":[\"author-archive\",\"byline\",\"schema-person\",\"wp-json\"],\"assignedPages\":158},{\"slug\":\"trentenh\",\"displayName\":\"Trenten Hewitt\",\"role\":\"contributor\",\"avatarSource\":\"gravatar\",\"sources\":[\"author-archive\",\"schema-person\"],\"assignedPages\":1}]"
+    },
+    {
+      "name": "capture: 3 authors, bootstrap admin excluded",
+      "ok": true,
+      "detail": "[\"jane-doe:author\",\"marco-ruiz:author\",\"noor-haddad:contributor\"]"
+    },
+    {
+      "name": "capture: pfp URLs byte-identical, local path kept",
+      "ok": true,
+      "detail": "[{\"url\":\"/wp-content/uploads/avatars/jane-doe.png\",\"source\":\"local\",\"path\":\"public/wp-content/uploads/avatars/jane-doe.png\"},{\"url\":\"https://secure.gravatar.com/avatar/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?s=96&d=mm&r=g\",\"source\":\"gravatar\"},null]"
+    },
+    {
+      "name": "capture: no passwords/private emails; public email kept",
+      "ok": true,
+      "detail": "placeholder/private emails absent from profile"
+    },
+    {
+      "name": "capture: page assignment round-trips in postPaths",
+      "ok": true,
+      "detail": "[[\"jane-doe\",2],[\"marco-ruiz\",2],[\"noor-haddad\",1]]"
+    },
+    {
+      "name": "browser: Users screen lists authors + local switcher with pfps",
+      "ok": true,
+      "detail": "cards=4"
+    },
+    {
+      "name": "browser: switched to Jane, new post editor as Jane",
+      "ok": true,
+      "detail": "http://127.0.0.1:9431/wp-admin/post-new.php adminbar=Jane Doe · Local profile"
+    },
+    {
+      "name": "browser: switched back to administrator",
+      "ok": true,
+      "detail": "http://127.0.0.1:9431/wp-admin/users.php adminbar=AD\nadmin · Local profile"
+    },
+    {
+      "name": "browser (phone): author list + switcher visible",
+      "ok": true,
+      "detail": "390x844 users.php"
+    },
+    {
+      "name": "browser (phone): switched to Marco, post editor as Marco",
+      "ok": true,
+      "detail": "http://127.0.0.1:9431/wp-admin/post-new.php adminbar=Marco Ruiz · Local profile"
+    },
+    {
+      "name": "round-trip: authors identical after fresh-boot restore",
+      "ok": true,
+      "detail": "boot2=jane-doe,marco-ruiz,noor-haddad"
+    },
+    {
+      "name": "round-trip: unedited publish diff clean",
+      "ok": true,
+      "detail": ".stanpress/settings.json deterministic"
+    }
+  ],
+  "stanbeyond": [
+    {
+      "slug": "stanleyg",
+      "displayName": "StanleyG",
+      "role": "author",
+      "avatarSource": "gravatar",
+      "sources": [
+        "author-archive",
+        "byline",
+        "schema-person",
+        "wp-json"
+      ],
+      "assignedPages": 158
+    },
+    {
+      "slug": "trentenh",
+      "displayName": "Trenten Hewitt",
+      "role": "contributor",
+      "avatarSource": "gravatar",
+      "sources": [
+        "author-archive",
+        "schema-person"
+      ],
+      "assignedPages": 1
+    }
+  ]
+}

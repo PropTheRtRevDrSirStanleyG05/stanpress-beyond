@@ -32,13 +32,13 @@ import zlib from "node:zlib";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // --- Pins (keep in sync with VERSIONS.md / package.json) -----------------
-export const PLAYGROUND_TAG = "v3.1.71"; // == @wp-playground/client 3.1.71
+export const PLAYGROUND_TAG = "v3.1.72"; // == @wp-playground/client 3.1.72
 export const PLAYGROUND_REPO = "https://github.com/WordPress/wordpress-playground.git";
 export const KEEP_PHP = "8.5";
 export const KEEP_WP = "7.2";
-/** Playground engines require npm >= 11.16; fallback pin (latest 11.x,
- *  verified 2026-12-18) used via npx when the system npm is older. */
-export const NPM_FALLBACK = "11.21.3";
+/** Playground engines require npm >= 11.16; fallback pin (latest stable,
+ *  verified 2026-12-26) used via npx when the system npm is older. */
+export const NPM_FALLBACK = "12.2.3";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {

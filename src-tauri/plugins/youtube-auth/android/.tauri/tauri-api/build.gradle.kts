@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "app.tauri"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 21
@@ -33,16 +33,16 @@ kotlin {
 
 dependencies {
 
-    implementation("androidx.core:core-ktx:1.7.0")
-    implementation("androidx.appcompat:appcompat:1.6.0")
-    implementation("com.google.android.material:material:1.7.0")
-    implementation("com.fasterxml.jackson.core:jackson-databind:2.15.3")
+    implementation("androidx.core:core-ktx:1.20.0")
+    implementation("androidx.appcompat:appcompat:1.8.0")
+    implementation("com.google.android.material:material:1.14.0")
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.23.1")
     // (de)serializes org.json values (JSObject, JSArray) as JSON objects and arrays
     // instead of as beans; org.json itself is part of the Android platform
-    implementation("com.fasterxml.jackson.datatype:jackson-datatype-json-org:2.15.3") {
+    implementation("com.fasterxml.jackson.datatype:jackson-datatype-json-org:2.23.1") {
         exclude(group = "org.json", module = "json")
     }
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.1.5")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
 }

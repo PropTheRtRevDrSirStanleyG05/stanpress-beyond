@@ -8,7 +8,7 @@
 // sync with the installed @wp-playground/client version (see DEPS.md).
 //
 // Verified live 2026-12-18 (round 2 QA, scripts/qa-boot.mjs): the patched
-// core boots in Playground's Node runtime (@wp-playground/cli 3.1.71,
+// core boots in Playground's Node runtime (@wp-playground/cli 3.1.72,
 // PHP 8.5) mounted at /wordpress with
 // wordpressInstallMode=install-from-existing-files-if-needed; Gutenberg,
 // the StanPress sidebar, stanpress/v1 REST and the wp-admin StanPress
@@ -70,7 +70,7 @@ export const PINNED_WP_VERSION = "7.2";
  * WordPress installation and the SQLite integration are handled by the
  * Playground runtime itself (wordpressInstallMode), NOT blueprint steps:
  * there are no installWordPress/installSqliteIntegration steps in
- * @wp-playground/blueprints 3.1.71 (verified against its schema).
+ * @wp-playground/blueprints 3.1.72 (verified against its schema).
  */
 export function buildBlueprint(opts: PlaygroundBootOptions = {}): PlaygroundBlueprint {
   const steps: BlueprintStep[] = [
@@ -123,7 +123,7 @@ export interface PlaygroundClientOptions {
   scope: string;
   blueprint: PlaygroundBlueprint;
   /** OPFS-backed persistence mount at /wordpress, when persist is on.
-   *  (startPlaygroundWeb has no `storage` option in 3.1.71 — persistence
+   *  (startPlaygroundWeb has no `storage` option in 3.1.72 — persistence
    *  is expressed as a mount; a `storage: "opfs"` key is silently
    *  ignored, verified against the client's .d.ts.) */
   mounts?: PlaygroundMount[];

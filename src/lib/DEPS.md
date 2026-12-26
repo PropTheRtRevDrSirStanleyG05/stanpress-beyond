@@ -1,6 +1,6 @@
 # src/lib dependencies
 
-Checked against npm `latest` on 2026-12-18. `src/lib` itself has **zero
+Checked against npm `latest` on 2026-12-26. `src/lib` itself has **zero
 runtime dependencies** — everything below is either dynamically imported by
 the app shell or dev-only. No React in lib.
 
@@ -8,7 +8,7 @@ the app shell or dev-only. No React in lib.
 
 | Package | Latest checked | Used by | Notes |
 |---|---|---|---|
-| `@wp-playground/client` | 3.1.71 | `playground.ts` `loadPlaygroundClient()` | Dynamic indirect-specifier import; lib defines structural types so tests don't need it. Verify blueprint step names against this version when wiring the UI. |
+| `@wp-playground/client` | 3.1.72 | `playground.ts` `loadPlaygroundClient()` | Dynamic indirect-specifier import; lib defines structural types so tests don't need it. Verify blueprint step names against this version when wiring the UI. |
 | `@tauri-apps/api` | 2.13.0 | shell provides `invoke` to `storage.ts` / `mcp.ts` | Lib only takes an injected `TauriInvoke` function type. |
 | `@tauri-apps/plugin-store` | 2.5.1 | `storage.ts` `TauriStore` | Dynamic indirect-specifier import, guarded; falls back to localStorage/memory outside Tauri. |
 
@@ -28,7 +28,7 @@ the app shell or dev-only. No React in lib.
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-store": "^2.5.1",
-    "@wp-playground/client": "^3.1.71"
+    "@wp-playground/client": "^3.1.72"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

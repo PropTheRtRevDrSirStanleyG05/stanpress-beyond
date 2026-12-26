@@ -18,7 +18,7 @@
 //     --serve-only  boot and stay up (for screenshots); Ctrl-C to stop
 //
 // Prereqs: patched tree assembled (node wordpress/scripts/assemble.mjs)
-// and QA tooling installed:  cd qa/tools && npm i @wp-playground/cli@3.1.71
+// and QA tooling installed:  cd qa/tools && npm i @wp-playground/cli@3.1.72
 // Evidence lands in qa/evidence/ (results.json + saved response bodies).
 
 import { spawn } from "node:child_process";
@@ -44,7 +44,7 @@ if (!existsSync(join(builtTree, "wp-includes/stanpress/class-stanpress.php"))) {
   process.exit(2);
 }
 if (!existsSync(cliBin)) {
-  console.error("QA CLI missing. Run: cd qa/tools && npm i @wp-playground/cli@3.1.71");
+  console.error("QA CLI missing. Run: cd qa/tools && npm i @wp-playground/cli@3.1.72");
   process.exit(2);
 }
 mkdirSync(evidenceDir, { recursive: true });

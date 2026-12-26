@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "com.stanbeyond.stanpress.youtubeauth"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig {
         minSdk = 24
         consumerProguardFiles("consumer-rules.pro")
@@ -26,6 +26,6 @@ kotlin {
 
 dependencies {
     implementation("com.google.android.gms:play-services-auth:22.0.0")
-    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.activity:activity-ktx:1.13.1")
     implementation(project(":tauri-android"))
 }

@@ -10,7 +10,7 @@ The minimum supported Rust version (MSRV) is 1.94, declared by
 `Cargo.toml`. CI runs the locked Rust check and test suite on Rust 1.94.0;
 release builds use the latest stable toolchain.
 
-## Pinned versions (exact, verified 2026-12-18)
+## Pinned versions (exact, verified 2026-12-26)
 
 Latest *stable* everything. Note: crates.io also lists `tauri 3.0.0-alpha.*`
 — alpha, deliberately not used; the task pins the stable 2.x line.
@@ -19,19 +19,21 @@ Latest *stable* everything. Note: crates.io also lists `tauri 3.0.0-alpha.*`
 |---|---|---|---|---|
 | tauri | 2.13.1 | | serde | 1.0.230 |
 | tauri-build | 2.8.1 | | serde_json | 1.0.157 |
-| tauri-plugin-opener | 2.7.3 | | tokio | 1.54.2 |
+| tauri-plugin-opener | 2.7.3 | | tokio | 1.55.0 |
 | tauri-plugin-dialog | 2.9.0 | | reqwest (rustls, stream) | 0.13.5 |
 | tauri-plugin-fs | 2.8.0 | | futures-util | 0.3.34 |
 | tauri-plugin-http | 2.10.0 | | anyhow | 1.0.105 |
-| tauri-plugin-store | 2.5.1 | | thiserror | 2.0.21 |
+| tauri-plugin-store | 2.5.1 | | thiserror | 2.0.24 |
 | tauri-plugin-os | 2.4.0 | | keyring (desktop only) | 4.2.0 |
+| tauri-plugin-android-fs (Android) | 31.0.1 | | keyring-core (Android) | 1.1.1 |
 | tauri-plugin-shell | 2.6.0 | | base64 | 0.23.1 |
 | tauri-plugin-process | 2.4.0 | | | |
 
-Tokio 1.55.0 is an evaluated compatible candidate, not an adopted
-dependency in this checkout (the manifest currently pins 1.54.2).
-Tokio 1.55.0 has MSRV 1.85 unless `parking_lot` 0.13 is enabled;
-that feature is not enabled here. The project's MSRV remains Rust 1.94.
+Tokio 1.55.0 is pinned in the manifest. It has MSRV 1.85 unless
+`parking_lot` 0.13 is enabled; that feature is not enabled here.
+The project's MSRV remains Rust 1.94 (driven by tauri-plugin-dialog/
+fs/http). Release builds use latest stable Rust (1.101.0 at the
+2026-12-26 dependency sweep); CI also checks the 1.94.0 MSRV.
 
 Plugin versions match the `@tauri-apps/plugin-*` JS dependencies. Shell and
 process plugins are registered because the frontend depends on their JS

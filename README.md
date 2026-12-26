@@ -96,6 +96,16 @@ Rust toolchain.
   repo half-written.
 - **Gutenberg editing** — the real block editor, running locally in
   WordPress Playground, on the patched core described above.
+- **Author profiles & profile switching** — authors detected generically
+  from your export (author archives, bylines, schema.org Person, wp-json
+  users) are imported as WordPress users with bios, socials and profile
+  pictures (Gravatar/local/custom, hotlinks preserved byte-identical),
+  imported pages assigned to their author, and profiles preserved in
+  `.stanpress/settings.json` with no passwords and no private emails.
+  Switch who you are editing as — password-less, **local Playground
+  only**, never a live-site bypass — from the WordPress admin bar or
+  Users screen; new posts default to the selected author. See
+  [docs/author-profiles.md](docs/author-profiles.md).
 - **Internet Archive media** — enter S3 access/secret keys created at
   <https://archive.org/account/s3.php>, upload media to your own IA item,
   and hotlink
@@ -265,7 +275,11 @@ imply endorsement.
 
 ## Status
 
-**v0.1.11 / Orion-Synthexis 0.6.6 approved for publish by Stanley
+**v0.1.12 / Orion-Synthexis 0.6.6 approved for publish by Stanley
+2026-12-26** (author profile importing incl. pfps, password-less local
+profile selection inside WordPress, full dependency sweep to latest
+stable incl. Playground 3.1.72 / Node 26 LTS / Android SDK 37; notes in
+docs/release-notes-v0.1.12.md). **v0.1.11 / plugin 0.6.6 published
 2026-12-26** (bug hunt A/B/C, code verification 12 mechanisms × 18
 languages, remainders incl. PHP lint + widget deferral + real-browser
 Worker fix, ten additions, lexical+semantic hybrid citation

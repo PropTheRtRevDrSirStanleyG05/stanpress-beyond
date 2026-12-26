@@ -178,7 +178,7 @@ describe("playground blueprint", () => {
     const bp = buildBlueprint({ patchedCoreZipUrl: "https://example.com/core.zip", siteTitle: "Mine" });
     const steps = bp.steps.map((s) => s.step);
     // No installWordPress/installSqliteIntegration steps exist in
-    // @wp-playground/blueprints 3.1.71; runtime handles install+SQLite.
+    // @wp-playground/blueprints 3.1.72; runtime handles install+SQLite.
     expect(steps).toEqual(["defineWpConfigConsts", "unzip", "login", "setSiteOptions", "runPHP"]);
     const consts = bp.steps.find((s) => s.step === "defineWpConfigConsts");
     expect(consts?.consts).toEqual({ STANPRESS_AUTO_ADMIN: true });

@@ -5,7 +5,7 @@
 // wp-admin StanPress screen, and Plugins (hub-installed plugin active).
 // GPL-2.0-or-later. Evidence: qa/*.png + qa/evidence/browser-checks.json
 //
-// Prereqs: cd qa/tools && npm i @wp-playground/cli@3.1.71 playwright-core
+// Prereqs: cd qa/tools && npm i @wp-playground/cli@3.1.72 playwright-core
 //          PLAYWRIGHT_BROWSERS_PATH=$PWD/browsers npx playwright-core install --only-shell chromium
 
 import { spawn } from "node:child_process";
