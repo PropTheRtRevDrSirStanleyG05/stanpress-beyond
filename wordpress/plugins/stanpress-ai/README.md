@@ -10,6 +10,44 @@ per-page chat box, editor autocorrect/autofill/suggestions.
 Inactive by default. Full docs: `docs/stanpress-ai.md` in the
 StanPress Beyond repo.
 
+The composed Chimera layer (LIV, State Matrix, Gated DeltaNet,
+ROSA, SuLoRA, TTT-E2E, JEPA, Titans) runs on every answer in the
+visitor's browser, trained online and from verified traces;
+Titans memory mode (MAL/MAC/MAG) and the Chimera toggle live in
+Plugins > Orion-Synthexis. No Seed AI weights, no GGUF.
+
+Calculator grounding: the STANBEYOND Labs Calculator runs inside
+the Pseudo-AI on every answer (exact calculation, numeral
+verification, fail-closed on undefined expressions) — an active
+internal mechanism, not a callable tool. Toggle in Plugins
+settings, default on.
+
+Recurrent Reasoning Core: a 100M-class latent reasoning brain
+(lazy-loaded when chat opens, fully client-side) with presets
+Off / 1B (default) / 4B / 9B effective reasoning compute in
+Plugins settings. No token head, no server, no weight download.
+
+Architecture additions (lazy-loaded, toggles in Plugins
+settings): sleep consolidation with a regression gate,
+calibrated uncertainty router with conformal abstention
+(escalation only to an owner-configured endpoint, off by
+default; API keys never stored/exported), proof-carrying
+answer traces with deterministic replay, sandboxed code
+execution verification (verified-only labelling), multi-hop
+retrieval with cited chains, skill library/program synthesis,
+prompt-injection isolation, latency/thermal governor, and
+per-user/per-site SuLoRA adapters.
+
+Chimera Memory Layer weight programming (lazy-loaded, toggle +
+per-branch budgets in Plugins settings): the Weight-Space
+Editor explicitly optimizes every Chimera memory branch
+(State Matrix, LIV, TTT-E2E, SuLoRA, ROSA, Gated DeltaNet,
+Titans MLP, JEPA, mixer gate) against a verified memory
+objective (recall, delayed recall, contradiction, multi-hop)
+with per-branch delta budgets, snapshot + canary gate +
+byte-exact rollback, proof traces, and delta export/import.
+No server, no GGUF, no Seed weights.
+
 **Privacy disclosure (fixed, non-removable):** Orion-Synthexis runs
 locally in your browser. Your personal Knowledge Packs and chats
 stay on your device — the website you are visiting never harvests

@@ -75,6 +75,48 @@ needed for the static-export workflow.
 
 == Changelog ==
 
+= Unreleased =
+* Chimera Memory Layer weight programming: the Weight-Space
+  Editor explicitly optimizes every Chimera memory branch
+  (State Matrix, LIV, TTT-E2E, SuLoRA, ROSA, Gated DeltaNet,
+  Titans MLP, JEPA, mixer gate) against a verified memory
+  objective (recall, delayed recall, contradiction, multi-hop)
+  with per-branch delta budgets, canary gate + byte-exact
+  rollback, proof traces, delta export/import. Lazy-loaded
+  client-side; toggle/budgets in Plugins settings.
+* Frontier-gap round: reasoning-core training (synthetic verified
+  curriculum, terms-guarded distillation, idle sessions), WebGPU
+  compute with honest fallback, error-taxonomy tooling, knowledge
+  coverage ingestion/gap reports, long-document hierarchical
+  memory, repo-level coding loop (verified patches only),
+  multimodal tiny encoders (table/chart/OCR-lite/image), and a
+  Weight-Space Editor/Maximizer (snapshot + canary gate +
+  byte-exact rollback, proof-traced). Lazy-loaded client-side;
+  toggles/budgets in Plugins settings. Benchmarking only when
+  ordered: pre-memory preset Off, post-memory preset 9B.
+* Architecture additions: sleep consolidation with regression
+  gate, calibrated uncertainty router (conformal abstention;
+  escalation only to an owner-configured endpoint, off by
+  default, keys never stored/exported), proof-carrying answer
+  traces with deterministic replay, code execution verification
+  loop (sandboxed, verified-only labelling), multi-hop
+  retrieval with cited chains, skill library/program synthesis,
+  prompt-injection isolation, latency/thermal governor, and
+  per-user/per-site SuLoRA adapters. Lazy-loaded client-side;
+  toggles in Plugins settings.
+* Recurrent Reasoning Core: 100M-class latent reasoning brain,
+  lazy-loaded client-side, presets Off/1B(default)/4B/9B
+  effective reasoning compute in Plugins settings. WASM SIMD
+  matvec with JS fallback; no server, no weight download.
+* Full Chimera+TITANs: composed gated Chimera layer (LIV, State
+  Matrix, Gated DeltaNet, ROSA, SuLoRA, TTT-E2E, JEPA, Titans)
+  runs on every answer, trained in-browser; Titans MAC/MAG/MAL
+  modes + Chimera toggle in Plugins settings. No Seed AI/GGUF.
+* Calculator grounding: STANBEYOND Labs Calculator embedded in
+  core as an active Pseudo-AI mechanism (numeric perception,
+  exact compute, verification gate, Titans verified traces),
+  default on, toggle in Plugins settings. Not a callable tool.
+
 = 0.6.4 =
 * Adds bounded premise-support traces, counterfactual checks, HDC variable binding, and evidence-scored multi-step procedural question re-querying.
 * Keeps reasoning client-side and bounded; no Seed AI or GGUF is included.

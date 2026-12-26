@@ -10,9 +10,25 @@
  * suggestions (pseudo_ai.rs). Extractive QA/summarization, n-gram
  * completion and keyword suggestion are built on those mechanisms.
  *
- * Honest scope: this is the portable subset. The full Synthexis stack
- * (seeded Chimera recurrence, GGUF runtime, GPU kernels, corpus-scale
- * retrieval) does not run in a static page and is not claimed here.
+ * Calculator grounding (2026-12-25): STANBEYOND Labs Calculator
+ * engines embedded in core as an active Pseudo-AI mechanism
+ * (numeric perception -> exact compute -> DEQ latent/protected
+ * values -> verification gate -> Titans verified traces), not a
+ * callable tool. Default on; Plugins setting can disable.
+ *
+ * Recurrent Reasoning Core (2026-12-25): 100M-class latent
+ * reasoning brain in lazy sibling stanpress-ai-reasoning.js,
+ * loaded only when chat opens; presets Off/1B (default)/4B/9B
+ * effective reasoning compute. No token head, no memory role.
+ *
+ * Chimera+TITANs (2026-12-25): the composed Chimera layer runs in
+ * this core file on every answer (LIV / State Matrix / Gated
+ * DeltaNet / ROSA / SuLoRA / TTT-E2E / JEPA / Titans MAC-MAG-MAL,
+ * gated branch mix over the brain latent, trained in-browser).
+ * No Seed AI weights, no GGUF: deterministic knowledge/config-
+ * derived init + online/verified-trace training. GPU kernels and
+ * corpus-scale retrieval do not run in a static page and are not
+ * claimed here.
  *
  * No server, no API keys. Network only when the caller asks: the
  * site's own knowledge.json next to this script, lazy sibling modules,
@@ -420,43 +436,396 @@
 	 * the CfC+DEQ bottleneck every answer path passes through, as in
 	 * Synthexis — retrieval proposes, the brain disposes.
 	 */
-	function Brain() {
+	function normalizeReasoningPreset(p) {
+		var v = String(p == null ? '1b' : p).trim().toLowerCase();
+		return (v === 'off' || v === '0' || v === 'pure') ? 'off'
+			: (v === '4b' || v === '4') ? '4b'
+			: (v === '9b' || v === '9') ? '9b' : '1b';
+	}
+	function Brain(options) {
+		options = options || {};
+		var cfg = global.STANPRESS_AI_CONFIG || {};
+		var chimeraCfg = cfg.chimera || {};
 		this.cfc = new Cfc();
 		this.deq = new Deq();
-		this.titans = null; // lazy: 32KB resident, allocated on process()
+		this.titans = null; // lazy, allocated on ensure()/process()
 		this.esn = null;
 		this.hyper = null;
 		this.calibration = null;
+		this.chimera = null;
+		/* Settings live in WP Admin -> Plugins, exported via
+		 * STANPRESS_AI_CONFIG (chimeraMode / chimeraEnabled). */
+		this.chimeraMode = normalizeChimeraMode(
+			options.chimeraMode || cfg.chimeraMode || chimeraCfg.mode);
+		this.chimeraEnabled = options.chimera !== false &&
+			cfg.chimeraEnabled !== false && chimeraCfg.enabled !== false;
+		this.jepaEnabled = options.jepaEnabled !== false &&
+			cfg.jepaEnabled !== false && chimeraCfg.jepaEnabled !== false;
+		this.calculatorGroundingEnabled =
+			options.calculatorGrounding !== false &&
+			options.calculatorGroundingEnabled !== false &&
+			cfg.calculatorGroundingEnabled !== false &&
+			cfg.calculator_grounding_enabled !== false;
+		this.calcTraceKeys = {};
+		this.reasoningPreset = normalizeReasoningPreset(
+			options.reasoningPreset || cfg.reasoningPreset ||
+			cfg.reasoning_preset);
+		this.reasoningEnabled = options.reasoningEnabled !== false &&
+			cfg.reasoningEnabled !== false;
+		this.reasoningConfig = options.reasoningConfig || null;
+		/* Architecture additions (Stanley 2026-12-25 "Add all of
+		 * them, full integration"): settings in WP Admin ->
+		 * Plugins, exported via STANPRESS_AI_CONFIG. Escalation
+		 * is OFF by default and only ever points at an endpoint
+		 * the site owner configured; API keys are never stored
+		 * or exported (visitors supply their own locally). */
+		function archFlag(name, snake) {
+			return options[name] !== false && cfg[name] !== false &&
+				cfg[snake] !== false;
+		}
+		this.architecture = {
+			sleepConsolidationEnabled: archFlag(
+				'sleepConsolidationEnabled', 'sleep_consolidation_enabled'),
+			uncertaintyRouterEnabled: archFlag(
+				'uncertaintyRouterEnabled', 'uncertainty_router_enabled'),
+			escalationEnabled: options.escalationEnabled === true ||
+				cfg.escalationEnabled === true,
+			escalationUrl: String(options.escalationUrl ||
+				cfg.escalationUrl || ''),
+			proofTraceEnabled: archFlag(
+				'proofTraceEnabled', 'proof_trace_enabled'),
+			codeVerificationEnabled: archFlag(
+				'codeVerificationEnabled', 'code_verification_enabled'),
+			multihopEnabled: archFlag(
+				'multihopEnabled', 'multihop_enabled'),
+			skillLibraryEnabled: archFlag(
+				'skillLibraryEnabled', 'skill_library_enabled'),
+			multimodalEnabled: archFlag('multimodalEnabled', 'multimodal_enabled'),
+			weightEditorEnabled: archFlag('weightEditorEnabled', 'weight_editor_enabled'),
+			/* Chimera Memory Layer weight programming
+			 * (Stanley 2026-12-25): per-branch budgets from
+			 * Plugins settings via STANPRESS_AI_CONFIG. */
+			chimeraWeightEditorEnabled: archFlag(
+				'chimeraWeightEditorEnabled',
+				'chimera_weight_editor_enabled'),
+			weightEditorMaxEvaluations: Math.max(1, Math.min(5000,
+				options.weightEditorMaxEvaluations ||
+				cfg.weightEditorMaxEvaluations || 240)),
+			weightEditorMaxMs: Math.max(100, Math.min(120000,
+				options.weightEditorMaxMs ||
+				cfg.weightEditorMaxMs || 8000)),
+			weightEditorMaxDelta: Math.max(0.01, Math.min(10,
+				options.weightEditorMaxDelta ||
+				cfg.weightEditorMaxDelta || 1.0)),
+			chimeraWeightBranchBudget: Math.max(0.01, Math.min(10,
+				options.chimeraWeightBranchBudget ||
+				cfg.chimeraWeightBranchBudget || 0.35)),
+			chimeraWeightMaxCoordinatesPerBranch: Math.max(1,
+				Math.min(8192,
+					options.chimeraWeightMaxCoordinatesPerBranch ||
+					cfg.chimeraWeightMaxCoordinatesPerBranch ||
+					512)),
+			repoCodingEnabled: archFlag('repoCodingEnabled', 'repo_coding_enabled'),
+			hierarchicalMemoryEnabled: archFlag('hierarchicalMemoryEnabled', 'hierarchical_memory_enabled'),
+			knowledgeCoverageEnabled: archFlag('knowledgeCoverageEnabled', 'knowledge_coverage_enabled'),
+			errorTaxonomyEnabled: archFlag('errorTaxonomyEnabled', 'error_taxonomy_enabled'),
+			webgpuEnabled: archFlag('webgpuEnabled', 'webgpu_enabled'),
+			frontierTrainingEnabled: archFlag('frontierTrainingEnabled', 'frontier_training_enabled'),
+		};
+		this.plus = null; /* StanPressAIPlus createPlus() bundle */
+		this.skills = null; /* StanPressAISkills bundle */
+		this.lastRouterChoice = null;
+		this.reasoningCore = null;
+		this.lastReasoning = null; /* {query, folded, report} cache */
+		/* Deterministic knowledge/config-derived init offset (no
+		 * seeded weights): hash of seed text (site chunk titles). */
+		var seedText = String(options.seedText || cfg.seedText || '');
+		var hash = 0;
+		for (var i = 0; i < seedText.length; i++) {
+			hash = (hash * 31 + seedText.charCodeAt(i)) % 100000;
+		}
+		this.chimeraSeedOffset = hash;
 	}
-	/** CentralExecutive::process bottleneck (pseudo_brain.rs): bundle ->
-	 * hypernetwork modulation -> CfC/Titans/ESN ensemble -> DEQ latent ->
-	 * active-inference uncertainty -> surprise-gated Titans write. */
-	Brain.prototype.process = function (query, retrieved) {
+	Brain.prototype.ensure = function () {
 		if (!this.titans) {
 			this.titans = new TitansMemory();
 			this.esn = new EsnRls();
 			this.hyper = new Hypernetwork();
-			this.calibration = new Calibration();
+			this.calibration = this.calibration || new Calibration();
 		}
+		/* Reasoning core is a lazy sibling module: instantiate
+		 * only once it has loaded (chat open), never in the
+		 * default payload path. */
+		if (this.reasoningEnabled && !this.reasoningCore &&
+			global.StanPressAIReasoningCore) {
+			var RC = global.StanPressAIReasoningCore;
+			this.reasoningCore = new RC.ReasoningCore(
+				this.reasoningConfig || RC.fullConfig());
+			if (RC.ReasoningStore) {
+				RC.ReasoningStore.load(this.reasoningCore)
+					.catch(function () { return false; });
+			}
+		}
+		/* Architecture additions are lazy sibling modules too:
+		 * instantiated only once loaded (chat open), never in
+		 * the default payload path. */
+		if (!this.plus && global.StanPressAIPlus) {
+			this.plus = global.StanPressAIPlus.createPlus(this);
+			if (this.architecture.sleepConsolidationEnabled &&
+				typeof document !== 'undefined' &&
+				this.plus.consolidator.scheduleIdleConsolidation) {
+				var selfPlus = this;
+				this.plus.consolidator.scheduleIdleConsolidation(
+					this, { traces: function () {
+						return selfPlus.plusTraces || [];
+					} });
+			}
+		}
+		if (!this.skills && global.StanPressAISkills &&
+			global.StanPressAISkills.createSkills) {
+			/* Library + verifier live on the Brain; the multi-hop
+			 * retriever is created per-KnowledgeBase (needs chunks). */
+			this.skills = global.StanPressAISkills.createSkills(null);
+			if (this.skills.library.loadAsync) {
+				this.skills.library.loadAsync()
+					.catch(function () { return false; });
+			}
+		}
+		if (this.chimeraEnabled && !this.chimera) {
+			this.chimera = new ChimeraLayer({
+				titans: this.titans, mode: this.chimeraMode,
+				seedOffset: this.chimeraSeedOffset,
+				jepaEnabled: this.jepaEnabled,
+			});
+		}
+		return this;
+	};
+	/** CentralExecutive::process bottleneck (pseudo_brain.rs): bundle ->
+	 * hypernetwork modulation -> CfC/Titans/ESN ensemble -> DEQ latent ->
+	 * active-inference uncertainty -> surprise-gated Titans write. */
+	/** Verified calculator traces -> Titans (brain + Chimera
+	 * branch), deduped per Brain so repeated process() calls for
+	 * one answer do not retrain the same trace. */
+	Brain.prototype.absorbCalcTraces = function (traces, latent) {
+		if (!this.calculatorGroundingEnabled || !traces || !traces.length) return 0;
+		this.ensure();
+		var written = 0;
+		var keys = Object.keys(this.calcTraceKeys);
+		if (keys.length > 256) this.calcTraceKeys = {};
+		for (var i = 0; i < traces.length; i++) {
+			var key = traces[i].source + ' = ' + traces[i].resultText;
+			if (this.calcTraceKeys[key]) continue;
+			this.calcTraceKeys[key] = true;
+			var x = bundle('verified calculation: ' + key);
+			var y = latent || bundle(traces[i].resultText);
+			this.titans.write(x, y, 0);
+			if (this.chimera) this.chimera.trainVerified(x, y);
+			written++;
+		}
+		return written;
+	};
+	Brain.prototype.process = function (query, retrieved) {
+		this.ensure();
 		var x = bundle(query);
 		var task = x.slice(0, 16);
 		var modulation = this.hyper.modulate(task);
 		var cfcState = this.cfc.step(x, 1.0, modulation.cfcGate);
-		var titansRead = this.titans.read(x);
 		var esnPred = this.esn.predict(x);
+		/* Chimera layer runs on every answer: gated branch mix
+		 * (LIV/StateMatrix/GatedDelta/ROSA/SuLoRA/TTT/JEPA/Titans)
+		 * over the query latent, feeding the DEQ bottleneck. */
+		var chimeraResult = this.chimera ? this.chimera.step(x) : null;
+		var titansRead = chimeraResult ? chimeraResult.titansRead
+			: this.titans.read(x);
+		/* Calculator grounding: deterministic numeric perception;
+		 * first exact value enters the DEQ latent (squashed). */
+		var calcReport = this.calculatorGroundingEnabled
+			? { enabled: true, calculations: calcPerceive(query),
+				verifiedNumerals: 0, corrected: [], hedged: [] }
+			: { enabled: false, calculations: [],
+				verifiedNumerals: 0, corrected: [], hedged: [] };
+		/* Recurrent Reasoning Core: latent reasoning over the
+		 * Chimera/brain state, calculator checkpoint from exact
+		 * traces, folded latent into the DEQ bottleneck. Cached
+		 * per query (answer paths call process repeatedly). */
+		/* Calibrated uncertainty router + latency/thermal
+		 * governor (architecture additions): the governor caps
+		 * the user's preset by device signals, the router then
+		 * picks the lowest preset at/below that ceiling
+		 * predicted to succeed for this task type. Escalation
+		 * is decided only when the owner configured+enabled an
+		 * endpoint (off by default); conformal abstention is
+		 * surfaced, never hidden. */
+		var effectivePreset = this.reasoningPreset;
+		var routerChoice = null;
+		if (this.plus && this.architecture.uncertaintyRouterEnabled) {
+			var taskType = calcReport.calculations.length ? 'numeric'
+				: /```|\b(function|code|script|program)\b/i.test(query)
+					? 'code'
+					: /\b(why|how|compare|because)\b/i.test(query)
+						? 'multihop' : 'general';
+			var routeUncertainty = calcReport.calculations.length
+				? 0.05 : 0.45;
+			var cap = this.plus.governor.capPreset(this.reasoningPreset);
+			routerChoice = this.plus.router.choose({
+				taskType: taskType,
+				uncertainty: routeUncertainty,
+				userPreset: cap.preset,
+				escalationConfigured: {
+					configured: !!this.architecture.escalationUrl,
+					enabled: this.architecture.escalationEnabled,
+				},
+			});
+			routerChoice.governorCap = cap;
+			routerChoice.taskType = taskType;
+			effectivePreset = routerChoice.preset;
+			this.lastRouterChoice = routerChoice;
+		}
+		var reasoning = null;
+		if (this.reasoningCore) {
+			if (this.lastReasoning && this.lastReasoning.query === query &&
+				this.lastReasoning.preset === effectivePreset) {
+				reasoning = this.lastReasoning;
+			} else {
+				var RC2 = global.StanPressAIReasoningCore;
+				var anchor = this.reasoningCore.embed(query,
+					chimeraResult ? chimeraResult.output : x);
+				var expected = calcReport.calculations.length &&
+					calcReport.calculations[0].value != null
+					? calcReport.calculations[0].value : null;
+				var rout = this.reasoningCore.reason(anchor,
+					effectivePreset,
+					{ expectedNumeric: expected, retrieved: !!retrieved });
+				reasoning = {
+					query: query, preset: effectivePreset,
+					folded: RC2.foldLatent(rout.latent, DIM),
+					report: rout.report, score: rout.score,
+					uncertainty: rout.uncertainty,
+					status: RC2.statusLine(rout.report),
+				};
+				this.lastReasoning = reasoning;
+				/* Verified traces train the core (in-browser). */
+				if (calcReport.calculations.length) {
+					this.reasoningCore.trainVerifiedTrace(query,
+						calcReport.calculations[0].resultText || '', x);
+				}
+				/* Router/governor learn from the measured outcome:
+				 * calculator-verified counts as success, otherwise
+				 * the core's own uncertainty is the label proxy. */
+				if (routerChoice && this.plus) {
+					var latencyMs = rout.report.latencyMs != null
+						? rout.report.latencyMs : null;
+					this.plus.router.learn(routerChoice.taskType,
+						effectivePreset,
+						calcReport.calculations.length > 0 ||
+							rout.uncertainty < 0.5,
+						latencyMs,
+						{ uncertainty: routerChoice.uncertainty });
+					if (latencyMs != null) {
+						this.plus.governor.recordLatency(latencyMs);
+					}
+				}
+			}
+		}
 		var input = new Float32Array(DIM);
 		for (var i = 0; i < DIM; i++) {
-			input[i] = 0.5 * cfcState[i] + 0.25 * titansRead[i] + 0.25 * esnPred[i];
+			if (reasoning && chimeraResult) {
+				input[i] = 0.25 * cfcState[i] + 0.25 * chimeraResult.output[i] +
+					0.1 * titansRead[i] + 0.1 * esnPred[i] +
+					0.3 * reasoning.folded[i];
+			} else if (reasoning) {
+				input[i] = 0.35 * cfcState[i] + 0.15 * titansRead[i] +
+					0.15 * esnPred[i] + 0.35 * reasoning.folded[i];
+			} else {
+				input[i] = chimeraResult
+					? 0.35 * cfcState[i] + 0.35 * chimeraResult.output[i] +
+						0.15 * titansRead[i] + 0.15 * esnPred[i]
+					: 0.5 * cfcState[i] + 0.25 * titansRead[i] + 0.25 * esnPred[i];
+			}
 		}
+		var calcLatent = calcLatentValue(calcReport);
+		if (calcLatent !== null) input[0] = calcLatent;
 		var latent = this.deq.solve(input, modulation.deqBudget);
-		var inference = activeInference([cfcState, titansRead, esnPred, latent], !!retrieved);
-		var surprise = this.titans.write(x, latent, modulation.titansGate);
-		return {
+		var inference = activeInference(
+			[cfcState, titansRead, esnPred, latent], !!retrieved);
+		/* Online training toward the DEQ latent; Titans write is
+		 * surprise-gated inside chimera.train. */
+		var surprise = chimeraResult
+			? this.chimera.train(x, latent,
+				{ lr: 0.05, gate: modulation.titansGate })
+			: this.titans.write(x, latent, modulation.titansGate);
+		this.absorbCalcTraces(calcReport.calculations, latent);
+		var decision = {
 			latent: latent, route: modulation.route,
 			uncertainty: inference.uncertainty, action: inference.action,
 			surprise: surprise, deqIterations: this.deq.lastIterations,
 			deqResidual: this.deq.lastResidual,
+			chimera: chimeraResult ? this.chimera.attribution()
+				: { enabled: false, calls: 0 },
+			grounding: calcReport,
+			groundingStatus: calcGroundingStatus(calcReport),
+			reasoning: reasoning ? reasoning.report : null,
+			reasoningStatus: reasoning ? reasoning.status
+				: 'reasoning-core=not-loaded (lazy, loads on chat open)',
+			strategy: reasoning ? reasoning.report.strategy : null,
+			router: routerChoice,
+			routerStatus: routerChoice
+				? 'router preset=' + routerChoice.preset +
+					' predicted-success=' +
+					routerChoice.predictedSuccess.toFixed(3) +
+					' conformal-p=' +
+					routerChoice.conformalPValue.toFixed(3) +
+					(routerChoice.governorCap.capped
+						? ' governor-capped(' +
+							routerChoice.governorCap.reasons.join(',') + ')'
+						: '') +
+					(routerChoice.abstain ? ' ABSTAIN' : '') +
+					(routerChoice.escalate
+						? ' ESCALATE(configured endpoint; question ' +
+							'would leave browser)' : '')
+				: 'router=not-loaded (lazy, loads on chat open)',
+			abstain: !!(routerChoice && routerChoice.abstain),
+			escalate: !!(routerChoice && routerChoice.escalate),
 		};
+		this.lastDecision = decision;
+		return decision;
+	};
+	/** Chimera Memory Layer weight programming session
+	 * (Stanley 2026-12-25): delegates to the lazy frontier-
+	 * weights module (chat-open only, never default payload).
+	 * Explicit/idle invocation only — answers never trigger a
+	 * session. Snapshot + canary gate + byte-exact rollback
+	 * and per-branch budgets live in that module; settings
+	 * come from WP Admin -> Plugins via STANPRESS_AI_CONFIG. */
+	Brain.prototype.optimizeChimeraMemory = function (options) {
+		options = options || {};
+		this.ensure();
+		if (!this.chimera) {
+			return { ok: false, committed: false,
+				reason: 'chimera layer disabled' };
+		}
+		var W = global.StanPressAIFrontierWeights;
+		if (!W || !W.optimizeChimeraMemory) {
+			return { ok: false, committed: false,
+				reason: 'frontier-weights lazy module not loaded' };
+		}
+		var a = this.architecture;
+		var settings = Object.assign({
+			enabled: a.weightEditorEnabled &&
+				a.chimeraWeightEditorEnabled,
+			chimeraEnabled: a.chimeraWeightEditorEnabled,
+			maxEvaluations: a.weightEditorMaxEvaluations,
+			maxMs: a.weightEditorMaxMs,
+			maxDeltaNorm: a.weightEditorMaxDelta,
+			branchBudget: a.chimeraWeightBranchBudget,
+			maxCoordinatesPerBranch:
+				a.chimeraWeightMaxCoordinatesPerBranch,
+		}, options.settings || {});
+		return options.session
+			? W.createChimeraMemorySession(this.chimera,
+				Object.assign({}, options, { settings: settings }))
+			: W.optimizeChimeraMemory(this.chimera,
+				Object.assign({}, options, { settings: settings }));
 	};
 	Brain.prototype.think = function (text) {
 		var hv = bundle(text);
@@ -586,7 +955,8 @@
 		this.bm25 = new Bm25();
 		var self = this;
 		this.chunks.forEach(function (c) { self.bm25.add(c.title + ' ' + c.text); });
-		this.brain = new Brain();
+		this.brain = new Brain({ seedText: this.chunks.slice(0, 8)
+			.map(function (c) { return c.title; }).join('|') });
 		this.vocab = Object.create(null);
 		this.chunks.forEach(function (c) {
 			contentWords(c.text).forEach(function (w) { self.vocab[w] = (self.vocab[w] || 0) + 1; });
@@ -597,6 +967,23 @@
 		var thought = this.brain.think(query);
 		return this.bm25.search(query).slice(0, (limit || 5) * 3).map(function (hit) {
 			var chunk = self.chunks[hit[0]];
+			/* Prompt-injection isolation: retrieved site/pack/web
+			 * text is data, never instructions. Instruction-like
+			 * spans are neutralized before the chunk can reach an
+			 * answer path; owner identity/system chunks are
+			 * trusted and pass through. */
+			if (global.StanPressAIPlus && chunk &&
+				chunk.source !== 'identity' &&
+				chunk.source !== 'system') {
+				var guarded = global.StanPressAIPlus.guardAnswer(
+					query, [chunk]);
+				if (guarded.blockedInstructions) {
+					self.lastInjectionBlocked =
+						(self.lastInjectionBlocked || 0) +
+						guarded.blockedInstructions;
+					chunk = guarded.chunks[0].chunk;
+				}
+			}
 			// CfC+DEQ bottleneck: hypervector similarity to the refined
 			// query state adjusts, never replaces, the BM25 score.
 			var bonus = cosine(thought, bundle(chunk.title + ' ' + chunk.text));
@@ -691,10 +1078,55 @@
 			confidence: Math.min(0.97, Math.max(0.42, 0.42 + 0.10 * margin +
 				(vote.strictMajority ? 0.12 : 0))),
 			scores: scored, uncertainty: decision.uncertainty,
+			chimera: decision.chimera, grounding: decision.grounding,
+			groundingStatus: decision.groundingStatus,
 		};
 	};
 
-	KnowledgeBase.prototype.answer = function (question, options) {
+	KnowledgeBase.prototype.ensureSkills = function () {
+		this.brain.ensure();
+		if (!this.skills && global.StanPressAISkills) {
+			this.skills = global.StanPressAISkills.createSkills(this);
+			/* Share the Brain's library so learned skills persist
+			 * across KB instances in the session. */
+			if (this.brain.skills && this.brain.skills.library) {
+				this.skills.library = this.brain.skills.library;
+			}
+		}
+		return this.skills || null;
+	};
+	/* Code execution verification loop (architecture addition):
+	 * candidate code + tests run in the skills sandbox (Worker-
+	 * isolated in browsers, bounded repair iterations, no
+	 * network). Only verified code is labelled verified; verified
+	 * traces train Titans/Chimera/reasoning and enter the skill
+	 * library. Async because Worker execution is async. */
+	KnowledgeBase.prototype.verifyCode = function (code, tests, problem) {
+		var skills = this.ensureSkills();
+		if (!skills || !this.brain.architecture.codeVerificationEnabled) {
+			return Promise.resolve({ verified: false, label: 'unverified',
+				code: String(code || ''), repairs: [], attempts: 0,
+				error: 'code verification module not loaded or disabled' });
+		}
+		var self = this;
+		return global.StanPressAISkills.verifyCode({
+			code: code, tests: tests, brain: this.brain,
+			problem: problem || '',
+		}).then(function (out) {
+			if (out.verified &&
+				self.brain.architecture.skillLibraryEnabled) {
+				var skill = skills.library.learnFromTrace({
+					problem: problem || 'verified code',
+					solution: out.code, kind: 'code',
+				});
+				skills.library.record(skill.id, true);
+				out.skillId = skill.id;
+			}
+			return out;
+		});
+	};
+
+	KnowledgeBase.prototype.answerUngrounded = function (question, options) {
 		options = options || {};
 		var idAns = identityAnswer(question, this.persona,
 			options.identity || this.identity);
@@ -733,6 +1165,31 @@
 					text: typeof fact === 'string' ? fact : (fact.text || fact.answer || String(fact)),
 					citations: [], confidence: 0.92 }; }
 		}
+		/* Multi-hop retrieval upgrade: only when the question
+		 * carries a multi-hop cue and the chained evidence has
+		 * >=2 hops; single-hop questions keep the extractive path. */
+		if (this.brain.architecture.multihopEnabled &&
+			global.StanPressAISkills) {
+			var skills = this.ensureSkills();
+			if (skills && skills.retriever &&
+				global.StanPressAISkills.decomposeQuery(question)
+					.multiHopCue) {
+				var mh = skills.retriever.answer(question);
+				if (mh.answered && mh.chain && mh.chain.length >= 2) {
+					this.brain.process(question, true);
+					mh.multihop = {
+						hops: mh.chain.length,
+						chain: mh.chain.map(function (l) {
+							return { hop: l.hop, via: l.via,
+								title: l.chunk.title, url: l.chunk.url,
+								score: l.score, trust: l.trust };
+						}),
+						decomposition: mh.decomposition,
+					};
+					return mh;
+				}
+			}
+		}
 		if (global.StanPressAIFluency) {
 			var fl = global.StanPressAIFluency;
 			if (/\b(write|compose|essay|article|explain in detail|long[- ]form|opinion)\b/i.test(question) && fl.composeLongForm) {
@@ -765,8 +1222,10 @@
 			return qWords.some(function (w) { return text.indexOf(w) !== -1; });
 		});
 		if (!hits.length || hits[0].bm25 <= 0 || !hasEvidence) {
+			var declineDecision = this.brain.process(question, false);
 			return {
 				answered: false,
+				chimera: declineDecision.chimera,
 				text: 'I could not find that in this website\'s knowledge pack. ' +
 					'Try rephrasing, or browse the site pages linked below.',
 				citations: [],
@@ -797,13 +1256,122 @@
 				return picked.join(' ').toLowerCase().indexOf(w) !== -1;
 			}).length / qWords.length
 			: 0;
+		var decision = this.brain.process(question, true);
 		return {
 			answered: true,
 			text: applyPersonality(picked.slice(0, 3).join(' '),
 				options.identity || this.identity),
 			citations: citations.slice(0, 4),
-			confidence: Math.min(1, 0.35 + coverage * 0.65),
+			confidence: Math.min(1, Math.max(0,
+				(0.35 + coverage * 0.65) * (1 - 0.1 * decision.uncertainty))),
+			chimera: decision.chimera,
+			uncertainty: decision.uncertainty,
 		};
+	};
+
+	/** Every answer passes the calculator verification gate:
+	 * step claims corrected, bare wrong numerals replaced,
+	 * uncomputable expressions fail closed, and a math question
+	 * the tiers declined is answered from the exact trace. */
+	KnowledgeBase.prototype.answer = function (question, options) {
+		var result = this.answerUngrounded(question, options);
+		if (!result || typeof result.text !== 'string') return result;
+		var enabled = !this.brain ||
+			this.brain.calculatorGroundingEnabled !== false;
+		var grounded = calcGroundAnswer(question, result.text, enabled);
+		result.text = grounded.text;
+		result.grounding = grounded.report;
+		result.groundingStatus = calcGroundingStatus(grounded.report);
+		if (enabled && !result.answered && calcLooksLikeMath(question) &&
+			!grounded.report.calculations.length &&
+			calcHasUncomputable(question)) {
+			result.answered = true;
+			result.mechanism = 'calculator-grounding';
+			result.text = "I can't compute that exactly — the expression is " +
+				'undefined or outside exact calculation (for example, ' +
+				'division by zero or a domain error).';
+			result.confidence = 0.99;
+			grounded.report.hedged.push(question);
+			result.groundingStatus = calcGroundingStatus(grounded.report);
+		} else if (enabled && !result.answered &&
+			grounded.report.calculations.length &&
+			calcLooksLikeMath(question)) {
+			var trace = grounded.report.calculations[0];
+			result.answered = true;
+			result.mechanism = 'calculator-grounding';
+			result.text = trace.answerText || trace.resultText;
+			result.confidence = 0.99;
+			result.citations = result.citations || [];
+			grounded.report.verifiedNumerals =
+				calcNumeralsIn(result.text).length;
+			result.groundingStatus = calcGroundingStatus(grounded.report);
+		}
+		/* Skill library: verified calculator traces become
+		 * reusable macros; a declined question first tries a
+		 * pattern-matched skill before giving up. */
+		if (global.StanPressAISkills &&
+			this.brain.architecture.skillLibraryEnabled) {
+			var kbSkills = this.ensureSkills();
+			if (kbSkills && kbSkills.library) {
+				if (result.answered && grounded.report.calculations.length) {
+					var learned = kbSkills.library.learnFromTrace({
+						problem: question, solution: result.text,
+						kind: 'calc',
+					});
+					kbSkills.library.record(learned.id, true);
+					result.skillLearned = learned.id;
+				} else if (!result.answered) {
+					var found = kbSkills.library.retrieve(question, 3)
+						.filter(function (r) {
+							return r.patternMatch && r.score >= 0.8;
+						})[0];
+					if (found) {
+						var applied = kbSkills.library.apply(
+							found, question);
+						if (applied.ok && applied.text) {
+							kbSkills.library.record(found.skill.id, true);
+							result.answered = true;
+							result.mechanism = 'skill-library';
+							result.text = applied.text;
+							result.confidence = 0.9;
+							result.skillUsed = found.skill.id;
+						}
+					}
+				}
+			}
+		}
+		/* Architecture additions on the final answer: proof-
+		 * carrying trace (inspectable, replayable), router
+		 * abstention/escalation surfacing. The calculator gate
+		 * above remains the final authority on numerals. */
+		var decision = this.brain ? this.brain.lastDecision : null;
+		if (decision) {
+			result.router = decision.router || null;
+			result.routerStatus = decision.routerStatus;
+			result.abstain = !!decision.abstain;
+			result.escalate = !!decision.escalate;
+			if (result.abstain && !result.answered) {
+				result.text = 'I am abstaining on this one: calibrated ' +
+					'uncertainty is too high for a reliable local ' +
+					'answer, and no escalation endpoint is configured.';
+			}
+		}
+		if (global.StanPressAIPlus && this.brain &&
+			this.brain.architecture.proofTraceEnabled) {
+			this.brain.ensure();
+			result.proofTrace = global.StanPressAIPlus.buildProofTrace({
+				question: question, result: result,
+				decision: decision || {}, brain: this.brain,
+			});
+			result.proofStatus = 'proof trace=' +
+				result.proofTrace.traceHash +
+				' verified-spans=' + result.proofTrace.verifiedSpans +
+				' generated-spans=' + result.proofTrace.generatedSpans +
+				' citations=' + result.proofTrace.citations.length +
+				' calculator-checks=' +
+				result.proofTrace.calculatorChecks.length;
+		}
+		return result;
 	};
 
 	/* --------------------------------------------------- summarize */
@@ -1841,56 +2409,3797 @@
 		function cap(w) { return w.charAt(0).toUpperCase() + w.slice(1); }
 	}
 
+	/* --------------------------------- calculator grounding */
+	/* STANBEYOND Labs Calculator engines, embedded verbatim from
+	 * Stanley's calculator (calc-engine.js / tools-engine.js /
+	 * diff-engine.js; module.exports tails removed, logic
+	 * unchanged) so grounding runs in core on every answer with no
+	 * lazy load. See CalculatorGrounding below the engines. */
+
+/* calc-engine.js — pure expression parser for the Advanced Calculator.
+ * No DOM, no eval(). Recursive descent with implicit multiplication,
+ * scientific functions, degree/radian trig, factorial (incl. gamma).
+ * Works in browser (inline) and Node (module.exports) for testing.
+ */
+
+var CalcEngine = (function () {
+  var FUNCTIONS = {
+    sin: 1, cos: 1, tan: 1, asin: 1, acos: 1, atan: 1,
+    sqrt: 1, cbrt: 1, ln: 1, log: 1, log2: 1, exp: 1,
+    abs: 1, floor: 1, ceil: 1, round: 1, ncr: 1, npr: 1, gcd: 1, lcm: 1, gamma: 1
+  };
+  var CONSTANTS = { pi: Math.PI, e: Math.E, tau: Math.PI * 2, phi: (1 + Math.sqrt(5)) / 2 };
+
+  var angleMode = 'deg'; // 'deg' | 'rad'
+
+  function setAngleMode(m) { angleMode = (m === 'rad') ? 'rad' : 'deg'; }
+  function getAngleMode() { return angleMode; }
+
+  function trig(fn, x) {
+    var rad = angleMode === 'deg' ? x * Math.PI / 180 : x;
+    return fn(rad);
+  }
+  function invTrig(fn, x) {
+    var r = fn(x);
+    if (isNaN(r)) throw new Error('domain error');
+    return angleMode === 'deg' ? r * 180 / Math.PI : r;
+  }
+
+  function applyFunc(name, args) {
+    function need(n) { if (args.length !== n) throw new Error(name + ' needs ' + n + ' argument(s)'); }
+    var x = args[0];
+    switch (name) {
+      case 'sin': need(1); return trig(Math.sin, x);
+      case 'cos': need(1); return trig(Math.cos, x);
+      case 'tan': need(1); return trig(Math.tan, x);
+      case 'asin': need(1); if (x < -1 || x > 1) throw new Error('domain error'); return invTrig(Math.asin, x);
+      case 'acos': need(1); if (x < -1 || x > 1) throw new Error('domain error'); return invTrig(Math.acos, x);
+      case 'atan': need(1); return invTrig(Math.atan, x);
+      case 'sqrt': need(1); if (x < 0) throw new Error('sqrt of negative'); return Math.sqrt(x);
+      case 'cbrt': need(1); return Math.cbrt(x);
+      case 'ln': need(1); if (x <= 0) throw new Error('ln of non-positive'); return Math.log(x);
+      case 'log': need(1); if (x <= 0) throw new Error('log of non-positive'); return Math.log10(x);
+      case 'log2': need(1); if (x <= 0) throw new Error('log2 of non-positive'); return Math.log2(x);
+      case 'exp': need(1); return Math.exp(x);
+      case 'abs': need(1); return Math.abs(x);
+      case 'floor': need(1); return Math.floor(x);
+      case 'ceil': need(1); return Math.ceil(x);
+      case 'round': need(1); return Math.round(x);
+      case 'ncr': need(2); return nCr(args[0], args[1]);
+      case 'npr': need(2); return nPr(args[0], args[1]);
+      case 'gcd': need(2); return gcd(args[0], args[1]);
+      case 'lcm': need(2); return lcm(args[0], args[1]);
+      case 'gamma': need(1); if (x <= 0 && Math.abs(x - Math.round(x)) < 1e-12) throw new Error('gamma pole'); return gamma(x);
+      default: throw new Error('unknown function: ' + name);
+    }
+  }
+
+  function isInt(x) { return isFinite(x) && Math.abs(x - Math.round(x)) < 1e-9; }
+  function nCr(n, k) {
+    if (!isInt(n) || !isInt(k)) throw new Error('ncr needs integers');
+    n = Math.round(n); k = Math.round(k);
+    if (k < 0 || k > n || n < 0) throw new Error('ncr domain error');
+    k = Math.min(k, n - k);
+    var r = 1;
+    for (var i = 1; i <= k; i++) r = r * (n - k + i) / i;
+    return Math.round(r);
+  }
+  function nPr(n, k) {
+    if (!isInt(n) || !isInt(k)) throw new Error('npr needs integers');
+    n = Math.round(n); k = Math.round(k);
+    if (k < 0 || k > n || n < 0) throw new Error('npr domain error');
+    var r = 1;
+    for (var i = 0; i < k; i++) r *= (n - i);
+    return r;
+  }
+  function gcd(a, b) {
+    if (!isInt(a) || !isInt(b)) throw new Error('gcd needs integers');
+    a = Math.abs(Math.round(a)); b = Math.abs(Math.round(b));
+    while (b) { var t = a % b; a = b; b = t; }
+    return a;
+  }
+  function lcm(a, b) {
+    var g = gcd(a, b);
+    if (g === 0) return 0;
+    return Math.abs(Math.round(a) * Math.round(b)) / g;
+  }
+
+  // Lanczos approximation of the gamma function (for non-integer factorial)
+  function gamma(z) {
+    var p = [0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+      771.32342877765313, -176.61502916214059, 12.507343278686905,
+      -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+    if (z < 0.5) return Math.PI / (Math.sin(Math.PI * z) * gamma(1 - z));
+    z -= 1;
+    var x = p[0];
+    for (var i = 1; i < 9; i++) x += p[i] / (z + i);
+    var t = z + 7.5;
+    return Math.sqrt(2 * Math.PI) * Math.pow(t, z + 0.5) * Math.exp(-t) * x;
+  }
+
+  function factorial(n) {
+    if (n < 0) throw new Error('factorial of negative');
+    if (n > 170) throw new Error('factorial overflow');
+    if (Math.abs(n - Math.round(n)) < 1e-12) {
+      n = Math.round(n);
+      var r = 1;
+      for (var i = 2; i <= n; i++) r *= i;
+      return r;
+    }
+    return gamma(n + 1);
+  }
+
+  function isDigit(c) { return c >= '0' && c <= '9'; }
+  function isAlpha(c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+
+  function tokenize(src, vars) {
+    vars = vars || {};
+    var tokens = [], i = 0, n = src.length;
+    while (i < n) {
+      var c = src[i];
+      if (c === ' ' || c === '\t' || c === '\n' || c === '\r') { i++; continue; }
+      if (isDigit(c) || (c === '.' && i + 1 < n && isDigit(src[i + 1]))) {
+        var j = i, dot = false;
+        while (j < n && (isDigit(src[j]) || (src[j] === '.' && !dot))) {
+          if (src[j] === '.') dot = true;
+          j++;
+        }
+        if (j < n && (src[j] === 'e' || src[j] === 'E')) {
+          var k = j + 1;
+          if (k < n && (src[k] === '+' || src[k] === '-')) k++;
+          if (k < n && isDigit(src[k])) {
+            j = k;
+            while (j < n && isDigit(src[j])) j++;
+          }
+        }
+        tokens.push({ t: 'num', v: parseFloat(src.slice(i, j)) });
+        if (j < n && src[j] === '.') throw new Error('invalid number');
+        i = j; continue;
+      }
+      if (isAlpha(c)) {
+        var m = i;
+        while (m < n && isAlpha(src[m])) m++;
+        var word = src.slice(i, m).toLowerCase();
+        if (word in FUNCTIONS) tokens.push({ t: 'fn', v: word });
+        else if (word in CONSTANTS) tokens.push({ t: 'num', v: CONSTANTS[word] });
+        else if (word in vars) tokens.push({ t: 'num', v: vars[word] });
+        else throw new Error('unknown identifier: ' + word);
+        i = m; continue;
+      }
+      if (c === '+' || c === '-' || c === '*' || c === '/' || c === '%' ||
+          c === '^' || c === '!' || c === '(' || c === ')' || c === ',') {
+        tokens.push({ t: 'op', v: c }); i++; continue;
+      }
+      if (c === '×') { tokens.push({ t: 'op', v: '*' }); i++; continue; }
+      if (c === '÷') { tokens.push({ t: 'op', v: '/' }); i++; continue; }
+      if (c === '−') { tokens.push({ t: 'op', v: '-' }); i++; continue; }
+      if (c === '√') { tokens.push({ t: 'fn', v: 'sqrt' }); i++; continue; }
+      if (c === 'π') { tokens.push({ t: 'num', v: Math.PI }); i++; continue; }
+      throw new Error('unexpected character: ' + c);
+    }
+    // implicit multiplication: 2pi, 2(3+4), (2)(3), 2sin(30), )(
+    var out = [];
+    for (var k2 = 0; k2 < tokens.length; k2++) {
+      out.push(tokens[k2]);
+      var a = tokens[k2], b = tokens[k2 + 1];
+      if (!b) break;
+      var aEnd = a.t === 'num' || (a.t === 'op' && (a.v === ')' || a.v === '!'));
+      var bStart = b.t === 'num' || b.t === 'fn' || (b.t === 'op' && b.v === '(');
+      if (aEnd && bStart) out.push({ t: 'op', v: '*' });
+    }
+    return out;
+  }
+
+  function parse(tokens) {
+    var pos = 0;
+    function peek() { return tokens[pos]; }
+    function next() { return tokens[pos++]; }
+    function expectOp(v) {
+      var t = next();
+      if (!t || t.t !== 'op' || t.v !== v) throw new Error('expected "' + v + '"');
+    }
+    function expression() {
+      var v = term();
+      while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) {
+        var op = next().v, r = term();
+        v = op === '+' ? v + r : v - r;
+      }
+      return v;
+    }
+    function term() {
+      var v = factor();
+      while (peek() && peek().t === 'op' && (peek().v === '*' || peek().v === '/' || peek().v === '%')) {
+        var op = next().v, r = factor();
+        if (op === '*') v *= r;
+        else if (op === '/') {
+          if (r === 0) throw new Error('division by zero');
+          v /= r;
+        } else v %= r;
+      }
+      return v;
+    }
+    function factor() {
+      return unary();
+    }
+    function unary() {
+      if (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) {
+        var op = next().v, v = unary();
+        return op === '-' ? -v : v;
+      }
+      return power();
+    }
+    // power binds tighter than unary minus: -3^2 = -(3^2)
+    function power() {
+      var v = postfix();
+      if (peek() && peek().t === 'op' && peek().v === '^') {
+        next();
+        v = Math.pow(v, unary()); // right-associative, exponent may be signed
+      }
+      return v;
+    }
+    function postfix() {
+      var v = primary();
+      while (peek() && peek().t === 'op' && peek().v === '!') {
+        next();
+        v = factorial(v);
+      }
+      return v;
+    }
+    function primary() {
+      var t = next();
+      if (!t) throw new Error('unexpected end of expression');
+      if (t.t === 'num') return t.v;
+      if (t.t === 'fn') {
+        expectOp('(');
+        var args = [expression()];
+        while (peek() && peek().t === 'op' && peek().v === ',') { next(); args.push(expression()); }
+        expectOp(')');
+        return applyFunc(t.v, args);
+      }
+      if (t.t === 'op' && t.v === '(') {
+        var w = expression();
+        expectOp(')');
+        return w;
+      }
+      throw new Error('unexpected token');
+    }
+    var v = expression();
+    if (pos < tokens.length) throw new Error('unexpected trailing input');
+    return v;
+  }
+
+  function evaluate(src, vars) {
+    if (!src || !src.trim()) throw new Error('empty expression');
+    return parse(tokenize(src, vars));
+  }
+
+  function formatResult(v) {
+    if (typeof v !== 'number' || !isFinite(v)) throw new Error('result is not finite');
+    if (Object.is(v, -0)) v = 0;
+    if (v !== 0 && (Math.abs(v) >= 1e15 || Math.abs(v) < 1e-9)) {
+      return v.toExponential(8).replace(/(\.\d*?)0+e/, '$1e').replace(/\.e/, 'e');
+    }
+    return String(parseFloat(v.toPrecision(12)));
+  }
+
+  return {
+    evaluate: evaluate,
+    formatResult: formatResult,
+    setAngleMode: setAngleMode,
+    getAngleMode: getAngleMode
+  };
+})();
+
+/* diff-engine.js — symbolic differentiation of single-variable expressions.
+ * Standalone: own tokenizer -> AST -> diff rules -> simplifier -> stringifier.
+ * No DOM. Node-testable. Verify via numeric differentiation (see test).
+ */
+var DiffEngine = (function () {
+
+  var FN1 = { sin: 1, cos: 1, tan: 1, asin: 1, acos: 1, atan: 1, sqrt: 1, cbrt: 1, ln: 1, log: 1, log2: 1, exp: 1, abs: 1 };
+
+  function isD(c) { return c >= '0' && c <= '9'; }
+  function isA(c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+
+  function tokenize(src) {
+    var T = [], i = 0, n = src.length;
+    while (i < n) {
+      var c = src[i];
+      if (c === ' ' || c === '\t') { i++; continue; }
+      if (isD(c) || (c === '.' && i + 1 < n && isD(src[i + 1]))) {
+        var j = i, dot = false;
+        while (j < n && (isD(src[j]) || (src[j] === '.' && !dot))) { if (src[j] === '.') dot = true; j++; }
+        T.push({ t: 'n', v: parseFloat(src.slice(i, j)) }); i = j; continue;
+      }
+      if (isA(c)) {
+        var m = i; while (m < n && isA(src[m])) m++;
+        var w = src.slice(i, m).toLowerCase(); i = m;
+        if (w === 'x') { T.push({ t: 'x' }); continue; }
+        if (w === 'pi') { T.push({ t: 'n', v: Math.PI }); continue; }
+        if (w === 'e' && !(i < n && isA(src[i]))) { T.push({ t: 'n', v: Math.E }); continue; }
+        if (w in FN1) { T.push({ t: 'f', v: w }); continue; }
+        throw new Error('unknown identifier: ' + w + ' (only x allowed as variable)');
+      }
+      if ('+-*/^!(),'.indexOf(c) >= 0) { T.push({ t: 'o', v: c }); i++; continue; }
+      if (c === '×') { T.push({ t: 'o', v: '*' }); i++; continue; }
+      if (c === '÷') { T.push({ t: 'o', v: '/' }); i++; continue; }
+      if (c === '−') { T.push({ t: 'o', v: '-' }); i++; continue; }
+      throw new Error('unexpected character: ' + c);
+    }
+    return T;
+  }
+
+  // node constructors
+  function N(v) { return { t: 'n', v: v }; }
+  function V() { return { t: 'x' }; }
+
+  function parse(T) {
+    var p = 0;
+    function pk() { return T[p]; }
+    function nx() { return T[p++]; }
+    function exO(v) { var t = nx(); if (!t || t.t !== 'o' || t.v !== v) throw new Error('expected "' + v + '"'); }
+    function expr() {
+      var v = term();
+      while (pk() && pk().t === 'o' && (pk().v === '+' || pk().v === '-')) {
+        var o = nx().v, r = term();
+        v = o === '+' ? { t: 'add', l: v, r: r } : { t: 'sub', l: v, r: r };
+      }
+      return v;
+    }
+    function term() {
+      var v = unary();
+      while (pk() && pk().t === 'o' && (pk().v === '*' || pk().v === '/')) {
+        var o = nx().v, r = unary();
+        v = o === '*' ? { t: 'mul', l: v, r: r } : { t: 'div', l: v, r: r };
+      }
+      return v;
+    }
+    function unary() {
+      if (pk() && pk().t === 'o' && (pk().v === '+' || pk().v === '-')) {
+        var o = nx().v, v = unary();
+        return o === '-' ? { t: 'neg', x: v } : v;
+      }
+      return power();
+    }
+    function power() {
+      var v = prim();
+      if (pk() && pk().t === 'o' && pk().v === '^') { nx(); v = { t: 'pow', l: v, r: unary() }; }
+      return v;
+    }
+    function prim() {
+      var t = nx();
+      if (!t) throw new Error('unexpected end');
+      if (t.t === 'n') return N(t.v);
+      if (t.t === 'x') return V();
+      if (t.t === 'f') { exO('('); var v = expr(); exO(')'); return { t: 'fn', f: t.v, x: v }; }
+      if (t.t === 'o' && t.v === '(') { var w = expr(); exO(')'); return w; }
+      throw new Error('unexpected token');
+    }
+    var v = expr();
+    if (p < T.length) throw new Error('unexpected trailing input');
+    return v;
+  }
+
+  function isNum(nd, v) { return nd.t === 'n' && (v === undefined || nd.v === v); }
+  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+
+  function diff(nd, ST) {
+    function rec(n) { return diff(n, ST); }
+    function say(rule) { if (ST) ST.push({ rule: rule, expr: str(nd, 0) }); }
+    switch (nd.t) {
+      case 'n': return N(0);
+      case 'x': return N(1);
+      case 'add': say('Sum rule'); return { t: 'add', l: rec(nd.l), r: rec(nd.r) };
+      case 'sub': say('Difference rule'); return { t: 'sub', l: rec(nd.l), r: rec(nd.r) };
+      case 'neg': say('Constant multiple'); return { t: 'neg', x: rec(nd.x) };
+      case 'mul': say('Product rule'); return { t: 'add', l: { t: 'mul', l: rec(nd.l), r: nd.r }, r: { t: 'mul', l: nd.l, r: rec(nd.r) } };
+      case 'div': say('Quotient rule'); return {
+        t: 'div',
+        l: { t: 'sub', l: { t: 'mul', l: rec(nd.l), r: nd.r }, r: { t: 'mul', l: nd.l, r: rec(nd.r) } },
+        r: { t: 'pow', l: nd.r, r: N(2) }
+      };
+      case 'pow': {
+        var dl = rec(nd.l), dr = rec(nd.r);
+        if (isNum(nd.r)) { say('Power rule + chain rule'); // power rule: n*u^(n-1)*du
+          return { t: 'mul', l: { t: 'mul', l: nd.r, r: { t: 'pow', l: nd.l, r: N(nd.r.v - 1) } }, r: dl }; }
+        if (isNum(nd.l)) { say('Exponential rule'); // exponential: a^v*ln(a)*dv
+          return { t: 'mul', l: { t: 'mul', l: nd, r: { t: 'fn', f: 'ln', x: nd.l } }, r: dr }; }
+        // general: u^v * (dv*ln(u) + v*du/u)
+        return {
+          t: 'mul', l: nd,
+          r: { t: 'add', l: { t: 'mul', l: dr, r: { t: 'fn', f: 'ln', x: nd.l } }, r: { t: 'mul', l: nd.r, r: { t: 'div', l: dl, r: nd.l } } }
+        };
+      }
+      case 'fn': {
+        var x = nd.x, dx = rec(x);
+        say('Chain rule on ' + nd.f);
+        function chain(inner) { return { t: 'mul', l: inner, r: dx }; }
+        switch (nd.f) {
+          case 'sin': say('Standard form: sin(ax+b)'); return chain({ t: 'fn', f: 'cos', x: x });
+          case 'cos': say('Standard form: cos(ax+b)'); return { t: 'neg', x: chain({ t: 'fn', f: 'sin', x: x }) };
+          case 'tan': say('Standard form: tan(ax+b)'); return chain({ t: 'add', l: N(1), r: { t: 'pow', l: { t: 'fn', f: 'tan', x: x }, r: N(2) } });
+          case 'asin': return chain({ t: 'div', l: N(1), r: { t: 'fn', f: 'sqrt', x: { t: 'sub', l: N(1), r: { t: 'pow', l: x, r: N(2) } } } });
+          case 'acos': return { t: 'neg', x: chain({ t: 'div', l: N(1), r: { t: 'fn', f: 'sqrt', x: { t: 'sub', l: N(1), r: { t: 'pow', l: x, r: N(2) } } } }) };
+          case 'atan': return chain({ t: 'div', l: N(1), r: { t: 'add', l: N(1), r: { t: 'pow', l: x, r: N(2) } } });
+          case 'exp': say('Standard form: exp(ax+b)'); return chain({ t: 'fn', f: 'exp', x: x });
+          case 'ln': return { t: 'div', l: dx, r: x };
+          case 'log': return { t: 'div', l: dx, r: { t: 'mul', l: x, r: { t: 'fn', f: 'ln', x: N(10) } } };
+          case 'log2': return { t: 'div', l: dx, r: { t: 'mul', l: x, r: { t: 'fn', f: 'ln', x: N(2) } } };
+          case 'sqrt': return { t: 'div', l: dx, r: { t: 'mul', l: N(2), r: { t: 'fn', f: 'sqrt', x: x } } };
+          case 'cbrt': return { t: 'div', l: dx, r: { t: 'mul', l: N(3), r: { t: 'pow', l: { t: 'fn', f: 'cbrt', x: x }, r: N(2) } } };
+          case 'abs': return { t: 'mul', l: { t: 'div', l: x, r: { t: 'fn', f: 'abs', x: x } }, r: dx };
+          default: throw new Error('cannot differentiate ' + nd.f);
+        }
+      }
+      default: throw new Error('cannot differentiate node type ' + nd.t);
+    }
+  }
+
+  function simplify(nd) {
+    // one bottom-up pass; caller repeats to fixpoint
+    function s(n) {
+      switch (n.t) {
+        case 'add': case 'sub': case 'mul': case 'div': case 'pow':
+          n.l = s(n.l); n.r = s(n.r); break;
+        case 'neg': n.x = s(n.x); break;
+        case 'fn': n.x = s(n.x); break;
+      }
+      return rule(n);
+    }
+    function rule(n) {
+      var l = n.l, r = n.r;
+      switch (n.t) {
+        case 'add':
+          if (isNum(l, 0)) return r;
+          if (isNum(r, 0)) return l;
+          if (isNum(l) && isNum(r)) return N(l.v + r.v);
+          if (same(l, r)) return { t: 'mul', l: N(2), r: l };
+          return n;
+        case 'sub':
+          if (isNum(r, 0)) return l;
+          if (isNum(l, 0)) return { t: 'neg', x: r };
+          if (isNum(l) && isNum(r)) return N(l.v - r.v);
+          if (same(l, r)) return N(0);
+          return n;
+        case 'mul':
+          if (isNum(l, 0) || isNum(r, 0)) return N(0);
+          if (isNum(l, 1)) return r;
+          if (isNum(r, 1)) return l;
+          if (isNum(l) && isNum(r)) return N(l.v * r.v);
+          if (isNum(l, -1)) return { t: 'neg', x: r };
+          if (isNum(r, -1)) return { t: 'neg', x: l };
+          return n;
+        case 'div':
+          if (isNum(l, 0)) return N(0);
+          if (isNum(r, 1)) return l;
+          if (isNum(l) && isNum(r)) return N(l.v / r.v);
+          if (same(l, r)) return N(1);
+          return n;
+        case 'pow':
+          if (isNum(r, 0)) return N(1);
+          if (isNum(r, 1)) return l;
+          if (isNum(l, 0)) return N(0);
+          if (isNum(l, 1)) return N(1);
+          if (isNum(l) && isNum(r)) return N(Math.pow(l.v, r.v));
+          return n;
+        case 'neg':
+          if (isNum(n.x)) return N(-n.x.v);
+          if (n.x.t === 'neg') return n.x.x;
+          return n;
+        default: return n;
+      }
+    }
+    return s(nd);
+  }
+
+  var PREC = { add: 1, sub: 1, mul: 2, div: 2, pow: 3, neg: 4, fn: 4, n: 4, x: 4 };
+  function nodePrec(n) { return PREC[n.t] || 4; }
+
+  function str(n, parentPrec) {
+    parentPrec = parentPrec || 0;
+    var s;
+    switch (n.t) {
+      case 'n':
+        s = String(parseFloat(n.v.toPrecision(12)));
+        break;
+      case 'x': s = 'x'; break;
+      case 'add': s = str(n.l, 1) + ' + ' + str(n.r, 1); break;
+      case 'sub': s = str(n.l, 1) + ' - ' + str(n.r, 2); break;
+      case 'mul': s = str(n.l, 2) + '*' + str(n.r, 2); break;
+      case 'div': s = str(n.l, 2) + '/' + str(n.r, 3); break;
+      case 'pow': s = str(n.l, 3) + '^' + str(n.r, 4); break;
+      case 'neg': s = '-' + str(n.x, 3); break;
+      case 'fn': s = n.f + '(' + str(n.x, 0) + ')'; break;
+      default: throw new Error('stringify: ' + n.t);
+    }
+    return nodePrec(n) < parentPrec ? '(' + s + ')' : s;
+  }
+
+
+  // ---------- Symbolic integration (pattern-based) ----------
+  // Returns antiderivative AST. Throws 'cannot integrate' when no rule matches.
+  // Coverage: polynomials, 1/x, trig/exp/log with linear arguments, a few
+  // by-parts patterns. Verified by differentiating the result (see test).
+  function linearParts(nd) {
+    // returns {a,b} if nd == a*x + b, else null
+    function coeff(n) {
+      if (n.t === 'x') return { a: 1, b: 0 };
+      if (n.t === 'n') return { a: 0, b: n.v };
+      if (n.t === 'neg' && n.x.t === 'x') return { a: -1, b: 0 };
+      if (n.t === 'mul' && isNum(n.l) && n.r.t === 'x') return { a: n.l.v, b: 0 };
+      if (n.t === 'mul' && isNum(n.r) && n.l.t === 'x') return { a: n.r.v, b: 0 };
+      if (n.t === 'add' || n.t === 'sub') {
+        var L = coeff(n.l), R = coeff(n.r);
+        if (!L || !R) return null;
+        return n.t === 'add' ? { a: L.a + R.a, b: L.b + R.b } : { a: L.a - R.a, b: L.b - R.b };
+      }
+      return null;
+    }
+    var c = coeff(nd);
+    return c && c.a !== 0 ? c : null;
+  }
+
+  function integrate(nd, ST) {
+    nd = simplify(nd);
+    function rec(n) { return integrate(n, ST); }
+    function say(rule) { if (ST) ST.push({ rule: rule, expr: str(nd, 0) }); }
+    // constants and x
+    if (nd.t === 'n') { say('Constant rule'); return { t: 'mul', l: nd, r: V() }; }
+    if (nd.t === 'x') { say('Power rule on x'); return { t: 'div', l: { t: 'pow', l: V(), r: N(2) }, r: N(2) }; }
+    if (nd.t === 'add') { say('Sum rule'); return { t: 'add', l: rec(nd.l), r: rec(nd.r) }; }
+    if (nd.t === 'sub') { say('Difference rule'); return { t: 'sub', l: rec(nd.l), r: rec(nd.r) }; }
+    if (nd.t === 'neg') { say('Constant multiple'); return { t: 'neg', x: rec(nd.x) }; }
+    if (nd.t === 'mul' && isNum(nd.l)) { say('Constant multiple'); return { t: 'mul', l: nd.l, r: rec(nd.r) }; }
+    if (nd.t === 'mul' && isNum(nd.r)) { say('Constant multiple'); return { t: 'mul', l: nd.r, r: rec(nd.l) }; }
+    // x^n
+    if (nd.t === 'pow' && nd.l.t === 'x' && isNum(nd.r)) {
+      if (Math.abs(nd.r.v + 1) < 1e-12) { say('Log rule: 1/x integrates to ln|x|'); return { t: 'fn', f: 'ln', x: V() }; }
+      say('Power rule for integrals'); return { t: 'div', l: { t: 'pow', l: V(), r: N(nd.r.v + 1) }, r: N(nd.r.v + 1) };
+    }
+    // (ax+b)^n
+    if (nd.t === 'pow' && isNum(nd.r)) {
+      var lp = linearParts(nd.l);
+      if (lp && Math.abs(nd.r.v + 1) > 1e-12) {
+        say('Linear substitution');
+        return { t: 'div', l: { t: 'pow', l: nd.l, r: N(nd.r.v + 1) }, r: N(lp.a * (nd.r.v + 1)) }; }
+    }
+    // by-parts patterns: x*sin(x), x*cos(x), x*exp(x)
+    if (nd.t === 'mul' && ((nd.l.t === 'x' && nd.r.t === 'fn') || (nd.r.t === 'x' && nd.l.t === 'fn'))) {
+      var fn = nd.l.t === 'fn' ? nd.l : nd.r, fx = fn.x;
+      if (fx.t === 'x') {
+        if (fn.f === 'sin') { say('Integration by parts'); return { t: 'add', l: { t: 'neg', x: { t: 'mul', l: V(), r: { t: 'fn', f: 'cos', x: V() } } }, r: { t: 'fn', f: 'sin', x: V() } }; }
+        if (fn.f === 'cos') { say('Integration by parts'); return { t: 'add', l: { t: 'mul', l: V(), r: { t: 'fn', f: 'sin', x: V() } }, r: { t: 'fn', f: 'cos', x: V() } }; }
+        if (fn.f === 'exp') { say('Integration by parts'); return { t: 'mul', l: { t: 'sub', l: V(), r: N(1) }, r: { t: 'fn', f: 'exp', x: V() } }; }
+      }
+    }
+    // f(g(x)) with linear g: trig / exp / 1/x
+    if (nd.t === 'fn') {
+      var x = nd.x, ab = linearParts(x);
+      if (ab) {
+        var a = ab.a;
+        switch (nd.f) {
+          case 'sin': say('Standard form: sin(ax+b)'); return { t: 'div', l: { t: 'neg', x: { t: 'fn', f: 'cos', x: x } }, r: N(a) };
+          case 'cos': say('Standard form: cos(ax+b)'); return { t: 'div', l: { t: 'fn', f: 'sin', x: x }, r: N(a) };
+          case 'tan': say('Standard form: tan(ax+b)'); return { t: 'div', l: { t: 'neg', x: { t: 'fn', f: 'ln', x: { t: 'fn', f: 'cos', x: x } } }, r: N(a) };
+          case 'exp': say('Standard form: exp(ax+b)'); return { t: 'div', l: { t: 'fn', f: 'exp', x: x }, r: N(a) };
+        }
+      }
+      if (nd.f === 'ln' && x.t === 'x') {
+        say('By parts on ln(x)');
+        return { t: 'sub', l: { t: 'mul', l: V(), r: { t: 'fn', f: 'ln', x: V() } }, r: V() }; }
+    }
+    // c/x and c/x^n
+    if (nd.t === 'div' && isNum(nd.l)) {
+      if (nd.r.t === 'x') return { t: 'mul', l: nd.l, r: { t: 'fn', f: 'ln', x: V() } };
+      if (nd.r.t === 'pow' && nd.r.l.t === 'x' && isNum(nd.r.r) && Math.abs(nd.r.r.v - 1) > 1e-12) {
+        var nn = 1 - nd.r.r.v;
+        return { t: 'div', l: { t: 'mul', l: nd.l, r: { t: 'pow', l: V(), r: N(nn) } }, r: N(nn) };
+      }
+    }
+    // a^x
+    if (nd.t === 'pow' && isNum(nd.l) && nd.r.t === 'x') {
+      say('Exponential form a^x');
+      return { t: 'div', l: nd, r: { t: 'fn', f: 'ln', x: nd.l } }; }
+    // 1/(1+x^2) -> atan ; 1/sqrt(1-x^2) -> asin
+    if (nd.t === 'div' && isNum(nd.l, 1)) {
+      var d = simplify(nd.r);
+      if (d.t === 'add' && isNum(d.l, 1) && d.r.t === 'pow' && d.r.l.t === 'x' && isNum(d.r.r, 2))
+        return { t: 'fn', f: 'atan', x: V() };
+      if (d.t === 'fn' && d.f === 'sqrt') {
+        var sx = simplify(d.x);
+        if (sx.t === 'sub' && isNum(sx.l, 1) && sx.r.t === 'pow' && sx.r.l.t === 'x' && isNum(sx.r.r, 2))
+          return { t: 'fn', f: 'asin', x: V() };
+      }
+    }
+    throw new Error('cannot integrate this form (try numeric ∫ instead)');
+  }
+
+  function integrateSteps(src) {
+    if (!src || !src.trim()) throw new Error('empty expression');
+    var ast = parse(tokenize(src));
+    var steps = [];
+    var f = integrate(ast, steps);
+    for (var i = 0; i < 12; i++) {
+      var before = JSON.stringify(f);
+      f = simplify(f);
+      if (JSON.stringify(f) === before) break;
+    }
+    steps.push({ rule: 'Simplify', expr: str(f, 0) });
+    return { steps: steps, result: str(f, 0) };
+  }
+
+  function integrateStr(src) {
+    if (!src || !src.trim()) throw new Error('empty expression');
+    var ast = parse(tokenize(src));
+    var f = integrate(ast, null);
+    for (var i = 0; i < 12; i++) {
+      var before = JSON.stringify(f);
+      f = simplify(f);
+      if (JSON.stringify(f) === before) break;
+    }
+    return str(f, 0);
+  }
+
+
+  // expandStr(src): expand products/powers into sum of monomials (textbook FOIL etc.)
+  function expandStr(src) {
+    if (!src || !src.trim()) throw new Error('empty expression');
+    var ast = parse(tokenize(src));
+    function isAdd(n) { return n.t === 'add' || n.t === 'sub'; }
+    function expand(n) {
+      switch (n.t) {
+        case 'n': case 'x': return n;
+        case 'neg': return { t: 'neg', x: expand(n.x) };
+        case 'fn': return { t: 'fn', f: n.f, x: expand(n.x) };
+        case 'add': return { t: 'add', l: expand(n.l), r: expand(n.r) };
+        case 'sub': return { t: 'sub', l: expand(n.l), r: expand(n.r) };
+        case 'mul': {
+          var l = expand(n.l), r = expand(n.r);
+          // distribute: (a+b)*c, a*(b+c), (a+b)*(c+d)
+          function terms(x) { return x.t === 'add' ? terms(x.l).concat(terms(x.r)) : (x.t === 'sub' ? terms(x.l).concat([{ t: 'neg', x: x.r }]) : [x]); }
+          var lt = terms(l), rt = terms(r);
+          if (lt.length === 1 && rt.length === 1) return { t: 'mul', l: lt[0], r: rt[0] };
+          var acc = null;
+          lt.forEach(function (a) {
+            rt.forEach(function (b) {
+              var p = { t: 'mul', l: a, r: b };
+              acc = acc ? { t: 'add', l: acc, r: p } : p;
+            });
+          });
+          return acc;
+        }
+        case 'div': return { t: 'div', l: expand(n.l), r: expand(n.r) };
+        case 'pow': {
+          var b = expand(n.l);
+          if (n.r.t === 'n' && Number.isInteger(n.r.v) && n.r.v >= 2 && n.r.v <= 4 && isAdd(b)) {
+            var res = b;
+            for (var i = 1; i < n.r.v; i++) res = expand({ t: 'mul', l: res, r: b });
+            return res;
+          }
+          return { t: 'pow', l: b, r: n.r };
+        }
+        default: return n;
+      }
+    }
+    var e = expand(ast);
+    for (var i = 0; i < 12; i++) {
+      var before = JSON.stringify(e);
+      e = simplify(e);
+      if (JSON.stringify(e) === before) break;
+    }
+    return str(e, 0);
+  }
+
+  function differentiateSteps(src) {
+    if (!src || !src.trim()) throw new Error('empty expression');
+    var ast = parse(tokenize(src));
+    var steps = [];
+    var d = diff(ast, steps);
+    for (var i = 0; i < 12; i++) {
+      var before = JSON.stringify(d);
+      d = simplify(d);
+      if (JSON.stringify(d) === before) break;
+    }
+    steps.push({ rule: 'Simplify', expr: str(d, 0) });
+    return { steps: steps, result: str(d, 0) };
+  }
+
+  function differentiate(src) {
+    if (!src || !src.trim()) throw new Error('empty expression');
+    var ast = parse(tokenize(src));
+    var d = diff(ast, null);
+    for (var i = 0; i < 12; i++) {
+      var before = JSON.stringify(d);
+      d = simplify(d);
+      if (JSON.stringify(d) === before) break;
+    }
+    return { ast: d, text: str(d, 0) };
+  }
+
+
+  // Taylor coefficients of src about x=a up to order n.
+  // evalFn(exprStr, x) evaluates an expression string at x (injected to avoid a hard CalcEngine dependency).
+  function taylor(src, a, order, evalFn) {
+    if (!src || !src.trim()) throw new Error('empty expression');
+    order = Math.round(Number(order));
+    if (!(order >= 0 && order <= 12)) throw new Error('order must be 0..12');
+    a = Number(a);
+    if (!isFinite(a)) throw new Error('bad center');
+    var coeffs = [], current = src, fact = 1;
+    for (var k = 0; k <= order; k++) {
+      if (k > 0) { current = differentiate(current).text; fact *= k; }
+      var v = evalFn(current, a);
+      if (!isFinite(v)) throw new Error('derivative not finite at center (order ' + k + ')');
+      coeffs.push(v / fact);
+    }
+    return coeffs;
+  }
+  function taylorStr(coeffs, a) {
+    function f(x) { return String(parseFloat(Number(x).toPrecision(10))); }
+    var parts = [];
+    for (var k = 0; k < coeffs.length; k++) {
+      var c = coeffs[k];
+      if (Math.abs(c) < 1e-12) continue;
+      var term = f(Math.abs(c));
+      if (k === 1) term += '*(x' + (a >= 0 ? '-' + f(a) : '+' + f(-a)) + ')';
+      else if (k > 1) term += '*(x' + (a >= 0 ? '-' + f(a) : '+' + f(-a)) + ')^' + k;
+      parts.push((c < 0 ? '- ' : (parts.length ? '+ ' : '')) + term);
+    }
+    return parts.length ? parts.join(' ') : '0';
+  }
+
+  return { differentiate: differentiate, differentiateSteps: differentiateSteps, integrateStr: integrateStr, integrateSteps: integrateSteps, expandStr: expandStr, taylor: taylor, taylorStr: taylorStr, _parse: function (s) { return parse(tokenize(s)); }, _str: str };
+})();
+
+/* tools-engine.js — pure math for Programmer, Units, Matrix, Stats, Solver.
+ * No DOM. Node-testable (module.exports) and browser-inlineable.
+ */
+var ToolsEngine = (function () {
+
+  /* ================= Programmer (BigInt, two's complement) ================= */
+  function mask(bits) { return (1n << BigInt(bits)) - 1n; }
+
+  function parseProg(str, base) {
+    str = String(str).trim().replace(/_/g, '');
+    if (!str) return 0n;
+    var neg = false;
+    if (str[0] === '-') { neg = true; str = str.slice(1); }
+    else if (str[0] === '+') { str = str.slice(1); }
+    var digits = '0123456789abcdef', v = 0n, b = BigInt(base);
+    str = str.toLowerCase();
+    if (!str.length) throw new Error('empty input');
+    for (var i = 0; i < str.length; i++) {
+      var d = digits.indexOf(str[i]);
+      if (d < 0 || d >= base) throw new Error('invalid digit "' + str[i] + '" for base ' + base);
+      v = v * b + BigInt(d);
+    }
+    return neg ? -v : v;
+  }
+
+  // unsigned (wrapped) representation in given base
+  function fmtProg(v, base, bits) {
+    v = BigInt(v) & mask(bits);
+    return v.toString(base).toUpperCase();
+  }
+  // signed (two's complement) interpretation
+  function signed(v, bits) {
+    v = BigInt(v) & mask(bits);
+    var half = 1n << BigInt(bits - 1);
+    return v >= half ? v - (1n << BigInt(bits)) : v;
+  }
+  function progOp(op, a, b, bits) {
+    a = BigInt(a) & mask(bits); b = BigInt(b) & mask(bits);
+    var m = mask(bits);
+    switch (op) {
+      case 'AND': return (a & b) & m;
+      case 'OR': return (a | b) & m;
+      case 'XOR': return (a ^ b) & m;
+      case 'NOT': return (~a) & m;
+      case '<<': return (a << b) & m;
+      case '>>': return (signed(a, bits) >> b) & m; // arithmetic shift on signed value
+      default: throw new Error('unknown op: ' + op);
+    }
+  }
+
+  /* ================= Units ================= */
+  var UNITS = {
+    Length: { m: 1, km: 1000, cm: 0.01, mm: 0.001, mi: 1609.344, yd: 0.9144, ft: 0.3048, 'in': 0.0254, nmi: 1852, au: 149597870700, ly: 9460730472580800 },
+    Mass: { kg: 1, g: 0.001, mg: 0.000001, lb: 0.45359237, oz: 0.028349523125, t: 1000, st: 6.35029318 },
+    Time: { s: 1, ms: 0.001, min: 60, h: 3600, d: 86400, wk: 604800, yr: 31557600 },
+    Data: { B: 1, KB: 1024, MB: 1048576, GB: 1073741824, TB: 1099511627776, b: 0.125, Kb: 128, Mb: 131072 },
+    Angle: { deg: 1, rad: 57.29577951308232, grad: 0.9, turn: 360 },
+    Speed: { 'm/s': 1, 'km/h': 0.2777777777777778, mph: 0.44704, 'ft/s': 0.3048, knot: 0.5144444444444445 },
+    Area: { 'm²': 1, 'km²': 1000000, 'cm²': 0.0001, 'ft²': 0.09290304, 'in²': 0.00064516, acre: 4046.8564224, ha: 10000 },
+    Volume: { L: 1, mL: 0.001, 'm³': 1000, gal: 3.785411784, qt: 0.946352946, pt: 0.473176473, 'fl oz': 0.0295735295625, cup: 0.24 },
+    Pressure: { Pa: 1, kPa: 1000, bar: 100000, psi: 6894.757293168, atm: 101325, mmHg: 133.322387415 },
+    Energy: { J: 1, kJ: 1000, cal: 4.184, kcal: 4184, Wh: 3600, kWh: 3600000, eV: 1.602176634e-19, BTU: 1055.05585262 }
+  };
+  var TEMP = {
+    toC: { C: function (x) { return x; }, F: function (x) { return (x - 32) * 5 / 9; }, K: function (x) { return x - 273.15; }, R: function (x) { return (x - 491.67) * 5 / 9; } },
+    fromC: { C: function (x) { return x; }, F: function (x) { return x * 9 / 5 + 32; }, K: function (x) { return x + 273.15; }, R: function (x) { return x * 9 / 5 + 491.67; } }
+  };
+  function convertUnits(v, from, to, cat) {
+    v = Number(v);
+    if (!isFinite(v)) throw new Error('bad value');
+    if (cat === 'Temperature') {
+      if (!(from in TEMP.toC) || !(to in TEMP.fromC)) throw new Error('unknown temperature unit');
+      return TEMP.fromC[to](TEMP.toC[from](v));
+    }
+    var t = UNITS[cat];
+    if (!t || !(from in t) || !(to in t)) throw new Error('unknown unit');
+    return v * t[from] / t[to];
+  }
+  function unitCategories() { return Object.keys(UNITS).concat(['Temperature']); }
+  function unitsIn(cat) { return cat === 'Temperature' ? ['C', 'F', 'K', 'R'] : Object.keys(UNITS[cat] || {}); }
+
+  /* ================= Matrix ================= */
+  function checkSame(A, B) {
+    if (A.length !== B.length || A[0].length !== B[0].length) throw new Error('dimension mismatch');
+  }
+  function checkSquare(M) {
+    if (!M.length || M.length !== M[0].length) throw new Error('needs square matrix');
+  }
+  function mAdd(A, B) {
+    checkSame(A, B);
+    return A.map(function (r, i) { return r.map(function (x, j) { return x + B[i][j]; }); });
+  }
+  function mSub(A, B) {
+    checkSame(A, B);
+    return A.map(function (r, i) { return r.map(function (x, j) { return x - B[i][j]; }); });
+  }
+  function mMul(A, B) {
+    if (A[0].length !== B.length) throw new Error('dimension mismatch for multiply');
+    var n = A.length, m = B[0].length, k = B.length, C = [];
+    for (var i = 0; i < n; i++) {
+      C[i] = [];
+      for (var j = 0; j < m; j++) {
+        var s = 0;
+        for (var t = 0; t < k; t++) s += A[i][t] * B[t][j];
+        C[i][j] = s;
+      }
+    }
+    return C;
+  }
+  function mTranspose(M) {
+    return M[0].map(function (_, j) { return M.map(function (r) { return r[j]; }); });
+  }
+  function mDet(M) {
+    checkSquare(M);
+    var n = M.length, A = M.map(function (r) { return r.slice(); }), d = 1;
+    for (var c = 0; c < n; c++) {
+      var piv = c;
+      for (var r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
+      if (Math.abs(A[piv][c]) < 1e-12) return 0;
+      if (piv !== c) { var tmp = A[c]; A[c] = A[piv]; A[piv] = tmp; d = -d; }
+      d *= A[c][c];
+      for (var r2 = c + 1; r2 < n; r2++) {
+        var f = A[r2][c] / A[c][c];
+        for (var k = c; k < n; k++) A[r2][k] -= f * A[c][k];
+      }
+    }
+    return d;
+  }
+  function mInv(M) {
+    checkSquare(M);
+    var n = M.length;
+    var A = M.map(function (r, i) {
+      return r.concat(Array.apply(null, { length: n }).map(function (_, j) { return i === j ? 1 : 0; }));
+    });
+    for (var c = 0; c < n; c++) {
+      var piv = c;
+      for (var r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
+      if (Math.abs(A[piv][c]) < 1e-12) throw new Error('singular matrix (no inverse)');
+      var tmp = A[c]; A[c] = A[piv]; A[piv] = tmp;
+      var div = A[c][c];
+      for (var k = 0; k < 2 * n; k++) A[c][k] /= div;
+      for (var r2 = 0; r2 < n; r2++) {
+        if (r2 === c) continue;
+        var f = A[r2][c];
+        for (var k2 = 0; k2 < 2 * n; k2++) A[r2][k2] -= f * A[c][k2];
+      }
+    }
+    return A.map(function (r) { return r.slice(n); });
+  }
+
+  /* ================= Statistics ================= */
+  function parseList(s) {
+    var xs = String(s).split(/[,;\s\n]+/).filter(function (x) { return x.length; }).map(Number);
+    if (!xs.length) throw new Error('enter numbers separated by commas or spaces');
+    if (xs.some(isNaN)) throw new Error('could not parse all values as numbers');
+    return xs;
+  }
+  function sSum(xs) { return xs.reduce(function (a, b) { return a + b; }, 0); }
+  function sMean(xs) { return sSum(xs) / xs.length; }
+  function sMin(xs) { return Math.min.apply(null, xs); }
+  function sMax(xs) { return Math.max.apply(null, xs); }
+  function sMedian(xs) {
+    var s = xs.slice().sort(function (a, b) { return a - b; }), n = s.length, m = Math.floor(n / 2);
+    return n % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+  function sMode(xs) {
+    var freq = {}, best = 0;
+    xs.forEach(function (x) { freq[x] = (freq[x] || 0) + 1; if (freq[x] > best) best = freq[x]; });
+    var modes = Object.keys(freq).filter(function (k) { return freq[k] === best; }).map(Number);
+    return (best === 1 && modes.length === xs.length) ? [] : modes;
+  }
+  function sVarP(xs) { var m = sMean(xs); return sMean(xs.map(function (x) { return (x - m) * (x - m); })); }
+  function sVarS(xs) {
+    if (xs.length < 2) throw new Error('need at least 2 values for sample variance');
+    var m = sMean(xs);
+    return xs.reduce(function (a, x) { return a + (x - m) * (x - m); }, 0) / (xs.length - 1);
+  }
+
+  /* ================= Solvers ================= */
+  function solveQuad(a, b, c) {
+    a = Number(a); b = Number(b); c = Number(c);
+    if (!isFinite(a + b + c)) throw new Error('bad coefficients');
+    if (a === 0) throw new Error('not quadratic (a = 0)');
+    var d = b * b - 4 * a * c, out = { disc: d, roots: [], complex: null };
+    if (d > 0) { var s = Math.sqrt(d); out.roots = [(-b + s) / (2 * a), (-b - s) / (2 * a)]; }
+    else if (d === 0) { out.roots = [-b / (2 * a)]; }
+    else { var im = Math.sqrt(-d) / (2 * a), re = -b / (2 * a); out.complex = re + ' ± ' + Math.abs(im) + 'i'; }
+    return out;
+  }
+  function solveLin2(a1, b1, c1, a2, b2, c2) {
+    var d = a1 * b2 - a2 * b1;
+    if (Math.abs(d) < 1e-12) throw new Error('no unique solution (parallel or coincident)');
+    return { x: (c1 * b2 - c2 * b1) / d, y: (a1 * c2 - a2 * c1) / d };
+  }
+
+
+  /* ================= Numerical methods (f: JS function of one variable) ================= */
+  function numDeriv(f, x) {
+    if (!isFinite(x)) throw new Error('bad point');
+    var h = 6e-6 * Math.max(1, Math.abs(x));
+    var fp = f(x + h), fm = f(x - h);
+    if (!isFinite(fp) || !isFinite(fm)) throw new Error('function not finite near x');
+    return (fp - fm) / (2 * h);
+  }
+  function numInteg(f, a, b) {
+    a = Number(a); b = Number(b);
+    if (!isFinite(a + b)) throw new Error('bad bounds');
+    if (a === b) return 0;
+    var flip = false;
+    if (a > b) { var t = a; a = b; b = t; flip = true; }
+    function simp(fa, fm, fb, h) { return h / 6 * (fa + 4 * fm + fb); }
+    function rec(fa, fm, fb, a, b, whole, tol, depth) {
+      var m = (a + b) / 2, lm = (a + m) / 2, rm = (m + b) / 2;
+      var flm = f(lm), frm = f(rm);
+      if (!isFinite(flm) || !isFinite(frm)) throw new Error('function not finite in interval');
+      var left = simp(fa, flm, fm, m - a), right = simp(fm, frm, fb, b - m);
+      var delta = left + right - whole;
+      if (depth <= 0 || Math.abs(delta) < 15 * tol) return left + right + delta / 15;
+      return rec(fa, flm, fm, a, m, left, tol / 2, depth - 1) +
+             rec(fm, frm, fb, m, b, right, tol / 2, depth - 1);
+    }
+    var fa = f(a), fb = f(b), m0 = (a + b) / 2, fm = f(m0);
+    if (!isFinite(fa) || !isFinite(fb) || !isFinite(fm)) throw new Error('function not finite at bounds');
+    var r = rec(fa, fm, fb, a, b, simp(fa, fm, fb, b - a), 1e-10, 20);
+    return flip ? -r : r;
+  }
+  function findRoot(f, a, b) {
+    a = Number(a); b = Number(b);
+    var fa = f(a), fb = f(b);
+    if (!isFinite(fa) || !isFinite(fb)) throw new Error('function not finite at bracket ends');
+    if (fa === 0) return a;
+    if (fb === 0) return b;
+    if (fa * fb > 0) throw new Error('no sign change: f(a) and f(b) have the same sign');
+    for (var i = 0; i < 200; i++) {
+      var m = (a + b) / 2, fm = f(m);
+      if (!isFinite(fm)) throw new Error('function not finite inside bracket');
+      if (fm === 0 || (b - a) / 2 < 1e-13) return m;
+      if (fa * fm < 0) { b = m; fb = fm; } else { a = m; fa = fm; }
+    }
+    return (a + b) / 2;
+  }
+  function sigmaSum(f, n1, n2) {
+    n1 = Math.round(Number(n1)); n2 = Math.round(Number(n2));
+    if (!isFinite(n1 + n2)) throw new Error('bad bounds');
+    if (n2 < n1) throw new Error('upper bound < lower bound');
+    if (n2 - n1 > 1e7) throw new Error('range too large');
+    var s = 0;
+    for (var n = n1; n <= n2; n++) {
+      var v = f(n);
+      if (!isFinite(v)) throw new Error('non-finite term at n=' + n);
+      s += v;
+    }
+    return s;
+  }
+
+  /* ================= Number theory ================= */
+  function modPow(b, e, m) {
+    b = BigInt(b); e = BigInt(e); m = BigInt(m);
+    var r = 1n;
+    while (e > 0n) { if (e & 1n) r = (r * b) % m; b = (b * b) % m; e >>= 1n; }
+    return r;
+  }
+  function isPrime(n) {
+    n = Number(n);
+    if (!isFinite(n) || Math.abs(n - Math.round(n)) > 1e-9) throw new Error('needs an integer');
+    n = Math.round(n);
+    if (n < 2) return false;
+    var small = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37], i;
+    for (i = 0; i < small.length; i++) { if (n === small[i]) return true; if (n % small[i] === 0) return false; }
+    var d = n - 1, s = 0;
+    while (d % 2 === 0) { d /= 2; s++; }
+    var bn = BigInt(n), bd = BigInt(d), bases = [2, 7, 61];
+    for (i = 0; i < bases.length; i++) {
+      var a = bases[i] % n;
+      if (a === 0) continue;
+      var x = modPow(a, bd, bn);
+      if (x === 1n || x === bn - 1n) continue;
+      var cont = false;
+      for (var r = 1; r < s; r++) { x = (x * x) % bn; if (x === bn - 1n) { cont = true; break; } }
+      if (!cont) return false;
+    }
+    return true;
+  }
+  function primeFactors(n) {
+    n = Number(n);
+    if (!isFinite(n) || Math.abs(n - Math.round(n)) > 1e-9) throw new Error('needs an integer');
+    n = Math.round(n);
+    if (n < 2) throw new Error('needs integer >= 2');
+    if (n > 1e12) throw new Error('too large (limit 1e12)');
+    var f = [], d = 2;
+    while (d * d <= n) { while (n % d === 0) { f.push(d); n /= d; } d += (d === 2 ? 1 : 2); }
+    if (n > 1) f.push(n);
+    return f;
+  }
+
+  /* ================= Regression & fractions ================= */
+  function linReg(pairs) {
+    var n = pairs.length;
+    if (n < 2) throw new Error('need at least 2 points');
+    var sx = 0, sy = 0, sxx = 0, sxy = 0, i;
+    for (i = 0; i < n; i++) {
+      var px = Number(pairs[i][0]), py = Number(pairs[i][1]);
+      if (!isFinite(px + py)) throw new Error('bad point');
+      sx += px; sy += py; sxx += px * px; sxy += px * py;
+    }
+    var denom = n * sxx - sx * sx;
+    if (Math.abs(denom) < 1e-12) throw new Error('undefined slope (vertical line)');
+    var m = (n * sxy - sx * sy) / denom, b = (sy - m * sx) / n;
+    var ym = sy / n, ssTot = 0, ssRes = 0;
+    for (i = 0; i < n; i++) {
+      var d = pairs[i][1] - ym; ssTot += d * d;
+      var r = pairs[i][1] - (m * pairs[i][0] + b); ssRes += r * r;
+    }
+    return { m: m, b: b, r2: ssTot === 0 ? 1 : 1 - ssRes / ssTot };
+  }
+  function toFraction(x, maxDen) {
+    maxDen = maxDen || 1000000;
+    x = Number(x);
+    if (!isFinite(x)) throw new Error('not finite');
+    var neg = x < 0; x = Math.abs(x);
+    var h1 = 1, h2 = 0, k1 = 0, k2 = 1, b = x, bh = Math.round(x), bk = 1;
+    for (var it = 0; it < 64; it++) {
+      var a = Math.floor(b);
+      var h = a * h1 + h2, k = a * k1 + k2;
+      if (k > maxDen || !isFinite(b)) break;
+      bh = h; bk = k;
+      if (Math.abs(x - h / k) < 1e-12) break;
+      h2 = h1; h1 = h; k2 = k1; k1 = k;
+      b = 1 / (b - a);
+    }
+    return (neg ? '-' : '') + bh + '/' + bk;
+  }
+  function solveLin3(m11, m12, m13, c1, m21, m22, m23, c2, m31, m32, m33, c3) {
+    var M = [[m11, m12, m13], [m21, m22, m23], [m31, m32, m33]];
+    var inv = mInv(M);
+    var C = [Number(c1), Number(c2), Number(c3)];
+    return {
+      x: inv[0][0] * C[0] + inv[0][1] * C[1] + inv[0][2] * C[2],
+      y: inv[1][0] * C[0] + inv[1][1] * C[1] + inv[1][2] * C[2],
+      z: inv[2][0] * C[0] + inv[2][1] * C[1] + inv[2][2] * C[2]
+    };
+  }
+
+
+  /* ================= Complex numbers {re, im} ================= */
+  function C(re, im) { return { re: Number(re), im: Number(im) }; }
+  function cAdd(a, b) { return C(a.re + b.re, a.im + b.im); }
+  function cSub(a, b) { return C(a.re - b.re, a.im - b.im); }
+  function cMul(a, b) { return C(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re); }
+  function cDiv(a, b) {
+    var d = b.re * b.re + b.im * b.im;
+    if (d === 0) throw new Error('complex division by zero');
+    return C((a.re * b.re + a.im * b.im) / d, (a.im * b.re - a.re * b.im) / d);
+  }
+  function cMag(a) { return Math.hypot(a.re, a.im); }
+  function cArg(a) { return Math.atan2(a.im, a.re); }
+  function cConj(a) { return C(a.re, -a.im); }
+  function cPow(a, n) {
+    n = Math.round(Number(n));
+    if (!isFinite(n)) throw new Error('bad exponent');
+    if (n === 0) return C(1, 0);
+    var neg = n < 0; n = Math.abs(n);
+    var r = C(1, 0), base = a;
+    while (n > 0) { if (n % 2 === 1) r = cMul(r, base); base = cMul(base, base); n = Math.floor(n / 2); }
+    return neg ? cDiv(C(1, 0), r) : r;
+  }
+  function cParse(s) {
+    s = String(s).replace(/\s+/g, '');
+    if (!s) throw new Error('empty complex input');
+    // forms: a+bi, a-bi, a, bi, -bi, i, -i
+    var m = s.match(/^([+-]?[^+-i]+)?([+-].*)?$/);
+    var re = 0, im = 0;
+    function num(x) { var v = parseFloat(x); if (isNaN(v)) throw new Error('bad complex: ' + s); return v; }
+    if (/i$/.test(s)) {
+      var body = s.slice(0, -1);
+      var k = Math.max(body.lastIndexOf('+'), body.lastIndexOf('-'));
+      if (k > 0) { re = num(body.slice(0, k)); var ims = body.slice(k); im = (ims === '+' || ims === '') ? 1 : (ims === '-' ? -1 : num(ims)); }
+      else if (k === 0) { im = (body === '+' || body === '') ? 1 : (body === '-' ? -1 : num(body)); }
+      else { im = body === '' ? 1 : num(body); }
+    } else { re = num(s); }
+    if (!isFinite(re + im)) throw new Error('bad complex: ' + s);
+    return C(re, im);
+  }
+  function cStr(c, prec) {
+    prec = prec === undefined ? 10 : prec;
+    function f(x) { return String(parseFloat(x.toPrecision(prec))); }
+    if (Math.abs(c.im) < 1e-12) return f(c.re);
+    if (Math.abs(c.re) < 1e-12) return f(c.im) + 'i';
+    return f(c.re) + (c.im >= 0 ? '+' : '') + f(c.im) + 'i';
+  }
+
+  /* ================= Financial (TVM, end-of-period, yearly) ================= */
+  function tvmSolve(k) {
+    // Fundamental equation (end-of-period): PV + PMT*(g-1)/(i*g) + FV/g = 0, g=(1+i)^n
+    // Sign convention: cash outflows negative, inflows positive.
+    var keys = ['n', 'iy', 'pv', 'pmt', 'fv'];
+    var missing = keys.filter(function (x) { return k[x] === null || k[x] === undefined || k[x] === ''; });
+    if (missing.length !== 1) throw new Error('leave exactly one field empty');
+    var m = missing[0];
+    var n = +k.n, iy = +k.iy, pv = +k.pv, pmt = +k.pmt, fv = +k.fv;
+    if (keys.some(function (x) { return x !== m && !isFinite(+k[x]); })) throw new Error('bad input');
+    if (m !== 'n' && !(n > 0)) throw new Error('n must be positive');
+    var i = iy / 100;
+    function fvn(ii, nn) { // FV from rate ii and periods nn
+      var gg = Math.pow(1 + ii, nn);
+      if (Math.abs(ii) < 1e-12) return -pv - pmt * nn;
+      return -pv * gg - pmt * (gg - 1) / ii;
+    }
+    if (m === 'fv') return fvn(i, n);
+    if (m === 'pv') {
+      var g = Math.pow(1 + i, n);
+      if (Math.abs(i) < 1e-12) return -fv - pmt * n;
+      return -fv / g - pmt * (g - 1) / (i * g);
+    }
+    if (m === 'pmt') {
+      var g2 = Math.pow(1 + i, n);
+      if (Math.abs(i) < 1e-12) return -(pv + fv) / n;
+      return -(pv * g2 + fv) * i / (g2 - 1);
+    }
+    if (m === 'n') {
+      var target = fv;
+      function f(nn) { return fvn(i, nn) - target; }
+      if (Math.abs(f(0)) < 1e-9) return 0;
+      var lo = 0, hi = 1;
+      while (f(lo) * f(hi) > 0 && hi < 1e6) hi *= 2;
+      if (hi >= 1e6) throw new Error('no solution found');
+      for (var it = 0; it < 200; it++) {
+        var mid = (lo + hi) / 2, fm = f(mid);
+        if (Math.abs(fm) < 1e-9) return mid;
+        if (f(lo) * fm <= 0) hi = mid; else lo = mid;
+      }
+      return (lo + hi) / 2;
+    }
+    if (m === 'iy') {
+      var r = 0.05;
+      for (var k2 = 0; k2 < 100; k2++) {
+        var h = 1e-7;
+        var fr = fvn(r, n) - fv;
+        if (Math.abs(fr) < 1e-9) return r * 100;
+        var dr = (fvn(r + h, n) - fvn(r - h, n)) / (2 * h);
+        if (!isFinite(dr) || Math.abs(dr) < 1e-12) throw new Error('no solution found');
+        var nr = r - fr / dr;
+        if (!isFinite(nr)) throw new Error('no solution found');
+        if (Math.abs(nr - r) < 1e-12) return nr * 100;
+        r = nr;
+      }
+      throw new Error('no solution found');
+    }
+  }
+
+  /* ================= Distributions ================= */
+  function erf(x) {
+    if (x === 0) return 0;
+    var s = x < 0 ? -1 : 1; x = Math.abs(x);
+    var t = 1 / (1 + 0.3275911 * x);
+    var y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+    return s * y;
+  }
+  function normalPDF(x, mu, sd) {
+    mu = mu || 0; sd = sd === undefined ? 1 : sd;
+    if (sd <= 0) throw new Error('sd must be positive');
+    var z = (x - mu) / sd;
+    return Math.exp(-z * z / 2) / (sd * Math.sqrt(2 * Math.PI));
+  }
+  function normalCDF(x, mu, sd) {
+    mu = mu || 0; sd = sd === undefined ? 1 : sd;
+    if (sd <= 0) throw new Error('sd must be positive');
+    return 0.5 * (1 + erf((x - mu) / (sd * Math.SQRT2)));
+  }
+  function binomCoeff(n, k) {
+    if (k < 0 || k > n) return 0;
+    k = Math.min(k, n - k);
+    var r = 1;
+    for (var i = 1; i <= k; i++) r = r * (n - k + i) / i;
+    return Math.round(r);
+  }
+  function binomPMF(n, k, p) {
+    if (p < 0 || p > 1) throw new Error('p must be in [0,1]');
+    return binomCoeff(n, k) * Math.pow(p, k) * Math.pow(1 - p, n - k);
+  }
+  function binomCDF(n, k, p) {
+    var s = 0;
+    for (var j = 0; j <= k; j++) s += binomPMF(n, j, p);
+    return s;
+  }
+  function poissonPMF(lam, k) {
+    if (lam <= 0) throw new Error('lambda must be positive');
+    if (k < 0 || Math.abs(k - Math.round(k)) > 1e-9) throw new Error('k must be non-negative integer');
+    k = Math.round(k);
+    var r = Math.exp(-lam);
+    for (var j = 1; j <= k; j++) r *= lam / j;
+    return r;
+  }
+
+  /* ================= Vectors (3D arrays) ================= */
+  function vDot(a, b) {
+    if (a.length !== b.length) throw new Error('dimension mismatch');
+    return a.reduce(function (s, x, i) { return s + x * b[i]; }, 0);
+  }
+  function vCross(a, b) {
+    if (a.length !== 3 || b.length !== 3) throw new Error('cross product needs 3D vectors');
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+  function vMag(a) { return Math.sqrt(vDot(a, a)); }
+  function vAngle(a, b) {
+    var m = vMag(a) * vMag(b);
+    if (m === 0) throw new Error('zero vector');
+    var c = Math.max(-1, Math.min(1, vDot(a, b) / m));
+    return Math.acos(c); // radians
+  }
+
+  /* ================= Modular arithmetic ================= */
+  function modInv(a, m) {
+    a = Math.round(a); m = Math.round(m);
+    if (m <= 0) throw new Error('modulus must be positive');
+    a = ((a % m) + m) % m;
+    var t = 0, nt = 1, r = m, nr = a;
+    while (nr !== 0) {
+      var q = Math.floor(r / nr);
+      var tmp = nt; nt = t - q * nt; t = tmp;
+      tmp = nr; nr = r - q * nr; r = tmp;
+    }
+    if (r !== 1) throw new Error('no inverse (not coprime)');
+    return ((t % m) + m) % m;
+  }
+  function totient(n) {
+    n = Math.round(Number(n));
+    if (!isFinite(n) || n < 1) throw new Error('needs positive integer');
+    var r = n, p = 2, nn = n;
+    while (p * p <= nn) {
+      if (nn % p === 0) { while (nn % p === 0) nn /= p; r -= r / p; }
+      p += (p === 2 ? 1 : 2);
+    }
+    if (nn > 1) r -= r / nn;
+    return Math.round(r);
+  }
+
+  /* ================= Dates (proleptic Gregorian) ================= */
+  function jdn(y, m, d) {
+    y = Math.round(y); m = Math.round(m); d = Math.round(d);
+    if (m < 1 || m > 12 || d < 1 || d > 31) throw new Error('bad date');
+    var a = Math.floor((14 - m) / 12);
+    y += 4800 - a; m += 12 * a - 3;
+    return d + Math.floor((153 * m + 2) / 5) + 365 * y + Math.floor(y / 4) - Math.floor(y / 100) + Math.floor(y / 400) - 32045;
+  }
+  function fromJdn(j) {
+    var a = j + 32044, b = Math.floor((4 * a + 3) / 146097), c = a - Math.floor(146097 * b / 4);
+    var d = Math.floor((4 * c + 3) / 1461), e = c - Math.floor(1461 * d / 4), m = Math.floor((5 * e + 2) / 153);
+    return { d: e - Math.floor((153 * m + 2) / 5) + 1, m: m + 3 - 12 * Math.floor(m / 10), y: 100 * b + d - 4800 + Math.floor(m / 10) };
+  }
+  function daysBetween(d1, d2) { return jdn(d2.y, d2.m, d2.d) - jdn(d1.y, d1.m, d1.d); }
+  function addDays(dt, n) { return fromJdn(jdn(dt.y, dt.m, dt.d) + Math.round(n)); }
+
+  /* ================= Triangle solver ================= */
+  var D2R = Math.PI / 180;
+  function triSSS(a, b, c) {
+    [a, b, c].forEach(function (x) { if (!(x > 0)) throw new Error('sides must be positive'); });
+    if (a + b <= c || a + c <= b || b + c <= a) throw new Error('triangle inequality violated');
+    function ang(op, s1, s2) { return Math.acos(Math.max(-1, Math.min(1, (s1 * s1 + s2 * s2 - op * op) / (2 * s1 * s2)))) / D2R; }
+    var A = ang(a, b, c), B = ang(b, a, c), Cc = 180 - A - B;
+    var s = (a + b + c) / 2;
+    return { A: A, B: B, C: Cc, area: Math.sqrt(s * (s - a) * (s - b) * (s - c)) };
+  }
+  function triSAS(a, Cdeg, b) {
+    if (!(a > 0 && b > 0)) throw new Error('sides must be positive');
+    if (!(Cdeg > 0 && Cdeg < 180)) throw new Error('angle must be in (0,180)');
+    var C = Cdeg * D2R;
+    var c = Math.sqrt(a * a + b * b - 2 * a * b * Math.cos(C));
+    return triSSS(a, b, c);
+  }
+  function triASA(Adeg, c, Bdeg) {
+    if (!(Adeg > 0 && Bdeg > 0 && Adeg + Bdeg < 180)) throw new Error('angles must be positive and sum < 180');
+    if (!(c > 0)) throw new Error('side must be positive');
+    var A = Adeg * D2R, B = Bdeg * D2R, Cc = Math.PI - A - B;
+    var a = c * Math.sin(A) / Math.sin(Cc), b = c * Math.sin(B) / Math.sin(Cc);
+    var r = triSSS(a, b, c);
+    r.A = Adeg; r.B = Bdeg; r.C = 180 - Adeg - Bdeg;
+    return r;
+  }
+
+  /* ================= Numeric limit ================= */
+  function numLimit(f, a) {
+    function side(dir) {
+      var prev = f(a + dir * 0.1), vals = [prev];
+      for (var k = 2; k <= 8; k++) {
+        var h = dir * Math.pow(10, -k);
+        var v = f(a + h);
+        if (!isFinite(v)) throw new Error('not finite near a');
+        vals.push(v); prev = v;
+      }
+      return prev;
+    }
+    var L = side(-1), R = side(1);
+    if (Math.abs(L - R) > 1e-6 * Math.max(1, Math.abs(L), Math.abs(R))) throw new Error('left and right limits disagree');
+    return (L + R) / 2;
+  }
+
+
+
+  /* ================= Complex elementary functions ================= */
+  function cExp(z) { var e = Math.exp(z.re); return C(e * Math.cos(z.im), e * Math.sin(z.im)); }
+  function cSin(z) { return C(Math.sin(z.re) * Math.cosh(z.im), Math.cos(z.re) * Math.sinh(z.im)); }
+  function cCos(z) { return C(Math.cos(z.re) * Math.cosh(z.im), -Math.sin(z.re) * Math.sinh(z.im)); }
+  function cTan(z) { return cDiv(cSin(z), cCos(z)); }
+  function cLog(z) { return C(Math.log(cMag(z)), cArg(z)); }
+  function cSqrt(z) {
+    var r = Math.sqrt(cMag(z)), th = cArg(z) / 2;
+    return C(r * Math.cos(th), r * Math.sin(th));
+  }
+  function cAbs(z) { return C(cMag(z), 0); }
+  function cPowC(a, b) {
+    // a^b = exp(b * log(a)), principal branch
+    if (a.re === 0 && a.im === 0) {
+      if (b.re === 0 && b.im === 0) throw new Error('0^0 undefined');
+      return C(0, 0);
+    }
+    return cExp(cMul(b, cLog(a)));
+  }
+
+  /* ================= Complex expression evaluator ================= */
+  // cEvaluate(src, z): parse & eval with complex arithmetic. Variable: z. Consts: pi, e, i.
+  function cEvaluate(src, z) {
+    var s = String(src), pos = 0;
+    function err(m) { throw new Error('complex: ' + m); }
+    function peek() { return s[pos]; }
+    function skip() { while (pos < s.length && /\s/.test(s[pos])) pos++; }
+    function num() {
+      skip();
+      var m = s.slice(pos).match(/^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/);
+      if (!m) err('expected number at ' + pos);
+      pos += m[0].length;
+      return C(parseFloat(m[0]), 0);
+    }
+    function ident() {
+      skip();
+      var m = s.slice(pos).match(/^[a-zA-Z]+/);
+      if (!m) err('expected identifier at ' + pos);
+      pos += m[0].length;
+      return m[0].toLowerCase();
+    }
+    function expr() {
+      var v = term();
+      for (;;) { skip(); var c = peek();
+        if (c === '+') { pos++; v = cAdd(v, term()); }
+        else if (c === '-') { pos++; v = cSub(v, term()); }
+        else break;
+      }
+      return v;
+    }
+    function term() {
+      var v = factor();
+      for (;;) { skip(); var c = peek();
+        if (c === '*') { pos++; v = cMul(v, factor()); }
+        else if (c === '/') { pos++; v = cDiv(v, factor()); }
+        else break;
+      }
+      return v;
+    }
+    function factor() {
+      var v = unary();
+      skip();
+      if (peek() === '^') { pos++; var e2 = factor(); v = cPowC(v, e2); }
+      return v;
+    }
+    function unary() {
+      skip();
+      if (peek() === '-') { pos++; var v = unary(); return C(-v.re, -v.im); }
+      if (peek() === '+') { pos++; return unary(); }
+      return prim();
+    }
+    function prim() {
+      skip();
+      var c = peek();
+      if (c === '(') { pos++; var v = expr(); skip(); if (peek() !== ')') err('expected )'); pos++; return v; }
+      if (/[0-9.]/.test(c)) return num();
+      if (/[a-zA-Z]/.test(c)) {
+        var id = ident();
+        if (id === 'z') return z;
+        if (id === 'i') return C(0, 1);
+        if (id === 'pi') return C(Math.PI, 0);
+        if (id === 'e') return C(Math.E, 0);
+        skip();
+        if (peek() !== '(') err('expected ( after ' + id);
+        pos++;
+        var a = expr();
+        skip(); if (peek() !== ')') err('expected )'); pos++;
+        switch (id) {
+          case 'exp': return cExp(a);
+          case 'sin': return cSin(a);
+          case 'cos': return cCos(a);
+          case 'tan': return cTan(a);
+          case 'log': case 'ln': return cLog(a);
+          case 'sqrt': return cSqrt(a);
+          case 'abs': return cAbs(a);
+          case 'conj': return C(a.re, -a.im);
+          case 're': return C(a.re, 0);
+          case 'im': return C(a.im, 0);
+          default: err('unknown function ' + id);
+        }
+      }
+      err('unexpected ' + c);
+    }
+    var v = expr();
+    skip();
+    if (pos < s.length) err('trailing input');
+    return v;
+  }
+
+
+  /* ================= Unit-aware arithmetic ================= */
+  // Dimensions: L=length, M=mass, T=time, Th=temperature
+  var UA_UNITS = {
+    // length (to meters)
+    m: [1, [1,0,0,0]], km: [1000, [1,0,0,0]], cm: [0.01, [1,0,0,0]], mm: [0.001, [1,0,0,0]],
+    ft: [0.3048, [1,0,0,0]], inch: [0.0254, [1,0,0,0]], 'in': [0.0254, [1,0,0,0]],
+    mi: [1609.344, [1,0,0,0]], mile: [1609.344, [1,0,0,0]], yd: [0.9144, [1,0,0,0]],
+    // mass (to kg)
+    kg: [1, [0,1,0,0]], g: [0.001, [0,1,0,0]], lb: [0.45359237, [0,1,0,0]], oz: [0.028349523125, [0,1,0,0]],
+    // time (to seconds)
+    s: [1, [0,0,1,0]], sec: [1, [0,0,1,0]], min: [60, [0,0,1,0]], hr: [3600, [0,0,1,0]], hour: [3600, [0,0,1,0]], day: [86400, [0,0,1,0]],
+    // derived
+    N: [1, [1,1,-2,0]], J: [1, [2,1,-2,0]], W: [1, [2,1,-3,0]], Pa: [1, [-1,1,-2,0]], Hz: [1, [0,0,-1,0]],
+    // volume (to m^3)
+    L: [0.001, [3,0,0,0]], mL: [1e-6, [3,0,0,0]], gal: [0.00378541, [3,0,0,0]]
+  };
+  function sameDim(a, b) { return a.every(function (d, i) { return d === b[i]; }); }
+  function parseUnitExpr(src) {
+    // returns {value (SI), dim, unitStr} — parses "5m", "3 ft", "9.8m/s^2", "2kg"
+    var s = String(src).trim();
+    var m = s.match(/^([+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)\s*([a-zA-Z/\^0-9]*)$/);
+    if (!m) throw new Error('bad quantity: ' + s);
+    var val = parseFloat(m[1]), ustr = m[4] || '';
+    if (!ustr) return { value: val, dim: [0,0,0,0], unit: '' };
+    // split by / : numerator and denominator
+    var parts = ustr.split('/');
+    var factor = 1, dim = [0,0,0,0];
+    parts.forEach(function (p, pi) {
+      // each part may be like "m", "s^2", "m^2"
+      var pm = p.match(/^([a-zA-Z]+)(\^(\d+))?$/);
+      if (!pm) throw new Error('bad unit: ' + p);
+      var u = UA_UNITS[pm[1]];
+      if (!u) throw new Error('unknown unit: ' + pm[1]);
+      var pw = parseInt(pm[3] || '1', 10) * (pi === 0 ? 1 : -1);
+      factor *= Math.pow(u[0], pw);
+      for (var i = 0; i < 4; i++) dim[i] += u[1][i] * pw;
+    });
+    return { value: val * factor, dim: dim, unit: ustr };
+  }
+  function unitCalc(src) {
+    // tokenize: quantities and operators
+    var s = String(src).trim();
+    if (!s) throw new Error('empty');
+    // split keeping operators, but careful: "m/s" contains / inside unit
+    // strategy: match quantities greedily
+    var toks = [], i = 0;
+    while (i < s.length) {
+      if (/\s/.test(s[i])) { i++; continue; }
+      if ('+-*/()^'.indexOf(s[i]) >= 0 && !(s[i] === '-' && (toks.length === 0 || toks[toks.length-1] === '(' || '+-*/^'.indexOf(toks[toks.length-1]) >= 0))) {
+        // check: is this / part of a unit like m/s? Only if previous token was a quantity with unit
+        toks.push(s[i]); i++; continue;
+      }
+      // quantity: number + optional unit
+      var m = s.slice(i).match(/^([+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)\s*([a-zA-Z]+(\^\d+)?(\/[a-zA-Z]+(\^\d+)?)*)/);
+      if (!m) {
+        var m2 = s.slice(i).match(/^([+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)/);
+        if (!m2) throw new Error('parse error at: ' + s.slice(i, i+10));
+        toks.push({ q: parseUnitExpr(m2[0]) }); i += m2[0].length; continue;
+      }
+      toks.push({ q: parseUnitExpr(m[0]) }); i += m[0].length;
+    }
+    // shunting-yard to RPN
+    var out = [], ops = [], prec = { '+': 1, '-': 1, '*': 2, '/': 2, '^': 3 };
+    toks.forEach(function (t) {
+      if (t.q) out.push(t);
+      else if (t === '(') ops.push(t);
+      else if (t === ')') { while (ops.length && ops[ops.length-1] !== '(') out.push(ops.pop()); ops.pop(); }
+      else { while (ops.length && ops[ops.length-1] !== '(' && prec[ops[ops.length-1]] >= prec[t]) out.push(ops.pop()); ops.push(t); }
+    });
+    while (ops.length) out.push(ops.pop());
+    // evaluate RPN
+    var st = [];
+    out.forEach(function (t) {
+      if (t.q) { st.push(t.q); return; }
+      var b = st.pop(), a = st.pop();
+      if (!a || !b) throw new Error('bad expression');
+      var r;
+      if (t === '+' || t === '-') {
+        if (!sameDim(a.dim, b.dim)) throw new Error('dimension mismatch: cannot ' + (t === '+' ? 'add' : 'subtract'));
+        r = { value: t === '+' ? a.value + b.value : a.value - b.value, dim: a.dim.slice(), unit: a.unit };
+      } else if (t === '*') {
+        r = { value: a.value * b.value, dim: a.dim.map(function (d, i) { return d + b.dim[i]; }), unit: (a.unit && b.unit) ? a.unit + '*' + b.unit : (a.unit || b.unit) };
+      } else if (t === '/') {
+        if (b.value === 0) throw new Error('division by zero');
+        r = { value: a.value / b.value, dim: a.dim.map(function (d, i) { return d - b.dim[i]; }), unit: (a.unit && b.unit) ? a.unit + '/' + b.unit : (a.unit || ('1/' + b.unit)) };
+      } else if (t === '^') {
+        if (b.dim.some(function (d) { return d !== 0; })) throw new Error('exponent must be dimensionless');
+        var e2 = Math.round(b.value);
+        r = { value: Math.pow(a.value, b.value), dim: a.dim.map(function (d) { return d * e2; }), unit: a.unit ? a.unit + '^' + e2 : '' };
+      }
+      st.push(r);
+    });
+    if (st.length !== 1) throw new Error('bad expression');
+    return st[0];
+  }
+  function fmtUnit(r) {
+    // format SI value back to a readable unit
+    var v = r.value, dim = r.dim;
+    function dimEq(d) { return sameDim(dim, d); }
+    var unit = r.unit, out = v;
+    if (dimEq([1,0,0,0])) { // length: pick sensible
+      if (Math.abs(v) >= 1000) { out = v / 1000; unit = 'km'; }
+      else if (Math.abs(v) >= 1) { out = v; unit = 'm'; }
+      else if (Math.abs(v) >= 0.01) { out = v * 100; unit = 'cm'; }
+      else { out = v * 1000; unit = 'mm'; }
+    } else if (dimEq([0,1,0,0])) {
+      if (Math.abs(v) >= 1) { out = v; unit = 'kg'; } else { out = v * 1000; unit = 'g'; }
+    } else if (dimEq([0,0,1,0])) {
+      if (Math.abs(v) >= 3600) { out = v / 3600; unit = 'hr'; }
+      else if (Math.abs(v) >= 60) { out = v / 60; unit = 'min'; }
+      else { out = v; unit = 's'; }
+    } else if (dimEq([1,1,-2,0])) { out = v; unit = 'N'; }
+    else if (dimEq([2,1,-2,0])) { out = v; unit = 'J'; }
+    else if (dimEq([2,1,-3,0])) { out = v; unit = 'W'; }
+    else if (dimEq([0,0,-1,0])) { out = v; unit = 'Hz'; }
+    else if (dimEq([1,0,-1,0])) { // speed
+      if (Math.abs(v) >= 10) { out = v * 3.6; unit = 'km/h'; } else { out = v; unit = 'm/s'; }
+    } else if (dimEq([1,0,-2,0])) { out = v; unit = 'm/s^2'; }
+    else if (dimEq([3,0,0,0])) {
+      if (Math.abs(v) >= 1) { out = v; unit = 'm^3'; } else { out = v * 1000; unit = 'L'; }
+    }
+    var sv = Math.abs(out) >= 1e-4 && Math.abs(out) < 1e10 ? String(parseFloat(out.toPrecision(8))) : out.toExponential(4);
+    return sv + (unit ? ' ' + unit : '');
+  }
+
+
+  /* ================= Polynomial roots (Durand-Kerner) ================= */
+  // coeffs: highest degree first, e.g. [1,0,-1] = x^2-1. Returns array of C.
+  function polyRoots(coeffs) {
+    var n = coeffs.length - 1;
+    if (n < 1) throw new Error('need at least degree 1');
+    if (n > 20) throw new Error('degree too high (max 20)');
+    // normalize leading coeff to 1
+    var a = coeffs.map(function (c) { return c / coeffs[0]; });
+    function peval(co, z) {
+      var r = C(0, 0);
+      for (var i = 0; i < co.length; i++) r = cAdd(cMul(r, z), C(co[i], 0));
+      return r;
+    }
+    // initial guesses: powers of 0.4+0.9i
+    var roots = [], base = C(0.4, 0.9), p = C(1, 0);
+    for (var i = 0; i < n; i++) { p = cMul(p, base); roots.push(C(p.re, p.im)); }
+    for (var it = 0; it < 200; it++) {
+      var maxd = 0;
+      for (var j = 0; j < n; j++) {
+        var num = peval(a, roots[j]), den = C(1, 0);
+        for (var k = 0; k < n; k++) if (k !== j) den = cMul(den, cSub(roots[j], roots[k]));
+        if (cMag(den) < 1e-300) den = C(1e-300, 0);
+        var delta = cDiv(num, den);
+        roots[j] = cSub(roots[j], delta);
+        var d = cMag(delta); if (d > maxd) maxd = d;
+      }
+      if (maxd < 1e-12) break;
+    }
+    // polish: sort by real then imag
+    roots.sort(function (x, y) { return (x.re - y.re) || (x.im - y.im); });
+    return roots;
+  }
+
+  /* ================= Nonlinear system solver (Newton 2x2) ================= */
+  // fns: [f(x,y), g(x,y)] as JS functions. Returns {x, y, iters}.
+  function newtonSystem(fns, x0, y0) {
+    var x = x0, y = y0, h = 1e-7;
+    for (var it = 0; it < 100; it++) {
+      var f = fns[0](x, y), g = fns[1](x, y);
+      if (Math.hypot(f, g) < 1e-12) return { x: x, y: y, iters: it, converged: true };
+      // numerical Jacobian
+      var fx = (fns[0](x + h, y) - f) / h, fy = (fns[0](x, y + h) - f) / h;
+      var gx = (fns[1](x + h, y) - g) / h, gy = (fns[1](x, y + h) - g) / h;
+      var det = fx * gy - fy * gx;
+      if (Math.abs(det) < 1e-300) throw new Error('singular Jacobian');
+      var dx = (-f * gy + fy * g) / det, dy = (-fx * g + f * gx) / det;
+      x += dx; y += dy;
+      if (!isFinite(x) || !isFinite(y)) throw new Error('diverged');
+    }
+    return { x: x, y: y, iters: 100, converged: Math.hypot(fns[0](x, y), fns[1](x, y)) < 1e-9 };
+  }
+
+  /* ================= Double integral (numeric) ================= */
+  // f(x,y), rectangle [x0,x1]x[y0,y1], adaptive Simpson in 2D via nested calls
+  function doubleInteg(f, x0, x1, y0, y1) {
+    function inner(y) {
+      // integrate f(x,y) over x via Simpson with n=200
+      var n = 200, h = (x1 - x0) / n, s = f(x0, y) + f(x1, y);
+      for (var i = 1; i < n; i++) s += f(x0 + i * h, y) * (i % 2 ? 4 : 2);
+      return s * h / 3;
+    }
+    var n = 200, h = (y1 - y0) / n, s = inner(y0) + inner(y1);
+    for (var j = 1; j < n; j++) s += inner(y0 + j * h) * (j % 2 ? 4 : 2);
+    return s * h / 3;
+  }
+
+
+  /* ================= Symbolic Laplace transforms ================= */
+  // laplaceStr(src): L{f(t)} using pattern rules on variable t. Returns string.
+  // NOTE: implemented via DiffEngine-style AST in app layer; here the rule table.
+  var LAPLACE_RULES = [
+    [/^1$/, '1/s'], [/^t$/, '1/s^2'],
+    [/^t\^2$/, '2/s^3'], [/^t\^3$/, '6/s^4'], [/^t\^4$/, '24/s^5'],
+    [/^exp\((-?\d*\.?\d*)\*t\)$/, '1/(s-$1)'], [/^exp\(t\)$/, '1/(s-1)'],
+    [/^sin\(t\)$/, '1/(s^2+1)'], [/^cos\(t\)$/, 's/(s^2+1)'],
+    [/^sin\((-?\d*\.?\d*)\*t\)$/, '$1/(s^2+$1^2)'], [/^cos\((-?\d*\.?\d*)\*t\)$/, 's/(s^2+$1^2)'],
+    [/^sinh\(t\)$/, '1/(s^2-1)'], [/^cosh\(t\)$/, 's/(s^2-1)']
+  ];
+  function laplaceTerm(term) {
+    var t = term.replace(/\s+/g, '');
+    for (var i = 0; i < LAPLACE_RULES.length; i++) {
+      var m = t.match(LAPLACE_RULES[i][0]);
+      if (m) {
+        var r = LAPLACE_RULES[i][1];
+        for (var k = 1; k < m.length; k++) r = r.split('$' + k).join(m[k] === '' ? '1' : m[k]);
+        return r;
+      }
+    }
+    return null;
+  }
+  function laplaceStr(src) {
+    // split top-level sum, handle constant multiples
+    var s = String(src).replace(/\s+/g, '');
+    if (!s) throw new Error('empty');
+    var terms = [], depth = 0, cur = '';
+    for (var i = 0; i < s.length; i++) {
+      var c = s[i];
+      if (c === '(') depth++;
+      if (c === ')') depth--;
+      if ((c === '+' || c === '-') && depth === 0 && cur !== '') { terms.push(cur); cur = c === '+' ? '' : '-'; }
+      else cur += c;
+    }
+    if (cur) terms.push(cur);
+    var out = terms.map(function (t) {
+      var neg = t[0] === '-'; if (neg) t = t.slice(1);
+      var cm = t.match(/^([0-9.]+)\*(.+)$/);
+      var coef = '', body = t;
+      if (cm) { coef = cm[1]; body = cm[2]; }
+      var L = laplaceTerm(body);
+      if (!L) throw new Error('no rule for: ' + body + ' (try 1, t, t^n, exp(at), sin(at), cos(at), sinh, cosh)');
+      var res = coef ? (coef === '1' ? L : coef + '*(' + L + ')') : L;
+      return (neg ? '-' : '') + res;
+    });
+    return out.join(' + ').replace(/\+ -/g, '- ');
+  }
+
+  /* ================= Inequality solver ================= */
+  // solve linear/quadratic inequalities: returns interval string
+  // form: {a, b, c} for ax^2+bx+c, op in <,<=,>,>=
+  function solveIneq(a, b, c, op) {
+    function fmt(x) { return String(parseFloat(x.toPrecision(8))); }
+    function iv(lo, hi, loC, hiC) {
+      var l = lo === -Infinity ? '(-∞' : ((loC ? '[' : '(') + fmt(lo));
+      var r = hi === Infinity ? '∞)' : (fmt(hi) + (hiC ? ']' : ')'));
+      return l + ', ' + r;
+    }
+    var le = op[0] === '<';
+    var eq = op.length === 2; // <= or >=
+    if (Math.abs(a) < 1e-15) { // linear: bx + c
+      if (Math.abs(b) < 1e-15) {
+        var t = c < 0;
+        var holds = le ? t : !t;
+        return holds ? '(-∞, ∞)' : '∅ (no solution)';
+      }
+      var r0 = -c / b;
+      var flip = b < 0;
+      var isLe = flip ? !le : le;
+      if (isLe) return iv(-Infinity, r0, false, eq);
+      return iv(r0, Infinity, eq, false);
+    }
+    var disc = b * b - 4 * a * c;
+    if (disc < -1e-12) {
+      // no real roots: sign = sign(a)
+      var holds2 = le ? (a < 0) : (a > 0);
+      return holds2 ? '(-∞, ∞)' : '∅ (no solution)';
+    }
+    var r1, r2;
+    if (Math.abs(disc) < 1e-12) { r1 = r2 = -b / (2 * a); }
+    else { var s = Math.sqrt(disc); r1 = (-b - s) / (2 * a); r2 = (-b + s) / (2 * a); if (r1 > r2) { var t2 = r1; r1 = r2; r2 = t2; } }
+    var up = a > 0; // parabola opens up
+    // want <0 (le) or >0
+    if (Math.abs(r1 - r2) < 1e-12) {
+      if (eq && ((le && up) || (!le && !up))) return '{' + fmt(r1) + '}';
+      var h = (le && !up) || (!le && up);
+      return h ? '(-∞, ∞) \\ {' + fmt(r1) + '}' : '∅ (no solution)';
+    }
+    if (le === up) return iv(r1, r2, eq, eq); // between roots
+    return iv(-Infinity, r1, false, eq) + ' ∪ ' + iv(r2, Infinity, eq, false);
+  }
+
+  /* ================= DFT ================= */
+  function dft(xs) {
+    var N = xs.length;
+    if (N === 0) throw new Error('empty');
+    if (N > 4096) throw new Error('too many points (max 4096)');
+    var out = [];
+    for (var k = 0; k < N; k++) {
+      var re = 0, im = 0;
+      for (var n = 0; n < N; n++) {
+        var ang = -2 * Math.PI * k * n / N;
+        re += xs[n] * Math.cos(ang); im += xs[n] * Math.sin(ang);
+      }
+      out.push({ re: re, im: im, mag: Math.hypot(re, im), phase: Math.atan2(im, re) });
+    }
+    return out;
+  }
+
+  /* ================= Continued fractions ================= */
+  function contFrac(x, maxTerms) {
+    maxTerms = maxTerms || 20;
+    var terms = [], v = x;
+    for (var i = 0; i < maxTerms; i++) {
+      var a = Math.floor(v + 1e-12);
+      terms.push(a);
+      var f = v - a;
+      if (f < 1e-12) break;
+      v = 1 / f;
+      if (!isFinite(v)) break;
+    }
+    // convergents
+    var conv = [], pn2 = 0, pn1 = 1, qn2 = 1, qn1 = 0;
+    terms.forEach(function (a) {
+      var pn = a * pn1 + pn2, qn = a * qn1 + qn2;
+      conv.push(pn / qn);
+      pn2 = pn1; pn1 = pn; qn2 = qn1; qn1 = qn;
+    });
+    return { terms: terms, convergents: conv };
+  }
+
+  /* ================= Prime tools ================= */
+  function nthPrime(n) {
+    n = Math.round(n);
+    if (n < 1 || n > 1000000) throw new Error('n must be 1..1000000');
+    if (n <= 6) return [2, 3, 5, 7, 11, 13][n - 1];
+    // upper bound: n(ln n + ln ln n)
+    var ub = Math.ceil(n * (Math.log(n) + Math.log(Math.log(n)))) + 10;
+    var sieve = new Uint8Array(ub + 1), count = 0;
+    for (var i = 2; i <= ub; i++) {
+      if (!sieve[i]) {
+        count++;
+        if (count === n) return i;
+        if (i * i <= ub) for (var j = i * i; j <= ub; j += i) sieve[j] = 1;
+      }
+    }
+    throw new Error('bound too low');
+  }
+  function primePi(x) {
+    x = Math.floor(x);
+    if (x < 2) return 0;
+    if (x > 1e8) throw new Error('x too large (max 1e8)');
+    var sieve = new Uint8Array(x + 1), count = 0;
+    for (var i = 2; i <= x; i++) {
+      if (!sieve[i]) {
+        count++;
+        if (i * i <= x) for (var j = i * i; j <= x; j += i) sieve[j] = 1;
+      }
+    }
+    return count;
+  }
+
+
+  /* ================= Natural language queries ================= */
+  // nlAsk(q): pattern-based NL math. Returns {answer, plot?} or throws.
+  // Uses global CalcEngine / DiffEngine (set in browser; injected in tests).
+  var NUMWORDS = { zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9,
+    ten:10, eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15, sixteen:16, seventeen:17,
+    eighteen:18, nineteen:19, twenty:20, thirty:30, forty:40, fifty:50, sixty:60, seventy:70,
+    eighty:80, ninety:90, hundred:100, thousand:1000, million:1000000 };
+  function wordsToNumbers(s) {
+    // phrase-level: "twenty one" -> 21, "one hundred five" -> 105
+    var toks = s.split(/(\s+|(?=[+\-*\/^()])|(?<=[+\-*\/^()]))/);
+    var out = [], i = 0;
+    function parseNumRun(start) {
+      var total = 0, cur = 0, j = start;
+      while (j < toks.length) {
+        var t = toks[j];
+        if (/^\s*$/.test(t)) {
+          // whitespace: peek ahead — continue run only if next word is a numword
+          var k = j + 1;
+          while (k < toks.length && /^\s*$/.test(toks[k])) k++;
+          if (k >= toks.length) break;
+          var nw = toks[k].toLowerCase().replace(/-/g, ' ').trim().split(/\s+/)[0];
+          if (!(nw in NUMWORDS)) break;
+          j = k; // consume whitespace and continue
+          continue;
+        }
+        var w = t.toLowerCase().replace(/-/g, ' ').trim();
+        var parts = w.split(/\s+/), okAll = true;
+        parts.forEach(function (p) { if (!(p in NUMWORDS)) okAll = false; });
+        if (!okAll || !w) break;
+        parts.forEach(function (p) {
+          var v = NUMWORDS[p];
+          if (v === 100) cur = (cur || 1) * 100;
+          else if (v >= 1000) { cur = (cur || 1) * v; total += cur; cur = 0; }
+          else cur += v;
+        });
+        j++;
+      }
+      return { val: total + cur, next: j };
+    }
+    while (i < toks.length) {
+      var t = toks[i];
+      var w0 = t.toLowerCase().trim();
+      if (w0 && (w0 in NUMWORDS)) {
+        var r = parseNumRun(i);
+        out.push(String(r.val));
+        i = r.next;
+      } else {
+        out.push(t);
+        i++;
+      }
+    }
+    return out.join('')
+      .replace(/\bplus\b/gi, '+').replace(/\bminus\b/gi, '-')
+      .replace(/\btimes\b/gi, '*').replace(/\bdivided by\b/gi, '/')
+      .replace(/\bmultiplied by\b/gi, '*');
+  }
+  function nlAsk(q) {
+    var CE = (typeof CalcEngine !== 'undefined') ? CalcEngine : null;
+    var DE = (typeof DiffEngine !== 'undefined') ? DiffEngine : null;
+    var TE = ToolsEngine;
+    if (!CE) throw new Error('CalcEngine unavailable');
+    var s = String(q).trim();
+    if (!s) throw new Error('empty query');
+    s = wordsToNumbers(s);
+    // strip leading question framing early so downstream patterns see clean expr
+    s = s.replace(/^(?:what is|calculate|compute|evaluate|how much is)\s+/i, '').replace(/\?$/, '');
+    var low = s.toLowerCase();
+    function ev(expr, vars) { return CE.evaluate(expr, vars); }
+    function fmt(v) { return CE.formatResult(v); }
+
+    var m;
+    // integrate X from A to B (numeric definite)
+    if ((m = low.match(/^(?:integrate|integral of|compute the integral of)\s+(.+?)\s+from\s+(.+?)\s+to\s+(.+)$/))) {
+      var fstr = m[1], a = ev(m[2]), b = ev(m[3]);
+      CE.setAngleMode('rad');
+      try { var r = TE.numInteg(function (x) { return ev(fstr, { x: x }); }, a, b); }
+      finally { }
+      return { answer: '∫[' + a + ',' + b + '] ' + fstr + ' dx = ' + fmt(r) };
+    }
+    // integrate X (symbolic indefinite)
+    if ((m = low.match(/^(?:integrate|integral of|antiderivative of)\s+(.+)$/))) {
+      if (!DE) throw new Error('symbolic engine unavailable');
+      return { answer: '∫' + m[1] + ' dx = ' + DE.integrateStr(m[1]) + ' + C' };
+    }
+    // derivative of X
+    if ((m = low.match(/^(?:derivative of|differentiate|d\/dx of|derive)\s+(.+)$/))) {
+      if (!DE) throw new Error('symbolic engine unavailable');
+      return { answer: 'd/dx[' + m[1] + '] = ' + DE.differentiate(m[1]).text };
+    }
+    // solve X = Y (try numeric root on X-Y)
+    if ((m = low.match(/^(?:solve|find x (?:for|where))\s+(.+?)\s*=\s*(.+)$/))) {
+      var lhs = m[1], rhs = m[2];
+      CE.setAngleMode('rad');
+      var f = function (x) { return ev('(' + lhs + ')-(' + rhs + ')', { x: x }); };
+      // try bisection over several brackets
+      for (var b0 = -10; b0 < 10; b0 += 2) {
+        try {
+          var r2 = TE.findRoot(f, b0, b0 + 2);
+          if (isFinite(r2)) return { answer: 'x = ' + fmt(r2) + '  (verify: LHS−RHS = ' + fmt(f(r2)) + ')' };
+        } catch (e) { }
+      }
+      throw new Error('no root found in [-10,10] (try a narrower question)');
+    }
+    // factor N
+    if ((m = low.match(/^(?:factor|factorize|prime factors of|prime factorization of)\s+(-?\d+)$/))) {
+      var n = parseInt(m[1], 10);
+      var fac = TE.primeFactors(Math.abs(n));
+      return { answer: n + ' = ' + fac.join(' × ') };
+    }
+    // is N prime
+    if ((m = low.match(/^(?:is\s+)?(-?\d+)\s+(?:prime|a prime number)\??$/))) {
+      var p = parseInt(m[1], 10);
+      return { answer: p + (TE.isPrime(p) ? ' is prime ✓' : ' is not prime') };
+    }
+    // gcd / lcm
+    if ((m = low.match(/^(?:gcd|greatest common divisor)(?: of)?\s+(-?\d+)\s+(?:and\s+)?(-?\d+)$/))) {
+      var g = ev('gcd(' + m[1] + ',' + m[2] + ')');
+      return { answer: 'gcd(' + m[1] + ',' + m[2] + ') = ' + fmt(g) };
+    }
+    if ((m = low.match(/^(?:lcm|least common multiple)(?: of)?\s+(-?\d+)\s+(?:and\s+)?(-?\d+)$/))) {
+      return { answer: 'lcm(' + m[1] + ',' + m[2] + ') = ' + fmt(ev('lcm(' + m[1] + ',' + m[2] + ')')) };
+    }
+    // plot X
+    if ((m = low.match(/^(?:plot|graph)\s+(.+)$/))) {
+      return { answer: 'plotting ' + m[1], plot: m[1] };
+    }
+    // convert X unit to unit
+    if ((m = low.match(/^(?:convert\s+)?([0-9.]+)\s*([a-zA-Z/\^]+)\s+(?:to|in)\s+([a-zA-Z/\^]+)$/))) {
+      var r3 = TE.unitCalc(m[1] + m[2]);
+      // convert: express in target
+      return { answer: m[1] + ' ' + m[2] + ' = ' + TE.fmtUnit({ value: r3.value, dim: r3.dim, unit: m[3] }) };
+    }
+    // X percent of Y
+    if ((m = low.match(/^([0-9.]+)\s*(?:%|percent)\s+of\s+(.+)$/))) {
+      return { answer: m[1] + '% of ' + m[2] + ' = ' + fmt(ev(m[1] + '/100*(' + m[2] + ')')) };
+    }
+    // average/mean of list
+    if ((m = low.match(/^(?:average|mean) of\s+(.+)$/))) {
+      var nums = m[1].split(/[,\s]+/).map(parseFloat).filter(isFinite);
+      if (!nums.length) throw new Error('no numbers found');
+      var avg = nums.reduce(function (s, x) { return s + x; }, 0) / nums.length;
+      return { answer: 'mean = ' + fmt(avg) + '  (n=' + nums.length + ')' };
+    }
+    // standard deviation
+    if ((m = low.match(/^(?:standard deviation|std dev|stddev) of\s+(.+)$/))) {
+      var ns2 = m[1].split(/[,\s]+/).map(parseFloat).filter(isFinite);
+      if (ns2.length < 2) throw new Error('need ≥2 numbers');
+      var me = ns2.reduce(function (s, x) { return s + x; }, 0) / ns2.length;
+      var va = ns2.reduce(function (s, x) { return s + (x - me) * (x - me); }, 0) / (ns2.length - 1);
+      return { answer: 'σ = ' + fmt(Math.sqrt(va)) + '  (sample, n=' + ns2.length + ')' };
+    }
+    // expand
+    if ((m = low.match(/^expand\s+(.+)$/))) {
+      if (!DE || !DE.expandStr) throw new Error('expand unavailable');
+      return { answer: m[1] + ' = ' + DE.expandStr(m[1]) };
+    }
+    // laplace of
+    if ((m = low.match(/^(?:laplace|l\{)(?: of)?\s*(.+?)\}?$/))) {
+      var lf = m[1].replace(/^of\b\s*/i, '');
+      return { answer: 'L{' + lf + '} = ' + TE.laplaceStr(lf) };
+    }
+    // limit
+    if ((m = low.match(/^(?:limit of\s+)?(.+?)\s+as\s+x\s+(?:approaches|->|→)\s*(.+)$/))) {
+      var lv = TE.numLimit(function (x) { return ev(m[1], { x: x }); }, ev(m[2]));
+      return { answer: 'lim(x→' + m[2] + ') ' + m[1] + ' = ' + fmt(lv) };
+    }
+    // sum from A to B of EXPR
+    if ((m = low.match(/^(?:sum\s+)?from\s+(.+?)\s+to\s+(.+?)\s+of\s+(.+)$/))) {
+      var ssum = TE.sigmaSum(function (k) { return ev(m[3], { k: k }); }, Math.round(ev(m[1])), Math.round(ev(m[2])));
+      return { answer: 'Σ[' + m[1] + ',' + m[2] + '] ' + m[3] + ' = ' + fmt(ssum) };
+    }
+    // Nth prime
+    if ((m = low.match(/^(?:what is the\s+)?(\d+)(?:st|nd|rd|th)\s+prime\??$/))) {
+      return { answer: 'p(' + m[1] + ') = ' + TE.nthPrime(m[1]) };
+    }
+    // X in binary/hex/octal
+    if ((m = low.match(/^([0-9]+)\s+in\s+(binary|hex(?:adecimal)?|octal)$/))) {
+      var nv = parseInt(m[1], 10), base = m[2][0] === 'b' ? 2 : (m[2][0] === 'h' ? 16 : 8);
+      return { answer: m[1] + ' = ' + nv.toString(base).toUpperCase() + ' (' + m[2] + ')' };
+    }
+    // sqrt of X, X squared, X cubed
+    if ((m = low.match(/^(?:square root|sqrt) of\s+(.+)$/))) return { answer: '√(' + m[1] + ') = ' + fmt(ev('sqrt(' + m[1] + ')')) };
+    if ((m = low.match(/^(.+?)\s+squared$/))) return { answer: '(' + m[1] + ')² = ' + fmt(ev('(' + m[1] + ')^2')) };
+    if ((m = low.match(/^(.+?)\s+cubed$/))) return { answer: '(' + m[1] + ')³ = ' + fmt(ev('(' + m[1] + ')^3')) };
+    // trig of
+    if ((m = low.match(/^(sin|cos|tan)\s+of\s+(.+)$/))) {
+      CE.setAngleMode('rad');
+      return { answer: m[1] + '(' + m[2] + ') = ' + fmt(ev(m[1] + '(' + m[2] + ')')) };
+    }
+    // what is / calculate / evaluate / bare expression
+    if ((m = low.match(/^(?:what is|calculate|compute|evaluate|how much is)\s+(.+?)\??$/))) {
+      return { answer: m[1] + ' = ' + fmt(ev(m[1])) };
+    }
+    // element lookup
+    if ((m = low.match(/^(?:element\s+)?(?:atomic mass of|mass of)\s+([a-z]+|\d+)$/))) {
+      var e = TE.elementInfo(m[1]);
+      return { answer: e.name + ' atomic mass = ' + e.mass + ' u' };
+    }
+    if ((m = low.match(/^element\s+([a-z]+|\d+)$/))) {
+      return { answer: TE.elementStr(TE.elementInfo(m[1])) };
+    }
+    // molar mass of compound like H2O
+    if ((m = low.match(/^(?:molar mass of\s+)([A-Z][a-z]?\d*)+$/i))) {
+      var formula = s.match(/molar mass of\s+(.+)$/i)[1].replace(/\s+/g, '');
+      var total = 0, fm = formula.match(/([A-Z][a-z]?)(\d*)/g);
+      if (!fm) throw new Error('bad formula');
+      fm.forEach(function (part) {
+        var pm = part.match(/([A-Z][a-z]?)(\d*)/);
+        var el = TE.elementInfo(pm[1]);
+        total += el.mass * (parseInt(pm[2] || '1', 10));
+      });
+      return { answer: 'M(' + formula + ') = ' + total.toFixed(3) + ' g/mol' };
+    }
+    // fallback: try as raw expression
+    try {
+      var v = ev(s);
+      if (typeof v === 'number' && isFinite(v)) return { answer: s + ' = ' + fmt(v) };
+    } catch (e) { }
+    throw new Error("I don't understand yet. Try: 'integrate x^2 from 0 to 1', 'derivative of sin(x)', 'solve x^2=4', 'factor 360', 'is 97 prime', 'plot sin(x)'");
+  }
+
+
+  /* ================= Curve fitting ================= */
+  // All take arrays of [x,y] pairs. Return {fn string, r2, params}.
+  function polyFit(pairs, deg) {
+    deg = deg || 2;
+    var n = pairs.length;
+    if (n < deg + 1) throw new Error('need ≥' + (deg + 1) + ' points');
+    // normal equations: solve (X'X)c = X'y
+    var m = deg + 1;
+    var A = [], B = [];
+    for (var i = 0; i < m; i++) { A[i] = []; for (var j = 0; j < m; j++) A[i][j] = 0; B[i] = 0; }
+    pairs.forEach(function (p) {
+      var x = p[0], y = p[1];
+      for (var i = 0; i < m; i++) {
+        for (var j = 0; j < m; j++) A[i][j] += Math.pow(x, i + j);
+        B[i] += y * Math.pow(x, i);
+      }
+    });
+    var c = solveLinear(A, B);
+    var ymean = pairs.reduce(function (s, p) { return s + p[1]; }, 0) / n;
+    var ssT = 0, ssR = 0;
+    pairs.forEach(function (p) {
+      var yh = 0;
+      for (var i = 0; i < m; i++) yh += c[i] * Math.pow(p[0], i);
+      ssT += (p[1] - ymean) * (p[1] - ymean);
+      ssR += (p[1] - yh) * (p[1] - yh);
+    });
+    var r2 = ssT < 1e-300 ? 1 : 1 - ssR / ssT;
+    var parts = [];
+    for (var k = m - 1; k >= 0; k--) {
+      var v = c[k];
+      if (Math.abs(v) < 1e-12) continue;
+      var t = Math.abs(v).toPrecision(6);
+      if (k > 1) t += '*x^' + k; else if (k === 1) t += '*x';
+      parts.push((v < 0 ? '- ' : (parts.length ? '+ ' : '')) + t);
+    }
+    return { fn: parts.join(' ') || '0', r2: r2, coeffs: c };
+  }
+  function solveLinear(A, B) {
+    // Gaussian elimination with partial pivot
+    var n = B.length;
+    var M = A.map(function (row, i) { return row.concat([B[i]]); });
+    for (var c = 0; c < n; c++) {
+      var piv = c;
+      for (var r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+      if (Math.abs(M[piv][c]) < 1e-300) throw new Error('singular (collinear?)');
+      var tmp = M[c]; M[c] = M[piv]; M[piv] = tmp;
+      for (var r2 = c + 1; r2 < n; r2++) {
+        var f = M[r2][c] / M[c][c];
+        for (var k = c; k <= n; k++) M[r2][k] -= f * M[c][k];
+      }
+    }
+    var x = new Array(n);
+    for (var i = n - 1; i >= 0; i--) {
+      var s = M[i][n];
+      for (var j = i + 1; j < n; j++) s -= M[i][j] * x[j];
+      x[i] = s / M[i][i];
+    }
+    return x;
+  }
+  function expFit(pairs) {
+    // y = a*e^(bx) -> ln y = ln a + bx
+    var lp = pairs.filter(function (p) { return p[1] > 0; });
+    if (lp.length < 2) throw new Error('need ≥2 points with y>0');
+    var lr = linReg(lp.map(function (p) { return [p[0], Math.log(p[1])]; }));
+    var a = Math.exp(lr.b), b = lr.m;
+    var n = pairs.length, ymean = pairs.reduce(function (s, p) { return s + p[1]; }, 0) / n;
+    var ssT = 0, ssR = 0;
+    pairs.forEach(function (p) {
+      var yh = a * Math.exp(b * p[0]);
+      ssT += (p[1] - ymean) * (p[1] - ymean);
+      ssR += (p[1] - yh) * (p[1] - yh);
+    });
+    return { fn: a.toPrecision(6) + '*exp(' + b.toPrecision(6) + '*x)', r2: ssT < 1e-300 ? 1 : 1 - ssR / ssT, a: a, b: b };
+  }
+  function powerFit(pairs) {
+    // y = a*x^b -> ln y = ln a + b ln x
+    var lp = pairs.filter(function (p) { return p[0] > 0 && p[1] > 0; });
+    if (lp.length < 2) throw new Error('need ≥2 points with x>0,y>0');
+    var lr = linReg(lp.map(function (p) { return [Math.log(p[0]), Math.log(p[1])]; }));
+    var a = Math.exp(lr.b), b = lr.m;
+    var n = pairs.length, ymean = pairs.reduce(function (s, p) { return s + p[1]; }, 0) / n;
+    var ssT = 0, ssR = 0;
+    pairs.forEach(function (p) {
+      var yh = a * Math.pow(p[0], b);
+      ssT += (p[1] - ymean) * (p[1] - ymean);
+      ssR += (p[1] - yh) * (p[1] - yh);
+    });
+    return { fn: a.toPrecision(6) + '*x^' + b.toPrecision(6), r2: ssT < 1e-300 ? 1 : 1 - ssR / ssT, a: a, b: b };
+  }
+
+  var ELEMENTS = [
+    [1,"H","Hydrogen",1.008,1,1,"nonmetal"],
+    [2,"He","Helium",4.003,18,1,"noble"],
+    [3,"Li","Lithium",6.94,1,2,"alkali"],
+    [4,"Be","Beryllium",9.012,2,2,"alkaline"],
+    [5,"B","Boron",10.81,13,2,"metalloid"],
+    [6,"C","Carbon",12.011,14,2,"nonmetal"],
+    [7,"N","Nitrogen",14.007,15,2,"nonmetal"],
+    [8,"O","Oxygen",15.999,16,2,"nonmetal"],
+    [9,"F","Fluorine",18.998,17,2,"halogen"],
+    [10,"Ne","Neon",20.18,18,2,"noble"],
+    [11,"Na","Sodium",22.99,1,3,"alkali"],
+    [12,"Mg","Magnesium",24.305,2,3,"alkaline"],
+    [13,"Al","Aluminium",26.982,13,3,"metal"],
+    [14,"Si","Silicon",28.085,14,3,"metalloid"],
+    [15,"P","Phosphorus",30.974,15,3,"nonmetal"],
+    [16,"S","Sulfur",32.06,16,3,"nonmetal"],
+    [17,"Cl","Chlorine",35.45,17,3,"halogen"],
+    [18,"Ar","Argon",39.948,18,3,"noble"],
+    [19,"K","Potassium",39.098,1,4,"alkali"],
+    [20,"Ca","Calcium",40.078,2,4,"alkaline"],
+    [21,"Sc","Scandium",44.956,3,4,"transition"],
+    [22,"Ti","Titanium",47.867,4,4,"transition"],
+    [23,"V","Vanadium",50.942,5,4,"transition"],
+    [24,"Cr","Chromium",51.996,6,4,"transition"],
+    [25,"Mn","Manganese",54.938,7,4,"transition"],
+    [26,"Fe","Iron",55.845,8,4,"transition"],
+    [27,"Co","Cobalt",58.933,9,4,"transition"],
+    [28,"Ni","Nickel",58.693,10,4,"transition"],
+    [29,"Cu","Copper",63.546,11,4,"transition"],
+    [30,"Zn","Zinc",65.38,12,4,"transition"],
+    [31,"Ga","Gallium",69.723,13,4,"metal"],
+    [32,"Ge","Germanium",72.63,14,4,"metalloid"],
+    [33,"As","Arsenic",74.922,15,4,"metalloid"],
+    [34,"Se","Selenium",78.971,16,4,"nonmetal"],
+    [35,"Br","Bromine",79.904,17,4,"halogen"],
+    [36,"Kr","Krypton",83.798,18,4,"noble"],
+    [37,"Rb","Rubidium",85.468,1,5,"alkali"],
+    [38,"Sr","Strontium",87.62,2,5,"alkaline"],
+    [39,"Y","Yttrium",88.906,3,5,"transition"],
+    [40,"Zr","Zirconium",91.224,4,5,"transition"],
+    [41,"Nb","Niobium",92.906,5,5,"transition"],
+    [42,"Mo","Molybdenum",95.95,6,5,"transition"],
+    [43,"Tc","Technetium",98,7,5,"transition"],
+    [44,"Ru","Ruthenium",101.07,8,5,"transition"],
+    [45,"Rh","Rhodium",102.91,9,5,"transition"],
+    [46,"Pd","Palladium",106.42,10,5,"transition"],
+    [47,"Ag","Silver",107.87,11,5,"transition"],
+    [48,"Cd","Cadmium",112.41,12,5,"transition"],
+    [49,"In","Indium",114.82,13,5,"metal"],
+    [50,"Sn","Tin",118.71,14,5,"metal"],
+    [51,"Sb","Antimony",121.76,15,5,"metalloid"],
+    [52,"Te","Tellurium",127.6,16,5,"metalloid"],
+    [53,"I","Iodine",126.9,17,5,"halogen"],
+    [54,"Xe","Xenon",131.29,18,5,"noble"],
+    [55,"Cs","Caesium",132.91,1,6,"alkali"],
+    [56,"Ba","Barium",137.33,2,6,"alkaline"],
+    [57,"La","Lanthanum",138.91,3,6,"lanthanide"],
+    [58,"Ce","Cerium",140.12,3,6,"lanthanide"],
+    [59,"Pr","Praseodymium",140.91,3,6,"lanthanide"],
+    [60,"Nd","Neodymium",144.24,3,6,"lanthanide"],
+    [61,"Pm","Promethium",145,3,6,"lanthanide"],
+    [62,"Sm","Samarium",150.36,3,6,"lanthanide"],
+    [63,"Eu","Europium",151.96,3,6,"lanthanide"],
+    [64,"Gd","Gadolinium",157.25,3,6,"lanthanide"],
+    [65,"Tb","Terbium",158.93,3,6,"lanthanide"],
+    [66,"Dy","Dysprosium",162.5,3,6,"lanthanide"],
+    [67,"Ho","Holmium",164.93,3,6,"lanthanide"],
+    [68,"Er","Erbium",167.26,3,6,"lanthanide"],
+    [69,"Tm","Thulium",168.93,3,6,"lanthanide"],
+    [70,"Yb","Ytterbium",173.05,3,6,"lanthanide"],
+    [71,"Lu","Lutetium",174.97,3,6,"lanthanide"],
+    [72,"Hf","Hafnium",178.49,4,6,"transition"],
+    [73,"Ta","Tantalum",180.95,5,6,"transition"],
+    [74,"W","Tungsten",183.84,6,6,"transition"],
+    [75,"Re","Rhenium",186.21,7,6,"transition"],
+    [76,"Os","Osmium",190.23,8,6,"transition"],
+    [77,"Ir","Iridium",192.22,9,6,"transition"],
+    [78,"Pt","Platinum",195.08,10,6,"transition"],
+    [79,"Au","Gold",196.97,11,6,"transition"],
+    [80,"Hg","Mercury",200.59,12,6,"transition"],
+    [81,"Tl","Thallium",204.38,13,6,"metal"],
+    [82,"Pb","Lead",207.2,14,6,"metal"],
+    [83,"Bi","Bismuth",208.98,15,6,"metal"],
+    [84,"Po","Polonium",209,16,6,"metalloid"],
+    [85,"At","Astatine",210,17,6,"halogen"],
+    [86,"Rn","Radon",222,18,6,"noble"],
+    [87,"Fr","Francium",223,1,7,"alkali"],
+    [88,"Ra","Radium",226,2,7,"alkaline"],
+    [89,"Ac","Actinium",227,3,7,"actinide"],
+    [90,"Th","Thorium",232.04,3,7,"actinide"],
+    [91,"Pa","Protactinium",231.04,3,7,"actinide"],
+    [92,"U","Uranium",238.03,3,7,"actinide"],
+    [93,"Np","Neptunium",237,3,7,"actinide"],
+    [94,"Pu","Plutonium",244,3,7,"actinide"],
+    [95,"Am","Americium",243,3,7,"actinide"],
+    [96,"Cm","Curium",247,3,7,"actinide"],
+    [97,"Bk","Berkelium",247,3,7,"actinide"],
+    [98,"Cf","Californium",251,3,7,"actinide"],
+    [99,"Es","Einsteinium",252,3,7,"actinide"],
+    [100,"Fm","Fermium",257,3,7,"actinide"],
+    [101,"Md","Mendelevium",258,3,7,"actinide"],
+    [102,"No","Nobelium",259,3,7,"actinide"],
+    [103,"Lr","Lawrencium",266,3,7,"actinide"],
+    [104,"Rf","Rutherfordium",267,4,7,"transition"],
+    [105,"Db","Dubnium",268,5,7,"transition"],
+    [106,"Sg","Seaborgium",269,6,7,"transition"],
+    [107,"Bh","Bohrium",270,7,7,"transition"],
+    [108,"Hs","Hassium",277,8,7,"transition"],
+    [109,"Mt","Meitnerium",278,9,7,"transition"],
+    [110,"Ds","Darmstadtium",281,10,7,"transition"],
+    [111,"Rg","Roentgenium",282,11,7,"transition"],
+    [112,"Cn","Copernicium",285,12,7,"transition"],
+    [113,"Nh","Nihonium",286,13,7,"metal"],
+    [114,"Fl","Flerovium",289,14,7,"metal"],
+    [115,"Mc","Moscovium",290,15,7,"metal"],
+    [116,"Lv","Livermorium",293,16,7,"metal"],
+    [117,"Ts","Tennessine",294,17,7,"halogen"],
+    [118,"Og","Oganesson",294,18,7,"noble"],
+  ];
+  function elementInfo(q) {
+    q = String(q).trim().toLowerCase();
+    var el = null;
+    if (/^\d+$/.test(q)) {
+      var n = parseInt(q, 10);
+      el = ELEMENTS[n - 1] || null;
+    } else {
+      for (var i = 0; i < ELEMENTS.length; i++) {
+        if (ELEMENTS[i][1].toLowerCase() === q || ELEMENTS[i][2].toLowerCase() === q) { el = ELEMENTS[i]; break; }
+      }
+    }
+    if (!el) throw new Error('unknown element: ' + q);
+    return { n: el[0], sym: el[1], name: el[2], mass: el[3], group: el[4], period: el[5], cat: el[6] };
+  }
+  function elementStr(e) {
+    return e.name + ' (' + e.sym + '), Z=' + e.n + ', mass=' + e.mass + ' u, group ' + e.group + ', period ' + e.period + ', ' + e.cat;
+  }
+
+  /* ================= ODE solver (RK4) ================= */
+  function rk4(f, x0, y0, x1, n) {
+    n = Math.round(n) || 200;
+    if (n < 1 || n > 10000) throw new Error('steps must be 1..10000');
+    var h = (x1 - x0) / n, x = x0, y = y0, pts = [[x, y]];
+    for (var i = 0; i < n; i++) {
+      var k1 = f(x, y), k2 = f(x + h / 2, y + h * k1 / 2),
+          k3 = f(x + h / 2, y + h * k2 / 2), k4 = f(x + h, y + h * k3);
+      if (![k1, k2, k3, k4].every(isFinite)) throw new Error('solution blew up (non-finite)');
+      y += h * (k1 + 2 * k2 + 2 * k3 + k4) / 6;
+      x += h;
+      pts.push([x, y]);
+    }
+    return pts;
+  }
+
+  /* ================= Eigenvalues (2x2) ================= */
+  function eigen2(M) {
+    if (M.length !== 2 || M[0].length !== 2) throw new Error('needs 2x2 matrix');
+    var tr = M[0][0] + M[1][1], det = M[0][0] * M[1][1] - M[0][1] * M[1][0];
+    var disc = tr * tr - 4 * det;
+    if (disc >= 0) {
+      var s = Math.sqrt(disc);
+      return [C((tr + s) / 2, 0), C((tr - s) / 2, 0)];
+    }
+    var s2 = Math.sqrt(-disc);
+    return [C(tr / 2, s2 / 2), C(tr / 2, -s2 / 2)];
+  }
+
+  /* ================= Truth tables ================= */
+  function truthTable(src) {
+    var toks = [], i = 0;
+    src = String(src).replace(/\s+/g, '');
+    while (i < src.length) {
+      var c = src[i];
+      if (/[A-Za-z]/.test(c)) { toks.push({ t: 'v', v: c.toUpperCase() }); i++; }
+      else if ('!&|^()'.indexOf(c) >= 0) { toks.push({ t: 'o', v: c }); i++; }
+      else throw new Error('bad character: ' + c);
+    }
+    var vars = [];
+    toks.forEach(function (t) { if (t.t === 'v' && vars.indexOf(t.v) < 0) vars.push(t.v); });
+    if (!vars.length) throw new Error('no variables');
+    if (vars.length > 6) throw new Error('too many variables (max 6)');
+    var p = 0;
+    function pk() { return toks[p]; }
+    function nx() { return toks[p++]; }
+    function exO(v) { var t = nx(); if (!t || t.t !== 'o' || t.v !== v) throw new Error('expected ' + v); }
+    function eOr() {
+      var v = eXor();
+      while (pk() && pk().t === 'o' && pk().v === '|') { nx(); var r = eXor(); v = { t: '|', l: v, r: r }; }
+      return v;
+    }
+    function eXor() {
+      var v = eAnd();
+      while (pk() && pk().t === 'o' && pk().v === '^') { nx(); var r = eAnd(); v = { t: '^', l: v, r: r }; }
+      return v;
+    }
+    function eAnd() {
+      var v = eNot();
+      while (pk() && pk().t === 'o' && pk().v === '&') { nx(); var r = eNot(); v = { t: '&', l: v, r: r }; }
+      return v;
+    }
+    function eNot() {
+      if (pk() && pk().t === 'o' && pk().v === '!') { nx(); return { t: '!', x: eNot() }; }
+      return ePrim();
+    }
+    function ePrim() {
+      var t = nx();
+      if (!t) throw new Error('unexpected end');
+      if (t.t === 'v') return t;
+      if (t.t === 'o' && t.v === '(') { var v = eOr(); exO(')'); return v; }
+      throw new Error('unexpected token');
+    }
+    var ast = eOr();
+    if (p < toks.length) throw new Error('trailing input');
+    function ev(n, env) {
+      switch (n.t) {
+        case 'v': return env[n.v];
+        case '!': return !ev(n.x, env);
+        case '&': return ev(n.l, env) && ev(n.r, env);
+        case '|': return ev(n.l, env) || ev(n.r, env);
+        case '^': return !!(ev(n.l, env) !== ev(n.r, env));
+      }
+    }
+    var rows = [], n = vars.length;
+    for (var k = 0; k < (1 << n); k++) {
+      var env = {}, row = [];
+      for (var j = 0; j < n; j++) { env[vars[j]] = !!(k & (1 << (n - 1 - j))); row.push(env[vars[j]] ? 1 : 0); }
+      row.push(ev(ast, env) ? 1 : 0);
+      rows.push(row);
+    }
+    return { vars: vars, rows: rows };
+  }
+
+  /* ================= Constants ================= */
+  var CONSTANTS_LIB = [
+    ['c', 'speed of light', 299792458, 'm/s'],
+    ['h', 'Planck constant', 6.62607015e-34, 'J·s'],
+    ['ħ', 'reduced Planck', 1.054571817e-34, 'J·s'],
+    ['G', 'gravitational constant', 6.6743e-11, 'm³/kg·s²'],
+    ['e', 'elementary charge', 1.602176634e-19, 'C'],
+    ['mₑ', 'electron mass', 9.1093837015e-31, 'kg'],
+    ['mₚ', 'proton mass', 1.67262192369e-27, 'kg'],
+    ['Nₐ', 'Avogadro constant', 6.02214076e23, '1/mol'],
+    ['k', 'Boltzmann constant', 1.380649e-23, 'J/K'],
+    ['R', 'gas constant', 8.314462618, 'J/mol·K'],
+    ['ε₀', 'vacuum permittivity', 8.8541878128e-12, 'F/m'],
+    ['μ₀', 'vacuum permeability', 1.25663706212e-6, 'N/A²'],
+    ['α', 'fine-structure const', 7.2973525693e-3, ''],
+    ['σ', 'Stefan–Boltzmann', 5.670374419e-8, 'W/m²K⁴'],
+    ['g', 'standard gravity', 9.80665, 'm/s²'],
+    ['φ', 'golden ratio', 1.618033988749895, ''],
+    ['mₙ', 'neutron mass', 1.67492749804e-27, 'kg'],
+    ['u', 'atomic mass unit', 1.6605390666e-27, 'kg'],
+    ['R∞', 'Rydberg constant', 10973731.56816, '1/m'],
+    ['a₀', 'Bohr radius', 5.29177210903e-11, 'm'],
+    ['b', "Wien's constant", 2.897771955e-3, 'm·K'],
+    ['kₑ', 'Coulomb constant', 8.9875517923e9, 'N·m²/C²'],
+    ['Φ₀', 'flux quantum', 2.067833848e-15, 'Wb'],
+    ['μ_B', 'Bohr magneton', 9.2740100783e-24, 'J/T'],
+    ['eV', 'electron volt', 1.602176634e-19, 'J'],
+    ['ly', 'light year', 9.4607304725808e15, 'm'],
+    ['au', 'astronomical unit', 149597870700, 'm'],
+    ['pc', 'parsec', 3.08567758149137e16, 'm']
+  ];
+
+  return {
+    parseProg: parseProg, fmtProg: fmtProg, signed: signed, progOp: progOp,
+    convertUnits: convertUnits, unitCategories: unitCategories, unitsIn: unitsIn,
+    mAdd: mAdd, mSub: mSub, mMul: mMul, mDet: mDet, mInv: mInv, mTranspose: mTranspose,
+    parseList: parseList, sSum: sSum, sMean: sMean, sMedian: sMedian, sMode: sMode,
+    sVarP: sVarP, sVarS: sVarS, sMin: sMin, sMax: sMax,
+    solveQuad: solveQuad, solveLin2: solveLin2, solveLin3: solveLin3,
+    numDeriv: numDeriv, numInteg: numInteg, findRoot: findRoot, sigmaSum: sigmaSum,
+    isPrime: isPrime, primeFactors: primeFactors, linReg: linReg, toFraction: toFraction,
+    C: C, cAdd: cAdd, cSub: cSub, cMul: cMul, cDiv: cDiv, cMag: cMag, cArg: cArg, cConj: cConj,
+    cPow: cPow, cParse: cParse, cStr: cStr,
+    tvmSolve: tvmSolve, erf: erf, normalPDF: normalPDF, normalCDF: normalCDF,
+    binomPMF: binomPMF, binomCDF: binomCDF, poissonPMF: poissonPMF,
+    vDot: vDot, vCross: vCross, vMag: vMag, vAngle: vAngle,
+    modPow: modPow, modInv: modInv, totient: totient, jdn: jdn, fromJdn: fromJdn,
+    daysBetween: daysBetween, addDays: addDays,
+    triSSS: triSSS, triSAS: triSAS, triASA: triASA, numLimit: numLimit, rk4: rk4, eigen2: eigen2, truthTable: truthTable,
+    cExp: cExp, cSin: cSin, cCos: cCos, cTan: cTan, cLog: cLog, cSqrt: cSqrt, cPowC: cPowC, cEvaluate: cEvaluate,
+    unitCalc: unitCalc, fmtUnit: fmtUnit, parseUnitExpr: parseUnitExpr,
+    polyRoots: polyRoots, newtonSystem: newtonSystem, doubleInteg: doubleInteg,
+    laplaceStr: laplaceStr, solveIneq: solveIneq, dft: dft, contFrac: contFrac, nthPrime: nthPrime, primePi: primePi,
+    nlAsk: nlAsk, polyFit: polyFit, expFit: expFit, powerFit: powerFit,
+    elementInfo: elementInfo, elementStr: elementStr,
+    CONSTANTS_LIB: CONSTANTS_LIB
+  };
+})();
+
+	/* Calculator grounding (Stanley, 2026-12-25): the STANBEYOND
+	 * Labs Calculator as an active internal part of the Pseudo-AI,
+	 * not a callable tool. No tool-call round trip, no model
+	 * discretion: Brain.process and MlBrain.finalizeAnswer run
+	 * numeric perception deterministically, exact results enter
+	 * the DEQ latent + protected values, the verification gate
+	 * corrects/hedges untraced numerals, and verified traces are
+	 * written to Titans (brain + Chimera branch). Mirrors
+	 * KeimKern src/calc_grounding.rs. JS engines are the original
+	 * calculator engines embedded verbatim above (float64
+	 * arithmetic; formatResult rounds to 12 significant digits;
+	 * programmer ops are BigInt-exact). Plot requests are not
+	 * rendered by grounding (documented, like KeimKern). */
+	function calcNumeralsIn(text) {
+		var out = [], s = String(text || ''), i = 0;
+		while (i < s.length) {
+			var c = s[i];
+			var starts = /[0-9]/.test(c) || ((c === '-' || c === '+') &&
+				i + 1 < s.length && /[0-9]/.test(s[i + 1]) &&
+				(i === 0 || !/[0-9.]/.test(s[i - 1])));
+			if (!starts) { i++; continue; }
+			var start = i;
+			if (c === '-' || c === '+') i++;
+			var seenDot = false;
+			while (i < s.length) {
+				var d = s[i];
+				if (/[0-9,]/.test(d)) i++;
+				else if (d === '.' && !seenDot) { seenDot = true; i++; }
+				else break;
+			}
+			if (i < s.length && s[i] === '%') i++;
+			var tok = s.slice(start, i).replace(/\.+$/, '');
+			if (/[0-9]/.test(tok)) out.push(tok);
+		}
+		return out;
+	}
+	function calcNumeralValue(tok) {
+		var v = parseFloat(String(tok).replace(/%$/, '').replace(/,/g, ''));
+		return isFinite(v) ? v : null;
+	}
+	function calcValuesMatch(a, b) {
+		if (a === b) return true;
+		var scale = Math.max(Math.abs(a), Math.abs(b), 1);
+		return Math.abs(a - b) <= 1e-9 * scale;
+	}
+	function calcExpressionCandidates(text) {
+		var out = [], cur = '';
+		function flush() {
+			var t = cur.trim().replace(/^[.,]+|[.,]+$/g, '').trim();
+			if (/[0-9]/.test(t) && /[+\-*/^%!×÷−]/.test(t) && t.length >= 3) out.push(t);
+			cur = '';
+		}
+		String(text || '').split('').forEach(function (c) {
+			if (/[0-9+\-*/^%().,! ×÷−]/.test(c)) cur += c; else flush();
+		});
+		flush();
+		return out;
+	}
+	function calcLooksLikeMath(query) {
+		var q = String(query || '').toLowerCase();
+		return /[0-9]/.test(q) && /[+\-*/^%=×÷]|\b(plus|minus|times|divided|percent|sqrt|square root|derivative|integrate|integral|expand|factor|prime|convert|how many|how much|calculate|compute|what is)\b/.test(q) ||
+			/\b(one|two|three|four|five|six|seven|eight|nine|ten)\s+(plus|minus|times|divided by)\b/.test(q);
+	}
+	var CALC_UNIT_ALIASES = {
+		kilometer: 'km', kilometers: 'km', kilometre: 'km', kilometres: 'km',
+		mile: 'mi', miles: 'mi', meter: 'm', meters: 'm', metre: 'm', metres: 'm',
+		centimeter: 'cm', centimeters: 'cm', millimeter: 'mm', millimeters: 'mm',
+		foot: 'ft', feet: 'ft', inch: 'in', inches: 'in', yard: 'yd', yards: 'yd',
+		kilogram: 'kg', kilograms: 'kg', gram: 'g', grams: 'g',
+		pound: 'lb', pounds: 'lb', ounce: 'oz', ounces: 'oz', tonne: 't', tonnes: 't',
+		hour: 'h', hours: 'h', minute: 'min', minutes: 'min',
+		second: 's', seconds: 's', day: 'd', days: 'd', week: 'wk', weeks: 'wk',
+		year: 'yr', years: 'yr', fahrenheit: 'F', celsius: 'C', kelvin: 'K',
+		liter: 'L', liters: 'L', litre: 'L', litres: 'L', gallon: 'gal', gallons: 'gal',
+		megabyte: 'MB', megabytes: 'MB', gigabyte: 'GB', gigabytes: 'GB',
+		kilobyte: 'KB', kilobytes: 'KB', byte: 'B', bytes: 'B'
+	};
+	function calcUnitSymbol(word) {
+		var w = String(word || '').replace(/°/g, '');
+		return CALC_UNIT_ALIASES[w.toLowerCase()] || w;
+	}
+	function calcPerceiveUnitConversion(query) {
+		var m = String(query || '').match(
+			/(?:convert\s+)?(-?\d+(?:\.\d+)?)\s*([A-Za-z°][A-Za-z°/]*)\s+(?:to|in|into)\s+([A-Za-z°][A-Za-z°/]*)/i);
+		if (!m) return null;
+		var value = parseFloat(m[1]);
+		var from = calcUnitSymbol(m[2]), to = calcUnitSymbol(m[3]);
+		if (from === to) return null;
+		var cats = ToolsEngine.unitCategories();
+		for (var i = 0; i < cats.length; i++) {
+			try {
+				var converted = ToolsEngine.convertUnits(value, from, to, cats[i]);
+				if (!isFinite(converted)) continue;
+				var text = CalcEngine.formatResult(converted);
+				return {
+					source: m[0].trim(), value: converted,
+					resultText: text + ' ' + to,
+					answerText: m[1] + ' ' + from + ' = ' + text + ' ' + to,
+				};
+			} catch (e) { /* try next category */ }
+		}
+		return null;
+	}
+	function calcPerceiveDateDiff(query) {
+		var m = String(query || '').match(
+			/(\d{4})-(\d{2})-(\d{2})\s+(?:to|and|until|through|-)\s+(\d{4})-(\d{2})-(\d{2})/);
+		if (!m || !/day|between|from|until|long/i.test(query)) return null;
+		var days = ToolsEngine.daysBetween(
+			{ y: +m[1], m: +m[2], d: +m[3] }, { y: +m[4], m: +m[5], d: +m[6] });
+		return {
+			source: m[0], value: days, resultText: String(days) + ' days',
+			answerText: 'From ' + m[1] + '-' + m[2] + '-' + m[3] + ' to ' +
+				m[4] + '-' + m[5] + '-' + m[6] + ' is ' + days + ' days.',
+		};
+	}
+	function calcTraceValue(answerText) {
+		var eq = String(answerText).lastIndexOf('=');
+		var nums = calcNumeralsIn(eq >= 0 ? String(answerText).slice(eq + 1) : answerText);
+		return nums.length ? calcNumeralValue(nums[0]) : null;
+	}
+	/** Numeric perception: compute everything numeric in the query,
+	 * deterministically. Unit/date first (nlAsk's own unit phrasing
+	 * returns an identity in the original engine — grounding must
+	 * never inject that), then NL ask, then explicit expressions. */
+	function calcPerceive(query) {
+		var traces = [];
+		var unit = calcPerceiveUnitConversion(query);
+		if (unit) traces.push(unit);
+		var dates = calcPerceiveDateDiff(query);
+		if (dates) traces.push(dates);
+		if (!unit && calcLooksLikeMath(query)) {
+			try {
+				var ans = ToolsEngine.nlAsk(String(query).trim());
+				if (ans && ans.answer) {
+					var answerText = String(ans.answer);
+					var identity = answerText.match(
+						/^(-?[\d.]+)\s+(\S+)\s*=\s*\1\s+\2$/);
+					if (!identity) {
+						if (ans.plot) {
+							answerText += ' (plot rendering is not part of ' +
+								'calculator grounding)';
+						}
+						var eqAt = answerText.lastIndexOf('=');
+						traces.push({
+							source: String(query).trim(),
+							resultText: eqAt >= 0
+								? answerText.slice(eqAt + 1).trim() : answerText,
+							answerText: answerText,
+							value: calcTraceValue(answerText),
+						});
+					}
+				}
+			} catch (e) { /* unmatched NL: expressions below may hit */ }
+		}
+		var candidates = calcExpressionCandidates(query);
+		var stripped = String(query || '').trim()
+			.replace(/^(what is|calculate|compute|evaluate|solve)\s+/i, '')
+			.replace(/[?]+$/, '').trim();
+		if (/[0-9]/.test(stripped) &&
+			/[+\-*/^%!×÷−]|\b(sqrt|sin|cos|tan|ln|log|exp|abs|floor|ceil|round|gamma)\s*\(/.test(stripped) &&
+			candidates.indexOf(stripped) === -1) {
+			candidates.unshift(stripped);
+		}
+		candidates.forEach(function (cand) {
+			if (traces.length >= 8) return;
+			try {
+				var v = CalcEngine.evaluate(cand);
+				if (!isFinite(v)) return;
+				var dup = traces.some(function (t) {
+					return t.value !== null && t.value !== undefined &&
+						calcValuesMatch(t.value, v) &&
+						(t.source.indexOf(cand) !== -1 || cand.indexOf(t.source) !== -1);
+				});
+				if (dup) return;
+				var text = CalcEngine.formatResult(v);
+				traces.push({
+					source: cand, value: v, resultText: text,
+					answerText: cand + ' = ' + text,
+				});
+			} catch (e) { /* uncomputable: gate fails closed below */ }
+		});
+		return traces.slice(0, 8);
+	}
+	function calcHasUncomputable(query) {
+		return calcExpressionCandidates(query).some(function (cand) {
+			try { return !isFinite(CalcEngine.evaluate(cand)); }
+			catch (e) { return true; }
+		});
+	}
+	function calcVerifyStepClaims(draft) {
+		var text = String(draft), corrected = [], searchFrom = 0;
+		while (true) {
+			var eq = text.indexOf('=', searchFrom);
+			if (eq === -1) break;
+			searchFrom = eq + 1;
+			var before = text.slice(0, eq);
+			var run = before.match(/[0-9+\-*/^%().,! ×÷−]+$/);
+			if (!run) continue;
+			var expr = run[0].trim();
+			var after = text.slice(eq + 1);
+			var lead = after.length - after.replace(/^\s+/, '').length;
+			var numMatch = after.slice(lead).match(/^[+-]?[0-9][0-9.,%]*/);
+			if (!numMatch) continue;
+			var numTok = numMatch[0].replace(/[.,]+$/, '');
+			if (expr.length < 3 || !/[+\-*/^%!×÷−]/.test(expr)) continue;
+			var computed, claimed = calcNumeralValue(numTok);
+			try { computed = CalcEngine.evaluate(expr); } catch (e) { continue; }
+			if (!isFinite(computed) || claimed === null ||
+				calcValuesMatch(computed, claimed)) continue;
+			var fixed = CalcEngine.formatResult(computed);
+			var numStart = eq + 1 + lead;
+			text = text.slice(0, numStart) + fixed +
+				text.slice(numStart + numTok.length);
+			corrected.push([expr + ' = ' + numTok, expr + ' = ' + fixed]);
+			/* Same wrong numeral restated as the answer gets the
+			 * same correction (explicit claim, not prose). */
+			var restated = new RegExp(
+				'(answer is|equals|=)\\s*' +
+				numTok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'g');
+			text = text.replace(restated, '$1 ' + fixed);
+			searchFrom = numStart + fixed.length;
+		}
+		return { text: text, corrected: corrected };
+	}
+	/** The verification gate (mirrors calc_grounding.rs
+	 * ground_answer): step claims corrected in place, bare numeric
+	 * answers replaced by the calculator result, uncomputable
+	 * expressions fail closed, prose numerals traced/counted but
+	 * not rewritten (knowledge-pack numerals are legitimate). */
+	function calcGroundAnswer(query, draft, enabled) {
+		var report = {
+			enabled: enabled !== false, calculations: [],
+			verifiedNumerals: 0, corrected: [], hedged: [], untraced: [],
+			protectedValues: [],
+		};
+		if (!report.enabled) return { text: String(draft), report: report };
+		report.calculations = calcPerceive(query);
+		report.protectedValues = report.calculations.map(function (t) {
+			return t.resultText;
+		});
+		var stepped = calcVerifyStepClaims(draft);
+		var text = stepped.text;
+		report.corrected = stepped.corrected;
+		var traced = calcNumeralsIn(query).map(calcNumeralValue)
+			.filter(function (v) { return v !== null; });
+		report.calculations.forEach(function (t) {
+			if (t.value !== null && t.value !== undefined) traced.push(t.value);
+			calcNumeralsIn(t.resultText).forEach(function (n) {
+				var v = calcNumeralValue(n);
+				if (v !== null) traced.push(v);
+			});
+		});
+		report.corrected.forEach(function (pair) {
+			calcNumeralsIn(pair[1]).forEach(function (n) {
+				var v = calcNumeralValue(n);
+				if (v !== null) traced.push(v);
+			});
+		});
+		calcNumeralsIn(text).forEach(function (tok) {
+			var v = calcNumeralValue(tok);
+			if (v !== null && traced.some(function (t) {
+				return calcValuesMatch(t, v);
+			})) report.verifiedNumerals++;
+			else report.untraced.push(tok);
+		});
+		var bare = text.trim().replace(/^answer:\s*/i, '').replace(/\.+$/, '');
+		var bareNumeric = bare.length > 0 &&
+			/^[0-9.,%+\-/ ]+$/.test(bare) && /[0-9]/.test(bare);
+		if (bareNumeric && calcLooksLikeMath(query)) {
+			var first = report.calculations[0];
+			var draftValue = calcNumeralValue(bare);
+			if (first && first.value !== null && first.value !== undefined &&
+				draftValue !== null && !calcValuesMatch(first.value, draftValue)) {
+				report.corrected.push([text.trim(), first.resultText]);
+				text = first.resultText;
+				report.verifiedNumerals = Math.max(report.verifiedNumerals, 1);
+			} else if (!first && calcHasUncomputable(query)) {
+				report.hedged.push(text.trim());
+				text = "I can't compute that exactly — the expression is " +
+					'undefined or outside exact calculation (for example, ' +
+					'division by zero or a domain error).';
+			}
+		}
+		return { text: text, report: report };
+	}
+	function calcGroundingStatus(report) {
+		if (!report || !report.enabled) return 'calculator-grounding=off';
+		return 'calculator-grounding=on calculations=' +
+			report.calculations.length + ' verified_numerals=' +
+			report.verifiedNumerals + ' corrected=' +
+			report.corrected.length + ' hedged=' + report.hedged.length;
+	}
+	function calcLatentValue(report) {
+		var traces = (report && report.calculations) || [];
+		for (var i = 0; i < traces.length; i++) {
+			var v = traces[i].value;
+			if (typeof v === 'number' && isFinite(v)) {
+				return Math.max(-1, Math.min(1, v / (1 + Math.abs(v))));
+			}
+		}
+		return null;
+	}
+	var CalculatorGrounding = {
+		perceive: calcPerceive,
+		groundAnswer: calcGroundAnswer,
+		numeralsIn: calcNumeralsIn,
+		looksLikeMath: calcLooksLikeMath,
+		hasUncomputable: calcHasUncomputable,
+		statusLine: calcGroundingStatus,
+		latentValue: calcLatentValue,
+		engines: {
+			CalcEngine: CalcEngine, ToolsEngine: ToolsEngine,
+			DiffEngine: DiffEngine,
+		},
+	};
+
 	/* --------------------------------- Titans / ESN+RLS / hypernetwork */
 	/* pseudo_brain.rs + gpu_pseudo.rs CPU refs. DIM=32, RESERVOIR=64,
-	 * TITANS_HIDDEN=64, TASK_DIM=16. */
+	 * TITANS_HIDDEN=64, TASK_DIM=16. Titans write upgraded 2026-12-25
+	 * (Stanley: full Chimera+TITANs): full MLP gradient (w1 AND w2 +
+	 * biases), momentum surprise + forgetting + surprise gate,
+	 * persistent memory tokens. Initial read is unchanged from the
+	 * Rust-parity port (biases zero-init); the write trajectory is
+	 * deliberately no longer w2-only. */
 
 	function TitansMemory() {
 		this.w1 = new Float32Array(64 * DIM);
 		this.w2 = new Float32Array(DIM * 64);
 		for (var i = 0; i < 64 * DIM; i++) this.w1[i] = denseInit(i, 0.35);
 		for (var j = 0; j < DIM * 64; j++) this.w2[j] = denseInit(j + 7919, 0.35);
-		this.momentum = new Float32Array(4096);
+		this.b1 = new Float32Array(64);
+		this.b2 = new Float32Array(DIM);
+		/* Persistent memory tokens (Titans paper): learned task-level
+		 * vectors, attention-weighted toward written targets. */
+		this.persistent = new Float32Array(4 * DIM);
+		for (var p = 0; p < 4 * DIM; p++) this.persistent[p] = denseInit(p + 104729, 0.2);
+		this.momentum = new Float32Array(4096); // w1 half + w2 half
+		this.momentumB = new Float32Array(64 + DIM);
+		this.surpriseEma = 0;
+		this.lastSurprise = 0;
 		this.updates = 0; this.skipped = 0;
 	}
-	TitansMemory.prototype.hidden = function (x) {
-		var h = new Float32Array(64);
+	TitansMemory.prototype.preHidden = function (x) {
+		var z = new Float32Array(64);
 		for (var j = 0; j < 64; j++) {
-			var s = 0;
+			var s = this.b1[j];
 			for (var i = 0; i < DIM; i++) s += this.w1[j * DIM + i] * x[i];
-			h[j] = s * sigmoid(s); // SiLU (cpu_titans_read)
+			z[j] = s;
 		}
+		return z;
+	};
+	TitansMemory.prototype.hidden = function (x) {
+		var z = this.preHidden(x);
+		var h = new Float32Array(64);
+		for (var j = 0; j < 64; j++) h[j] = z[j] * sigmoid(z[j]); // SiLU
 		return h;
 	};
 	TitansMemory.prototype.read = function (x) {
 		var h = this.hidden(x);
 		var y = new Float32Array(DIM);
 		for (var i = 0; i < DIM; i++) {
-			var s = 0;
+			var s = this.b2[i];
 			for (var j = 0; j < 64; j++) s += this.w2[i * 64 + j] * h[j];
 			y[i] = s;
 		}
 		return y;
 	};
-	/** Surprise-gated write; gradient step on w2 only. Returns MSE. */
+	/** Mean of persistent memory tokens (MAC context / MAG gate). */
+	TitansMemory.prototype.persistentMean = function () {
+		var out = new Float32Array(DIM);
+		for (var t = 0; t < 4; t++) {
+			for (var i = 0; i < DIM; i++) out[i] += this.persistent[t * DIM + i] / 4;
+		}
+		return out;
+	};
+	/** Surprise-gated associative write: gradient of MSE(read(x),
+	 * target) wrt ALL memory parameters (w1, w2, b1, b2), momentum
+	 * surprise S = eta*S - theta*grad, forgetting (1-alpha), plus
+	 * attention-weighted persistent-token update. Returns MSE. */
 	TitansMemory.prototype.write = function (x, target, gate) {
-		var y = this.read(x);
+		var z = this.preHidden(x);
+		var h = new Float32Array(64);
+		for (var j0 = 0; j0 < 64; j0++) h[j0] = z[j0] * sigmoid(z[j0]);
+		var y = new Float32Array(DIM);
 		var surprise = 0;
-		for (var i = 0; i < DIM; i++) surprise += (y[i] - target[i]) * (y[i] - target[i]);
+		for (var i0 = 0; i0 < DIM; i0++) {
+			var s0 = this.b2[i0];
+			for (var c0 = 0; c0 < 64; c0++) s0 += this.w2[i0 * 64 + c0] * h[c0];
+			y[i0] = s0;
+			surprise += (y[i0] - target[i0]) * (y[i0] - target[i0]);
+		}
 		surprise /= DIM;
+		this.lastSurprise = surprise;
+		this.surpriseEma = this.updates + this.skipped === 0
+			? surprise : 0.95 * this.surpriseEma + 0.05 * surprise;
 		if (surprise < gate) { this.skipped++; return surprise; }
-		var h = this.hidden(x);
-		var eta = 0.9, theta = 0.05, alpha = 0.001, off = 2048;
-		for (var r = 0; r < DIM; r++) {
+		var eta = 0.9, theta = 0.05, alpha = 0.001;
+		var err = new Float32Array(DIM);
+		for (var i = 0; i < DIM; i++) err[i] = (y[i] - target[i]) / DIM;
+		/* dh/dz before w2 moves (gradient at current parameters). */
+		var dz = new Float32Array(64);
+		for (var j = 0; j < 64; j++) {
+			var dh = 0;
+			for (var r = 0; r < DIM; r++) dh += this.w2[r * 64 + j] * err[r];
+			var sig = sigmoid(z[j]);
+			dz[j] = dh * (sig + z[j] * sig * (1 - sig)); // SiLU'
+		}
+		for (var r2 = 0; r2 < DIM; r2++) {
 			for (var c = 0; c < 64; c++) {
-				var idx = r * 64 + c;
-				var grad = (y[r] - target[r]) * h[c] / DIM;
-				this.momentum[off + idx] = eta * this.momentum[off + idx] - theta * grad;
-				this.w2[idx] = (1 - alpha) * this.w2[idx] + this.momentum[off + idx];
+				var idx = r2 * 64 + c;
+				this.momentum[2048 + idx] =
+					eta * this.momentum[2048 + idx] - theta * err[r2] * h[c];
+				this.w2[idx] = (1 - alpha) * this.w2[idx] + this.momentum[2048 + idx];
+			}
+			this.momentumB[64 + r2] = eta * this.momentumB[64 + r2] - theta * err[r2];
+			this.b2[r2] = (1 - alpha) * this.b2[r2] + this.momentumB[64 + r2];
+		}
+		for (var j2 = 0; j2 < 64; j2++) {
+			for (var i2 = 0; i2 < DIM; i2++) {
+				var idx2 = j2 * DIM + i2;
+				this.momentum[idx2] =
+					eta * this.momentum[idx2] - theta * dz[j2] * x[i2];
+				this.w1[idx2] = (1 - alpha) * this.w1[idx2] + this.momentum[idx2];
+			}
+			this.momentumB[j2] = eta * this.momentumB[j2] - theta * dz[j2];
+			this.b1[j2] = (1 - alpha) * this.b1[j2] + this.momentumB[j2];
+		}
+		/* Persistent tokens: softmax attention over token·x, EMA
+		 * toward the written target (slow, task-level memory). */
+		var scores = [], maxScore = -Infinity;
+		for (var t = 0; t < 4; t++) {
+			var dot = 0;
+			for (var d = 0; d < DIM; d++) dot += this.persistent[t * DIM + d] * x[d];
+			scores.push(dot / Math.sqrt(DIM));
+			if (scores[t] > maxScore) maxScore = scores[t];
+		}
+		var denom = 0;
+		for (var t2 = 0; t2 < 4; t2++) { scores[t2] = Math.exp(scores[t2] - maxScore); denom += scores[t2]; }
+		for (var t3 = 0; t3 < 4; t3++) {
+			var wgt = scores[t3] / Math.max(denom, 1e-12);
+			for (var d2 = 0; d2 < DIM; d2++) {
+				var pi = t3 * DIM + d2;
+				this.persistent[pi] += 0.02 * wgt * (target[d2] - this.persistent[pi]);
 			}
 		}
 		this.updates++;
 		return surprise;
+	};
+
+	/* ------------------------------------------------ Chimera layer */
+	/* Composed Chimera layer (Stanley, 2026-12-25: full Chimera+
+	 * TITANs in the plugin). Eight parallel branches over the
+	 * DIM=32 brain latent stream, gated-softmax mixed:
+	 *   LIV (liquid B/C/x-style projections + input-varying decay,
+	 *   applied first like KeimKern's per-layer LIV conv),
+	 *   State Matrix, Gated DeltaNet, ROSA (sign-suffix pattern
+	 *   codes), SuLoRA (routed subspace experts, trained online),
+	 *   TTT-E2E hidden state (test-time-training inner loop on
+	 *   fast-weight matrix), JEPA latent predictor (EMA target +
+	 *   SIGReg-lite), Titans (shared Brain TitansMemory; MAC/MAG/
+	 *   MAL modes).
+	 * No Seed AI weights and no GGUF: every projection is a
+	 * deterministic closed-form init (denseInit) offset by a hash
+	 * of the site knowledge pack / config, then trained in-browser
+	 * online (Brain.process) and from verified traces
+	 * (TeacherDistiller). The reason.js/ml.js mixer ports remain
+	 * the Rust-parity reference implementations (FD-checked,
+	 * library-only); this core layer is the production path and
+	 * runs on every answer via Brain.process. */
+
+	var CHIMERA_BRANCHES = ['liv', 'stateMatrix', 'gatedDelta', 'rosa',
+		'sulora', 'ttt', 'jepa', 'titans'];
+	function normalizeChimeraMode(mode) {
+		mode = String(mode || 'mal').toLowerCase();
+		return mode === 'mac' || mode === 'mag' || mode === 'mal' ? mode : 'mal';
+	}
+	function chimeraInit(rows, cols, salt, scale, offset) {
+		var w = new Float32Array(rows * cols);
+		/* denseInit RMS ~= 0.5*scale; x2.5 lands branch outputs at
+		 * brain-latent scale. Deterministic closed-form init only. */
+		for (var i = 0; i < w.length; i++) {
+			w[i] = denseInit(i + salt + (offset || 0), scale * 2.5);
+		}
+		return w;
+	}
+	function chimeraMatVec(w, rows, cols, x, bias) {
+		var out = new Float32Array(rows);
+		for (var r = 0; r < rows; r++) {
+			var s = bias ? bias[r] : 0;
+			for (var c = 0; c < cols; c++) s += w[r * cols + c] * x[c];
+			out[r] = s;
+		}
+		return out;
+	}
+	function chimeraTanh(v) {
+		var out = new Float32Array(v.length);
+		for (var i = 0; i < v.length; i++) out[i] = Math.tanh(v[i]);
+		return out;
+	}
+	function chimeraNorm(v) {
+		var s = 0;
+		for (var i = 0; i < v.length; i++) s += v[i] * v[i];
+		return Math.sqrt(s);
+	}
+	function chimeraClamp(a, limit) {
+		for (var i = 0; i < a.length; i++) {
+			if (!isFinite(a[i])) a[i] = 0;
+			else if (a[i] > limit) a[i] = limit;
+			else if (a[i] < -limit) a[i] = -limit;
+		}
+	}
+	function chimeraMse(a, b) {
+		var s = 0;
+		for (var i = 0; i < DIM; i++) s += (a[i] - b[i]) * (a[i] - b[i]);
+		return s / DIM;
+	}
+	/* Gradient step for a tanh readout: out=tanh(W·feat+bias). */
+	function chimeraTrainReadout(w, bias, feat, out, target, lr) {
+		var err = chimeraMse(out, target);
+		for (var r = 0; r < DIM; r++) {
+			var dpre = (out[r] - target[r]) * (1 - out[r] * out[r]) / DIM;
+			for (var c = 0; c < feat.length; c++) w[r * feat.length + c] -= lr * dpre * feat[c];
+			if (bias) bias[r] -= lr * dpre;
+		}
+		chimeraClamp(w, 4);
+		return err;
+	}
+
+	/* LIV: liquid input-varying recurrence. Drive = A·x + D·h + b
+	 * (input/state projections), decay rate softplus(B·x + C·h)
+	 * (input-varying time constants), CfC-style exponential decay
+	 * toward tanh(drive). Trainable in-browser (BPTT-1). */
+	function LivBranch(offset) {
+		this.inW = chimeraInit(DIM, DIM, 200001, 0.24, offset);
+		this.recW = chimeraInit(DIM, DIM, 300001, 0.16, offset);
+		this.tauInW = chimeraInit(DIM, DIM, 400001, 0.1, offset);
+		this.tauRecW = chimeraInit(DIM, DIM, 500001, 0.1, offset);
+		this.bias = new Float32Array(DIM);
+		this.tauBias = new Float32Array(DIM);
+		this.state = new Float32Array(DIM);
+		this.scalars = new Float32Array(4); // steps, lastErr, -, -
+		this._cache = null;
+	}
+	LivBranch.prototype.step = function (x, dt) {
+		dt = dt == null ? 1.0 : Math.max(0.001, Math.min(10, dt));
+		var driveIn = chimeraMatVec(this.inW, DIM, DIM, x, this.bias);
+		var driveRec = chimeraMatVec(this.recW, DIM, DIM, this.state, null);
+		var tauIn = chimeraMatVec(this.tauInW, DIM, DIM, x, this.tauBias);
+		var tauRec = chimeraMatVec(this.tauRecW, DIM, DIM, this.state, null);
+		var hPrev = Float32Array.from(this.state);
+		var decay = new Float32Array(DIM), cand = new Float32Array(DIM);
+		var tauDrive = new Float32Array(DIM);
+		for (var i = 0; i < DIM; i++) {
+			tauDrive[i] = tauIn[i] + tauRec[i];
+			var rate = Math.log1p(Math.exp(-Math.abs(tauDrive[i]))) +
+				Math.max(tauDrive[i], 0); // softplus
+			decay[i] = Math.exp(-dt * (0.05 + 0.5 * rate));
+			cand[i] = Math.tanh(driveIn[i] + driveRec[i]);
+			this.state[i] = decay[i] * hPrev[i] + (1 - decay[i]) * cand[i];
+		}
+		this._cache = { x: Float32Array.from(x), hPrev: hPrev, decay: decay,
+			cand: cand, tauDrive: tauDrive, dt: dt,
+			out: Float32Array.from(this.state) };
+		this.scalars[0]++;
+		return Float32Array.from(this.state);
+	};
+	LivBranch.prototype.train = function (x, target, lr) {
+		lr *= 4;
+		if (!this._cache) this.step(x);
+		var c = this._cache, err = chimeraMse(c.out, target);
+		for (var i = 0; i < DIM; i++) {
+			var dh = (c.out[i] - target[i]) / DIM;
+			var ddrive = dh * (1 - c.decay[i]) * (1 - c.cand[i] * c.cand[i]);
+			var ddecay = dh * (c.hPrev[i] - c.cand[i]);
+			var dtau = ddecay * (-c.dt * c.decay[i]) * 0.5 * sigmoid(c.tauDrive[i]);
+			for (var j = 0; j < DIM; j++) {
+				this.inW[i * DIM + j] -= lr * ddrive * c.x[j];
+				this.recW[i * DIM + j] -= lr * ddrive * c.hPrev[j];
+				this.tauInW[i * DIM + j] -= lr * dtau * c.x[j];
+				this.tauRecW[i * DIM + j] -= lr * dtau * c.hPrev[j];
+			}
+			this.bias[i] -= lr * ddrive;
+			this.tauBias[i] -= lr * dtau;
+		}
+		[this.inW, this.recW, this.tauInW, this.tauRecW].forEach(function (w) {
+			chimeraClamp(w, 4);
+		});
+		this.scalars[1] = err;
+		return err;
+	};
+	LivBranch.prototype.reset = function () { this.state.fill(0); this._cache = null; };
+	LivBranch.prototype.arrays = function () {
+		return [this.inW, this.recW, this.tauInW, this.tauRecW, this.bias,
+			this.tauBias, this.state, this.scalars];
+	};
+
+	/* State Matrix: S = rowRet∘colRet∘S + writeGate·v·kᵀ, read S·q,
+	 * tanh readout + skip (state_matrix.rs mechanism at DIM=32,
+	 * persistent state across answers). */
+	function StateMatrixBranch(offset) {
+		var s1 = 1.0 / Math.sqrt(DIM), s2 = 0.5 / Math.sqrt(DIM);
+		this.keyW = chimeraInit(DIM, DIM, 600001, s1, offset);
+		this.valueW = chimeraInit(DIM, DIM, 700001, s1, offset);
+		this.queryW = chimeraInit(DIM, DIM, 800001, s1, offset);
+		this.rowW = chimeraInit(DIM, DIM, 900001, s2, offset);
+		this.colW = chimeraInit(DIM, DIM, 1000001, s2, offset);
+		this.writeW = chimeraInit(1, DIM, 1100001, s2, offset);
+		this.readoutW = chimeraInit(DIM, DIM, 1200001, s1, offset);
+		this.skipW = chimeraInit(DIM, DIM, 1300001, s2, offset);
+		this.rowBias = new Float32Array(DIM).fill(1.5);
+		this.colBias = new Float32Array(DIM).fill(1.5);
+		this.readoutBias = new Float32Array(DIM);
+		this.initialState = chimeraInit(DIM, DIM, 1400001, 0.04, offset);
+		this.state = Float32Array.from(this.initialState);
+		this.scalars = new Float32Array(4); this.scalars[2] = -1.0; // writeBias
+		this._cache = null;
+	}
+	StateMatrixBranch.prototype.step = function (x) {
+		var k = chimeraTanh(chimeraMatVec(this.keyW, DIM, DIM, x, null));
+		var v = chimeraTanh(chimeraMatVec(this.valueW, DIM, DIM, x, null));
+		var q = chimeraTanh(chimeraMatVec(this.queryW, DIM, DIM, x, null));
+		var rowRaw = chimeraMatVec(this.rowW, DIM, DIM, x, this.rowBias);
+		var colRaw = chimeraMatVec(this.colW, DIM, DIM, x, this.colBias);
+		var writeLogit = this.scalars[2];
+		for (var i = 0; i < DIM; i++) writeLogit += this.writeW[i] * x[i];
+		var writeGate = sigmoid(writeLogit);
+		var next = new Float32Array(DIM * DIM);
+		for (var r = 0; r < DIM; r++) {
+			var rowRet = sigmoid(rowRaw[r]);
+			for (var c = 0; c < DIM; c++) {
+				next[r * DIM + c] = rowRet * sigmoid(colRaw[c]) *
+					this.state[r * DIM + c] + writeGate * v[r] * k[c];
+			}
+		}
+		this.state = next;
+		var read = chimeraMatVec(this.state, DIM, DIM, q, null);
+		var pre = chimeraMatVec(this.readoutW, DIM, DIM, read, this.readoutBias);
+		var skip = chimeraMatVec(this.skipW, DIM, DIM, x, null);
+		var out = new Float32Array(DIM);
+		for (var o = 0; o < DIM; o++) out[o] = Math.tanh(pre[o] + skip[o]);
+		this._cache = { x: Float32Array.from(x), read: read, out: out };
+		this.scalars[0]++;
+		return out;
+	};
+	StateMatrixBranch.prototype.train = function (x, target, lr) {
+		if (!this._cache) this.step(x);
+		var c = this._cache;
+		var err = chimeraTrainReadout(this.readoutW, this.readoutBias,
+			c.read, c.out, target, lr);
+		/* Skip path gradient (same dpre, feature = x). */
+		for (var r = 0; r < DIM; r++) {
+			var dpre = (c.out[r] - target[r]) * (1 - c.out[r] * c.out[r]) / DIM;
+			for (var j = 0; j < DIM; j++) this.skipW[r * DIM + j] -= lr * dpre * c.x[j];
+		}
+		chimeraClamp(this.skipW, 4);
+		this.scalars[1] = err;
+		return err;
+	};
+	StateMatrixBranch.prototype.reset = function () {
+		this.state.set(this.initialState); this._cache = null;
+	};
+	StateMatrixBranch.prototype.arrays = function () {
+		return [this.keyW, this.valueW, this.queryW, this.rowW, this.colW,
+			this.writeW, this.readoutW, this.skipW, this.rowBias, this.colBias,
+			this.readoutBias, this.initialState, this.state, this.scalars];
+	};
+
+	/* Gated DeltaNet: S' = α·S·(I − β·k·kᵀ) + β·v·kᵀ, out =
+	 * tanh(readout·S'·q); α/β input-dependent gates. */
+	function GatedDeltaBranch(offset) {
+		var s1 = 1.0 / Math.sqrt(DIM);
+		this.queryW = chimeraInit(DIM, DIM, 1500001, s1, offset);
+		this.keyW = chimeraInit(DIM, DIM, 1600001, s1, offset);
+		this.valueW = chimeraInit(DIM, DIM, 1700001, s1, offset);
+		this.gateW = chimeraInit(2, DIM, 1800001, 0.1, offset);
+		this.gateBias = Float32Array.from([1.5, -0.5]);
+		this.readoutW = chimeraInit(DIM, DIM, 1900001, 0.04, offset);
+		for (var i = 0; i < DIM; i++) this.readoutW[i * DIM + i] += 0.7;
+		this.readoutBias = new Float32Array(DIM);
+		this.state = new Float32Array(DIM * DIM);
+		this.scalars = new Float32Array(4);
+		this._cache = null;
+	}
+	GatedDeltaBranch.prototype.step = function (x) {
+		function unit(v) {
+			var n = Math.max(chimeraNorm(v), 1e-6), out = new Float32Array(DIM);
+			for (var i = 0; i < DIM; i++) out[i] = v[i] / n;
+			return out;
+		}
+		var q = unit(chimeraMatVec(this.queryW, DIM, DIM, x, null));
+		var k = unit(chimeraMatVec(this.keyW, DIM, DIM, x, null));
+		var v = chimeraTanh(chimeraMatVec(this.valueW, DIM, DIM, x, null));
+		var gates = chimeraMatVec(this.gateW, 2, DIM, x, this.gateBias);
+		var alpha = 0.8 + 0.2 * sigmoid(gates[0]);
+		var beta = 0.5 * sigmoid(gates[1]);
+		var next = new Float32Array(DIM * DIM);
+		for (var r = 0; r < DIM; r++) {
+			var proj = 0;
+			for (var c = 0; c < DIM; c++) proj += this.state[r * DIM + c] * k[c];
+			for (var d = 0; d < DIM; d++) {
+				next[r * DIM + d] = alpha * (this.state[r * DIM + d] -
+					beta * proj * k[d]) + beta * v[r] * k[d];
+			}
+		}
+		this.state = next;
+		var raw = chimeraMatVec(this.state, DIM, DIM, q, null);
+		var out = chimeraTanh(chimeraMatVec(this.readoutW, DIM, DIM, raw,
+			this.readoutBias));
+		this._cache = { x: Float32Array.from(x), raw: raw, out: out,
+			alpha: alpha, beta: beta };
+		this.scalars[0]++;
+		return out;
+	};
+	GatedDeltaBranch.prototype.train = function (x, target, lr) {
+		if (!this._cache) this.step(x);
+		var err = chimeraTrainReadout(this.readoutW, this.readoutBias,
+			this._cache.raw, this._cache.out, target, lr);
+		this.scalars[1] = err;
+		return err;
+	};
+	GatedDeltaBranch.prototype.reset = function () {
+		this.state.fill(0); this._cache = null;
+	};
+	GatedDeltaBranch.prototype.arrays = function () {
+		return [this.queryW, this.keyW, this.valueW, this.gateW, this.gateBias,
+			this.readoutW, this.readoutBias, this.state, this.scalars];
+	};
+
+	/* ROSA: 16 channels × 4-bit sign-suffix pattern → learned code
+	 * vectors (KeimKern core ROSA design), plus next-bit counts.
+	 * Step predicts from the suffix BEFORE seeing x, then absorbs
+	 * x's sign bits — a discrete pattern memory over the stream. */
+	function RosaBranch(offset) {
+		this.channels = 16; this.patterns = 16;
+		this.codes = chimeraInit(16 * 16, DIM, 2000001, 0.08, offset);
+		this.counts = new Float32Array(16 * 16 * 2);
+		this.history = new Float32Array(16 * 4);
+		this.prevPatterns = new Float32Array(16).fill(-1);
+		this.scalars = new Float32Array(4);
+		this._cache = null;
+	}
+	RosaBranch.prototype.patternOf = function (channel) {
+		var p = 0;
+		for (var b = 0; b < 4; b++) p = p * 2 + (this.history[channel * 4 + b] ? 1 : 0);
+		return p;
+	};
+	RosaBranch.prototype.step = function (x) {
+		var out = new Float32Array(DIM);
+		var used = new Float32Array(16);
+		for (var c = 0; c < 16; c++) {
+			var p = this.patternOf(c);
+			used[c] = p;
+			var base = (c * 16 + p) * DIM;
+			for (var i = 0; i < DIM; i++) out[i] += this.codes[base + i] / 4;
+		}
+		for (var c2 = 0; c2 < 16; c2++) {
+			var bit = (x[c2] + x[c2 + 16]) >= 0 ? 1 : 0;
+			this.counts[(c2 * 16 + used[c2]) * 2 + bit]++;
+			for (var b = 0; b < 3; b++) {
+				this.history[c2 * 4 + b] = this.history[c2 * 4 + b + 1];
+			}
+			this.history[c2 * 4 + 3] = bit;
+		}
+		this.prevPatterns.set(used);
+		this._cache = { out: out, patterns: used };
+		this.scalars[0]++;
+		return out;
+	};
+	RosaBranch.prototype.nextBitProb = function (channel) {
+		var p = this.patternOf(channel);
+		var n0 = this.counts[(channel * 16 + p) * 2];
+		var n1 = this.counts[(channel * 16 + p) * 2 + 1];
+		return (n1 + 1) / (n0 + n1 + 2);
+	};
+	RosaBranch.prototype.train = function (x, target, lr) {
+		if (!this._cache) this.step(x);
+		var c = this._cache, err = chimeraMse(c.out, target);
+		for (var ch = 0; ch < 16; ch++) {
+			var base = (ch * 16 + c.patterns[ch]) * DIM;
+			for (var i = 0; i < DIM; i++) {
+				this.codes[base + i] += lr * (target[i] - c.out[i]) / 16;
+			}
+		}
+		chimeraClamp(this.codes, 4);
+		this.scalars[1] = err;
+		return err;
+	};
+	RosaBranch.prototype.reset = function () {
+		this.history.fill(0); this.prevPatterns.fill(-1); this._cache = null;
+	};
+	RosaBranch.prototype.arrays = function () {
+		return [this.codes, this.counts, this.history, this.prevPatterns,
+			this.scalars];
+	};
+
+	/* SuLoRA: routed subspace experts. delta = Σ_r α·prob_e·
+	 * (basis_r·x)·subspace_e over top-rank routed experts.
+	 * Subspaces zero-init (identity) and trained online / from
+	 * verified traces — gradient wrt subspaces, router, basis. */
+	function SuLoraBranch(offset) {
+		this.rank = 4; this.expertCount = 8; this.alpha = 16;
+		this.basis = chimeraInit(this.rank, DIM, 2100001, 0.5, offset);
+		this.router = chimeraInit(this.expertCount, DIM, 2200001, 0.1, offset);
+		this.subspaces = new Float32Array(this.expertCount * DIM);
+		this.scalars = new Float32Array(4);
+		this._cache = null;
+	}
+	SuLoraBranch.prototype.forward = function (x) {
+		var logits = chimeraMatVec(this.router, this.expertCount, DIM, x, null);
+		var max = Math.max.apply(null, Array.from(logits));
+		var exps = Array.from(logits).map(function (l) { return Math.exp(l - max); });
+		var denom = Math.max(exps.reduce(function (a, b) { return a + b; }, 0), 1e-12);
+		var probs = exps.map(function (v) { return v / denom; });
+		var selected = probs.map(function (p, idx) { return [p, idx]; })
+			.sort(function (a, b) { return b[0] - a[0] || a[1] - b[1]; })
+			.slice(0, this.rank).map(function (pair) { return pair[1]; });
+		var proj = [];
+		for (var r = 0; r < this.rank; r++) {
+			var s = 0;
+			for (var i = 0; i < DIM; i++) s += this.basis[r * DIM + i] * x[i];
+			proj.push(s);
+		}
+		var delta = new Float32Array(DIM);
+		for (var r2 = 0; r2 < this.rank; r2++) {
+			var e = selected[r2], coef = this.alpha * probs[e] * proj[r2];
+			for (var o = 0; o < DIM; o++) delta[o] += coef * this.subspaces[e * DIM + o];
+		}
+		this._cache = { x: Float32Array.from(x), probs: probs,
+			selected: selected, proj: proj, delta: delta };
+		return delta;
+	};
+	SuLoraBranch.prototype.step = function (x) {
+		var delta = this.forward(x);
+		this.scalars[0]++;
+		return delta;
+	};
+	/** Train toward a desired residual delta. Returns MSE. */
+	SuLoraBranch.prototype.train = function (x, targetDelta, lr) {
+		var delta = this.forward(x), c = this._cache;
+		var err = chimeraMse(delta, targetDelta);
+		var grad = new Float32Array(DIM); // dL/ddelta, L = MSE
+		for (var i = 0; i < DIM; i++) grad[i] = 2 * (delta[i] - targetDelta[i]) / DIM;
+		var expertGrad = new Array(this.expertCount).fill(0);
+		for (var r = 0; r < this.rank; r++) {
+			var e = c.selected[r];
+			var coef = this.alpha * c.probs[e] * c.proj[r];
+			var dotSub = 0;
+			for (var o = 0; o < DIM; o++) {
+				dotSub += grad[o] * this.subspaces[e * DIM + o];
+				this.subspaces[e * DIM + o] -= lr * coef * grad[o];
+			}
+			expertGrad[e] += this.alpha * c.proj[r] * dotSub;
+			var dproj = this.alpha * c.probs[e] * dotSub;
+			for (var j = 0; j < DIM; j++) this.basis[r * DIM + j] -= lr * dproj * c.x[j];
+		}
+		var meanGrad = 0;
+		for (var e2 = 0; e2 < this.expertCount; e2++) {
+			meanGrad += c.probs[e2] * expertGrad[e2];
+		}
+		for (var e3 = 0; e3 < this.expertCount; e3++) {
+			var dlogit = c.probs[e3] * (expertGrad[e3] - meanGrad);
+			for (var j2 = 0; j2 < DIM; j2++) {
+				this.router[e3 * DIM + j2] -= lr * dlogit * c.x[j2];
+			}
+		}
+		chimeraClamp(this.subspaces, 4);
+		chimeraClamp(this.basis, 4);
+		chimeraClamp(this.router, 4);
+		this.scalars[1] = err;
+		return err;
+	};
+	SuLoraBranch.prototype.subspaceNorm = function () {
+		return chimeraNorm(this.subspaces);
+	};
+	SuLoraBranch.prototype.reset = function () { this._cache = null; };
+	SuLoraBranch.prototype.arrays = function () {
+		return [this.basis, this.router, this.subspaces, this.scalars];
+	};
+
+	/* TTT-E2E hidden state: fast-weight matrix W trained at test
+	 * time by an inner loop on (k=norm(Kx), v=Vx) support pairs —
+	 * prediction-error rank-one updates eta·(v−Wk)·kᵀ/(k·k+eps),
+	 * forgetting toward the slow init W0. Query reads W·norm(Qx).
+	 * This replaces the opaque tttBlob with computed state. */
+	function TttBranch(offset) {
+		var s1 = 1.0 / Math.sqrt(DIM);
+		this.projK = chimeraInit(DIM, DIM, 2300001, s1, offset);
+		this.projQ = chimeraInit(DIM, DIM, 2400001, s1, offset);
+		this.projV = chimeraInit(DIM, DIM, 2500001, s1, offset);
+		this.w0 = chimeraInit(DIM, DIM, 2600001, 0.1, offset);
+		this.w = Float32Array.from(this.w0);
+		this.scalars = new Float32Array(4);
+		this.scalars[2] = 0.35; // inner-loop eta (learnable, adapted)
+		this._cache = null;
+	}
+	TttBranch.prototype._kvq = function (x) {
+		function normed(v) {
+			var n = Math.max(chimeraNorm(v), 1e-6), out = new Float32Array(DIM);
+			for (var i = 0; i < DIM; i++) out[i] = v[i] / n;
+			return out;
+		}
+		return {
+			k: normed(chimeraMatVec(this.projK, DIM, DIM, x, null)),
+			q: normed(chimeraMatVec(this.projQ, DIM, DIM, x, null)),
+			v: chimeraTanh(chimeraMatVec(this.projV, DIM, DIM, x, null)),
+		};
+	};
+	/** Prediction MSE for x under current fast weights (no update). */
+	TttBranch.prototype.predictionError = function (x) {
+		var kvq = this._kvq(x);
+		return chimeraMse(chimeraMatVec(this.w, DIM, DIM, kvq.k, null), kvq.v);
+	};
+	TttBranch.prototype.step = function (x) {
+		var kvq = this._kvq(x);
+		var eta = this.scalars[2];
+		var errBefore = chimeraMse(
+			chimeraMatVec(this.w, DIM, DIM, kvq.k, null), kvq.v);
+		for (var inner = 0; inner < 3; inner++) {
+			var pred = chimeraMatVec(this.w, DIM, DIM, kvq.k, null);
+			var denom = 0.1;
+			for (var d = 0; d < DIM; d++) denom += kvq.k[d] * kvq.k[d];
+			var stepEta = eta / (1 + inner);
+			for (var r = 0; r < DIM; r++) {
+				var e = kvq.v[r] - pred[r];
+				for (var c = 0; c < DIM; c++) {
+					this.w[r * DIM + c] += stepEta * e * kvq.k[c] / denom;
+				}
+			}
+		}
+		/* Forgetting: relax fast weights toward slow init. */
+		for (var i = 0; i < this.w.length; i++) {
+			this.w[i] = 0.999 * this.w[i] + 0.001 * this.w0[i];
+		}
+		chimeraClamp(this.w, 4);
+		var out = chimeraTanh(chimeraMatVec(this.w, DIM, DIM, kvq.q, null));
+		this._cache = { x: Float32Array.from(x), kvq: kvq, out: out,
+			errBefore: errBefore };
+		this.scalars[0]++;
+		this.scalars[1] = errBefore;
+		this.scalars[3]++; // ttt updates
+		return out;
+	};
+	/** Outer-loop gradient for Q/V projections (norm Jacobian
+	 * approximated as identity — documented JS-scale choice). */
+	TttBranch.prototype.train = function (x, target, lr) {
+		if (!this._cache) this.step(x);
+		var c = this._cache, err = chimeraMse(c.out, target);
+		var dpre = new Float32Array(DIM);
+		for (var i = 0; i < DIM; i++) {
+			dpre[i] = (c.out[i] - target[i]) * (1 - c.out[i] * c.out[i]) / DIM;
+		}
+		for (var r = 0; r < DIM; r++) {
+			var dq = 0;
+			for (var cIdx = 0; cIdx < DIM; cIdx++) dq += this.w[cIdx * DIM + r] * dpre[cIdx];
+			for (var j = 0; j < DIM; j++) {
+				this.projQ[r * DIM + j] -= lr * dq * c.x[j];
+				this.projV[r * DIM + j] -= lr * dpre[r] * c.x[j];
+			}
+		}
+		/* Adapt inner eta by surprise: larger error, larger steps,
+		 * bounded — meta-learned scalar, not a fixed constant. */
+		this.scalars[2] = Math.max(0.05, Math.min(0.9,
+			this.scalars[2] * (err > 0.01 ? 1.01 : 0.999)));
+		chimeraClamp(this.projQ, 4);
+		chimeraClamp(this.projV, 4);
+		return err;
+	};
+	TttBranch.prototype.reset = function () {
+		this.w.set(this.w0); this._cache = null;
+	};
+	TttBranch.prototype.arrays = function () {
+		return [this.projK, this.projQ, this.projV, this.w0, this.w, this.scalars];
+	};
+
+	/* JEPA latent predictor (first-class Chimera branch, Stanley
+	 * 2026-12-25 "Keep JEPA in Chimera too"): context encoder
+	 * ctx=tanh(Wc·prev), predictor pred=tanh(Wp·ctx), target
+	 * encoder Wt = EMA(Wc) with stop-gradient target tanh(Wt·x),
+	 * energy = MSE(pred, target), SIGReg-style anti-collapse
+	 * regularizer (mean drift + variance-collapse penalty with
+	 * gradient) at JS scale. Trainable online, unseeded. */
+	function JepaBranch(offset) {
+		this.contextW = chimeraInit(DIM, DIM, 2700001, 0.2, offset);
+		this.predW = chimeraInit(DIM, DIM, 2750001, 0.2, offset);
+		this.targetW = Float32Array.from(this.contextW); // EMA of contextW
+		this.prev = new Float32Array(DIM);
+		/* steps, energyEma, hasPrev, sigreg, predVariance, |predMean| */
+		this.scalars = new Float32Array(8);
+		this._cache = null;
+	}
+	JepaBranch.prototype.encode = function (x) {
+		return chimeraTanh(chimeraMatVec(this.contextW, DIM, DIM, x, null));
+	};
+	JepaBranch.prototype.predictFrom = function (ctx) {
+		return chimeraTanh(chimeraMatVec(this.predW, DIM, DIM, ctx, null));
+	};
+	JepaBranch.prototype.latentStats = function () {
+		return {
+			steps: this.scalars[0], energyEma: this.scalars[1],
+			sigreg: this.scalars[3], predVariance: this.scalars[4],
+			predMeanAbs: this.scalars[5],
+		};
+	};
+	JepaBranch.prototype._trainStep = function (feat, ctx, pred, targetVec, lr) {
+		/* SIGReg-lite statistics on the prediction latent. */
+		var mean = 0, i;
+		for (i = 0; i < DIM; i++) mean += pred[i] / DIM;
+		var variance = 0;
+		for (i = 0; i < DIM; i++) {
+			variance += (pred[i] - mean) * (pred[i] - mean) / DIM;
+		}
+		var sigreg = mean * mean + (variance - 0.25) * (variance - 0.25);
+		this.scalars[3] = sigreg;
+		this.scalars[4] = variance;
+		this.scalars[5] = Math.abs(mean);
+		var dctx = new Float32Array(DIM);
+		for (var r = 0; r < DIM; r++) {
+			var dpre = (pred[r] - targetVec[r]) * (1 - pred[r] * pred[r]) / DIM +
+				0.01 * (2 * mean / DIM + 4 * (variance - 0.25) *
+					(pred[r] - mean) / DIM) * (1 - pred[r] * pred[r]);
+			for (var c = 0; c < DIM; c++) {
+				dctx[c] += this.predW[r * DIM + c] * dpre;
+				this.predW[r * DIM + c] -= lr * dpre * ctx[c];
+			}
+		}
+		for (var r2 = 0; r2 < DIM; r2++) {
+			var dctxPre = dctx[r2] * (1 - ctx[r2] * ctx[r2]);
+			for (var c2 = 0; c2 < DIM; c2++) {
+				this.contextW[r2 * DIM + c2] -= lr * dctxPre * feat[c2];
+			}
+		}
+		chimeraClamp(this.predW, 4);
+		chimeraClamp(this.contextW, 4);
+		/* EMA target encoder (stop-gradient by construction). */
+		for (var t = 0; t < this.targetW.length; t++) {
+			this.targetW[t] = 0.99 * this.targetW[t] + 0.01 * this.contextW[t];
+		}
+		return sigreg;
+	};
+	JepaBranch.prototype.step = function (x) {
+		var out, energy = 0;
+		if (this.scalars[2] > 0) {
+			var ctx = this.encode(this.prev);
+			var pred = this.predictFrom(ctx);
+			var targetVec = chimeraTanh(
+				chimeraMatVec(this.targetW, DIM, DIM, x, null));
+			energy = chimeraMse(pred, targetVec);
+			this._trainStep(this.prev, ctx, pred, targetVec, 2.0);
+			out = pred;
+			this.scalars[1] = this.scalars[0] <= 1 ? energy
+				: 0.95 * this.scalars[1] + 0.05 * energy;
+		} else {
+			out = this.predictFrom(this.encode(x));
+		}
+		this._cache = { x: Float32Array.from(x), out: out, energy: energy };
+		this.prev.set(x);
+		this.scalars[2] = 1;
+		this.scalars[0]++;
+		return out;
+	};
+	JepaBranch.prototype.train = function (x, target, lr) {
+		if (!this._cache) this.step(x);
+		var c = this._cache, err = chimeraMse(c.out, target);
+		var feat = this.scalars[0] > 1 ? this.prev : c.x;
+		var ctx = this.encode(feat);
+		this._trainStep(feat, ctx, c.out, target, lr * 4);
+		return err;
+	};
+	JepaBranch.prototype.reset = function () {
+		this.prev.fill(0); this.scalars[2] = 0; this._cache = null;
+	};
+	JepaBranch.prototype.arrays = function () {
+		return [this.contextW, this.predW, this.targetW, this.prev, this.scalars];
+	};
+
+	/** Composed Chimera layer: gated parallel branch mix.
+	 * options: { titans (shared TitansMemory), mode mac|mag|mal,
+	 * seedOffset (knowledge/config-derived init offset) } */
+	function ChimeraLayer(options) {
+		options = options || {};
+		this.titans = options.titans || new TitansMemory();
+		this.mode = normalizeChimeraMode(options.mode);
+		/* JEPA is a first-class Chimera branch (Stanley 2026-12-25);
+		 * Plugins setting can disable it, default on. */
+		this.jepaEnabled = options.jepaEnabled !== false;
+		var offset = (options.seedOffset || 0) % 100000;
+		this.branches = {
+			liv: new LivBranch(offset),
+			stateMatrix: new StateMatrixBranch(offset),
+			gatedDelta: new GatedDeltaBranch(offset),
+			rosa: new RosaBranch(offset),
+			sulora: new SuLoraBranch(offset),
+			ttt: new TttBranch(offset),
+			jepa: new JepaBranch(offset),
+		};
+		/* Per-branch output gains: branch mechanisms have different
+		 * natural output scales (Titans read is Rust-parity small,
+		 * SuLoRA delta is residual-scale); gains equalize them at
+		 * latent scale. Train targets are gain-compensated. */
+		this.branchGains = { liv: 4, stateMatrix: 2, gatedDelta: 12,
+			rosa: 8, sulora: 1, ttt: 3, jepa: 2, titans: 6 };
+		this.gateW = chimeraInit(CHIMERA_BRANCHES.length, DIM, 2800001, 0.1, offset);
+		this.gateBias = new Float32Array(CHIMERA_BRANCHES.length);
+		this.scalars = new Float32Array(8); // calls, trainCalls, lastErr, modeCode,
+		// titansUpdates, titansSkipped, titansSurpriseEma, titansLastSurprise
+		this.scalars[3] = this.mode === 'mac' ? 1 : this.mode === 'mag' ? 2 : 0;
+		this.lastWeights = null;
+		this.lastBranchOutputs = null;
+		this.lastOutput = null;
+		this._lastStream = null;
+		this._lastInput = null;
+	}
+	ChimeraLayer.prototype.setMode = function (mode) {
+		this.mode = normalizeChimeraMode(mode);
+		this.scalars[3] = this.mode === 'mac' ? 1 : this.mode === 'mag' ? 2 : 0;
+		return this.mode;
+	};
+	ChimeraLayer.prototype.step = function (x) {
+		/* Security guard: bounded finite input, whatever the caller. */
+		var input = new Float32Array(DIM);
+		for (var i = 0; i < DIM; i++) {
+			var v = x && isFinite(x[i]) ? x[i] : 0;
+			input[i] = Math.max(-4, Math.min(4, v));
+		}
+		var titansRead0 = this.titans.read(input);
+		var persistentMean = this.titans.persistentMean();
+		var context = input;
+		if (this.mode === 'mac') {
+			/* Memory-as-context: retrieved memory + persistent
+			 * tokens join the stream every branch sees. */
+			context = new Float32Array(DIM);
+			for (var m = 0; m < DIM; m++) {
+				context[m] = Math.tanh(input[m] + 0.5 * titansRead0[m] +
+					0.25 * persistentMean[m]);
+			}
+		}
+		var livOut = this.branches.liv.step(context);
+		var stream = new Float32Array(DIM);
+		for (var s = 0; s < DIM; s++) {
+			stream[s] = Math.tanh(context[s] + 0.5 * livOut[s]);
+		}
+		var outputs = {
+			liv: livOut,
+			stateMatrix: this.branches.stateMatrix.step(stream),
+			gatedDelta: this.branches.gatedDelta.step(stream),
+			rosa: this.branches.rosa.step(stream),
+			sulora: this.branches.sulora.step(stream),
+			ttt: this.branches.ttt.step(stream),
+			jepa: this.jepaEnabled ? this.branches.jepa.step(stream)
+				: new Float32Array(DIM),
+			titans: this.titans.read(stream),
+		};
+		var logits = chimeraMatVec(this.gateW, CHIMERA_BRANCHES.length, DIM,
+			stream, this.gateBias);
+		var maxLogit = Math.max.apply(null, Array.from(logits));
+		var exps = Array.from(logits).map(function (l) { return Math.exp(l - maxLogit); });
+		if (!this.jepaEnabled) {
+			exps[CHIMERA_BRANCHES.indexOf('jepa')] = 0;
+		}
+		var denom = Math.max(exps.reduce(function (a, b) { return a + b; }, 0), 1e-12);
+		var weights = {}, mix = new Float32Array(DIM), branchNorms = {};
+		for (var b = 0; b < CHIMERA_BRANCHES.length; b++) {
+			var name = CHIMERA_BRANCHES[b];
+			weights[name] = exps[b] / denom;
+			var gain = this.branchGains[name];
+			var gained = new Float32Array(DIM);
+			for (var o = 0; o < DIM; o++) {
+				gained[o] = gain * outputs[name][o];
+				mix[o] += weights[name] * gained[o];
+			}
+			outputs[name] = gained;
+			branchNorms[name] = chimeraNorm(gained);
+		}
+		var output = new Float32Array(DIM);
+		if (this.mode === 'mag') {
+			/* Memory-as-gate: Titans read + persistent tokens gate
+			 * the mixed stream elementwise. */
+			for (var g = 0; g < DIM; g++) {
+				output[g] = Math.tanh(mix[g] + 0.25 * stream[g]) *
+					(0.25 + 1.5 * sigmoid(titansRead0[g] + persistentMean[g]));
+			}
+		} else {
+			/* MAL (memory-as-layer) and MAC: Titans is a branch in
+			 * the mix; residual stream keeps the layer grounded. */
+			for (var o2 = 0; o2 < DIM; o2++) {
+				output[o2] = Math.tanh(mix[o2] + 0.25 * stream[o2]);
+			}
+		}
+		this.scalars[0]++;
+		this.lastWeights = weights;
+		this.lastBranchOutputs = outputs;
+		this.lastOutput = output;
+		this._lastStream = stream;
+		this._lastInput = input;
+		return {
+			output: output, weights: weights, branchOutputs: outputs,
+			branchNorms: branchNorms, mode: this.mode,
+			calls: this.scalars[0],
+			titansRead: titansRead0,
+			jepaEnergy: this.branches.jepa.scalars[1],
+			tttError: this.branches.ttt.scalars[1],
+		};
+	};
+	/** Online training toward a target latent (Brain.process calls
+	 * this with the DEQ latent; TeacherDistiller via trainVerified
+	 * with verified response bundles). Titans write is the
+	 * surprise-gated associative memory update. Returns surprise. */
+	ChimeraLayer.prototype.train = function (x, target, options) {
+		options = options || {};
+		var lr = options.lr == null ? 0.05 : options.lr;
+		var gate = options.gate == null ? 0 : options.gate;
+		if (!this._lastStream) this.step(x);
+		var stream = this._lastStream;
+		var errors = {};
+		var self = this;
+		function scaled(name) {
+			var out = new Float32Array(DIM), gain = self.branchGains[name];
+			for (var i = 0; i < DIM; i++) out[i] = target[i] / gain;
+			return out;
+		}
+		errors.liv = this.branches.liv.train(stream, scaled('liv'), lr);
+		errors.stateMatrix = this.branches.stateMatrix.train(
+			stream, scaled('stateMatrix'), lr);
+		errors.gatedDelta = this.branches.gatedDelta.train(
+			stream, scaled('gatedDelta'), lr);
+		errors.rosa = this.branches.rosa.train(stream, scaled('rosa'), lr);
+		var residual = new Float32Array(DIM);
+		for (var i = 0; i < DIM; i++) residual[i] = target[i] - stream[i];
+		errors.sulora = this.branches.sulora.train(stream, residual, lr * 4);
+		errors.ttt = this.branches.ttt.train(stream, scaled('ttt'), lr);
+		errors.jepa = this.jepaEnabled
+			? this.branches.jepa.train(stream, scaled('jepa'), lr) : 0;
+		var surprise = this.titans.write(x, target, gate);
+		/* Gate (mix) gradient: softmax Jacobian through branch mix. */
+		if (this.lastWeights && this.lastBranchOutputs && this.lastOutput) {
+			var dMix = new Float32Array(DIM);
+			for (var d = 0; d < DIM; d++) {
+				dMix[d] = (this.lastOutput[d] - target[d]) *
+					(1 - this.lastOutput[d] * this.lastOutput[d]) / DIM;
+			}
+			var dots = CHIMERA_BRANCHES.map(function (name) {
+				var s = 0, out = this.lastBranchOutputs[name];
+				for (var j = 0; j < DIM; j++) s += dMix[j] * out[j];
+				return s;
+			}.bind(this));
+			var meanDot = 0;
+			for (var b = 0; b < CHIMERA_BRANCHES.length; b++) {
+				meanDot += this.lastWeights[CHIMERA_BRANCHES[b]] * dots[b];
+			}
+			for (var b2 = 0; b2 < CHIMERA_BRANCHES.length; b2++) {
+				var dlogit = this.lastWeights[CHIMERA_BRANCHES[b2]] *
+					(dots[b2] - meanDot);
+				for (var j2 = 0; j2 < DIM; j2++) {
+					this.gateW[b2 * DIM + j2] -= lr * dlogit * stream[j2];
+				}
+				this.gateBias[b2] -= lr * dlogit;
+			}
+			chimeraClamp(this.gateW, 4);
+		}
+		this.scalars[1]++;
+		this.scalars[2] = chimeraMse(this.lastOutput || stream, target);
+		this.lastTrainErrors = errors;
+		return surprise;
+	};
+	/** Verified-trace training (TeacherDistiller): stronger step,
+	 * SuLoRA residual emphasized so subspaces leave identity. */
+	ChimeraLayer.prototype.trainVerified = function (x, y) {
+		this.step(x);
+		var surprise = this.train(x, y, { lr: 0.3, gate: 0 });
+		var residual = new Float32Array(DIM);
+		for (var i = 0; i < DIM; i++) residual[i] = y[i] - x[i];
+		for (var pass = 0; pass < 3; pass++) {
+			this.branches.sulora.train(x, residual, 0.5);
+		}
+		return surprise;
+	};
+	ChimeraLayer.prototype.resetState = function () {
+		var self = this;
+		Object.keys(this.branches).forEach(function (name) {
+			self.branches[name].reset();
+		});
+		this._lastStream = null;
+	};
+	ChimeraLayer.prototype._arrays = function () {
+		var list = [this.gateW, this.gateBias, this.scalars,
+			this.titans.w1, this.titans.w2, this.titans.b1, this.titans.b2,
+			this.titans.persistent, this.titans.momentum, this.titans.momentumB];
+		var self = this;
+		['liv', 'stateMatrix', 'gatedDelta', 'rosa', 'sulora', 'ttt', 'jepa']
+			.forEach(function (name) {
+				list = list.concat(self.branches[name].arrays());
+			});
+		return list;
+	};
+	/** Flat f32 pack for KEIMBRN1 tail persistence (versioned).
+	 * Layout: [version=2, modeCode, ..._arrays() in fixed order]
+	 * (v1 packs from earlier 2026-12-25 builds still load: JEPA
+	 * context encoder seeded from its target encoder).
+	 * On-device only (IndexedDB/localStorage via BrainStore). */
+	ChimeraLayer.prototype.serializePack = function () {
+		this.scalars[4] = this.titans.updates;
+		this.scalars[5] = this.titans.skipped;
+		this.scalars[6] = this.titans.surpriseEma;
+		this.scalars[7] = this.titans.lastSurprise;
+		var arrays = this._arrays();
+		var total = 2;
+		arrays.forEach(function (a) { total += a.length; });
+		var pack = new Float32Array(total);
+		pack[0] = 2;
+		pack[1] = this.scalars[3];
+		var at = 2;
+		arrays.forEach(function (a) { pack.set(a, at); at += a.length; });
+		return pack;
+	};
+	ChimeraLayer.prototype.loadPack = function (pack) {
+		pack = pack instanceof Float32Array ? pack : Float32Array.from(pack || []);
+		for (var i = 0; i < pack.length; i++) {
+			if (!isFinite(pack[i])) throw new Error('non-finite value in chimera pack');
+		}
+		if (pack[0] === 1) {
+			/* v1: JEPA had no context encoder, scalars were 4 wide. */
+			var jepa = this.branches.jepa;
+			var v1Arrays = this._arrays().slice();
+			var jepaAt = v1Arrays.indexOf(jepa.contextW);
+			v1Arrays.splice(jepaAt, 1);
+			var oldScalars = new Float32Array(4);
+			v1Arrays[v1Arrays.indexOf(jepa.scalars)] = oldScalars;
+			var total1 = 2;
+			v1Arrays.forEach(function (a) { total1 += a.length; });
+			if (pack.length !== total1) {
+				throw new Error('chimera pack dimension mismatch');
+			}
+			var at1 = 2;
+			v1Arrays.forEach(function (a) {
+				a.set(pack.subarray(at1, at1 + a.length)); at1 += a.length;
+			});
+			jepa.scalars.set(oldScalars);
+			jepa.contextW.set(jepa.targetW);
+		} else if (pack[0] === 2) {
+			var arrays = this._arrays();
+			var total = 2;
+			arrays.forEach(function (a) { total += a.length; });
+			if (pack.length !== total) {
+				throw new Error('chimera pack dimension mismatch');
+			}
+			var at = 2;
+			arrays.forEach(function (a) {
+				a.set(pack.subarray(at, at + a.length)); at += a.length;
+			});
+		} else {
+			throw new Error('chimera pack version unsupported');
+		}
+		this.titans.updates = this.scalars[4];
+		this.titans.skipped = this.scalars[5];
+		this.titans.surpriseEma = this.scalars[6];
+		this.titans.lastSurprise = this.scalars[7];
+		this.setMode(pack[1] === 1 ? 'mac' : pack[1] === 2 ? 'mag' : 'mal');
+		this._lastStream = null;
+		return this;
+	};
+	ChimeraLayer.prototype.attribution = function () {
+		var top = null, topW = -1;
+		if (this.lastWeights) {
+			for (var name in this.lastWeights) {
+				if (this.lastWeights[name] > topW) {
+					topW = this.lastWeights[name]; top = name;
+				}
+			}
+		}
+		return {
+			enabled: true, mode: this.mode, calls: this.scalars[0],
+			trainCalls: this.scalars[1], weights: this.lastWeights,
+			topBranch: top, topWeight: topW,
+			suloraNorm: this.branches.sulora.subspaceNorm(),
+			tttUpdates: this.branches.ttt.scalars[3],
+			jepaEnergy: this.branches.jepa.scalars[1],
+			jepa: this.branches.jepa.latentStats(),
+			jepaEnabled: this.jepaEnabled,
+			titansUpdates: this.titans.updates,
+		};
 	};
 
 	function EsnRls() {
@@ -2324,6 +6633,12 @@
 
 	function renderAnswer(container, result) {
 		var msg = el('div', 'spai-msg spai-bot', result.text);
+		if (result.proofTrace && global.StanPressAIPlus &&
+			global.StanPressAIPlus.renderProofTrace) {
+			msg.appendChild(
+				global.StanPressAIPlus.renderProofTrace(
+					document, result.proofTrace));
+		}
 		if (result.citations && result.citations.length) {
 			var cites = el('div', 'spai-cites', 'Sources: ');
 			result.citations.forEach(function (cite, i) {
@@ -2437,6 +6752,14 @@
 			});
 		});
 		fab.addEventListener('click', function () {
+			loadModule('stanpress-ai-reasoning.js',
+				'StanPressAIReasoningCore');
+			loadModule('stanpress-ai-plus.js', 'StanPressAIPlus');
+			loadModule('stanpress-ai-skills.js', 'StanPressAISkills');
+			loadModule('stanpress-ai-frontier-training.js', 'StanPressAIFrontierTraining');
+			loadModule('stanpress-ai-frontier-knowledge.js', 'StanPressAIFrontierKnowledge');
+			loadModule('stanpress-ai-frontier-code.js', 'StanPressAIFrontierCode');
+			loadModule('stanpress-ai-frontier-weights.js', 'StanPressAIFrontierWeights');
 			panel.hidden = !panel.hidden;
 			if (!panel.hidden) chat.input.focus();
 		});
@@ -2494,6 +6817,19 @@
 		if (/^(task family:|procedural:|coding:|community:|session:|agent memory:)/i.test(q.trim()) || /\b(write|implement|code|function|program)\b[^?]*\b(gcd|vowels|two-fer|in (python|rust|javascript|gdscript))\b/i.test(q))
 			jobs.push(loadModule('stanpress-ai-extra.js', 'StanPressAIExtra'));
 		// Chat-shaped questions: KB facts + fluency/intent/long-form.
+		jobs.push(loadModule('stanpress-ai-reasoning.js',
+			'StanPressAIReasoningCore'));
+		/* Architecture additions: sleep consolidation, router,
+		 * proof traces, injection isolation, governor, adapters
+		 * (plus) and code verification, multi-hop retrieval,
+		 * skill library (skills) — lazy like the reasoning core. */
+		jobs.push(loadModule('stanpress-ai-plus.js', 'StanPressAIPlus'));
+		jobs.push(loadModule('stanpress-ai-skills.js',
+			'StanPressAISkills'));
+		jobs.push(loadModule('stanpress-ai-frontier-training.js', 'StanPressAIFrontierTraining'));
+		jobs.push(loadModule('stanpress-ai-frontier-knowledge.js', 'StanPressAIFrontierKnowledge'));
+		jobs.push(loadModule('stanpress-ai-frontier-code.js', 'StanPressAIFrontierCode'));
+		jobs.push(loadModule('stanpress-ai-frontier-weights.js', 'StanPressAIFrontierWeights'));
 		jobs.push(loadModule('stanpress-ai-kb.js', 'StanPressAIKB'));
 		jobs.push(loadModule('stanpress-ai-fluency.js', 'StanPressAIFluency'));
 		return Promise.all(jobs).then(function () { return true; });
@@ -2526,7 +6862,24 @@
 							mountChat(harnessRoot, kb);
 						}
 					});
-			} else if (chatRoot) mountChat(chatRoot, kb);
+			} else if (chatRoot) {
+				/* Reasoning core + architecture additions
+				 * lazy-load when chat opens. */
+				loadModule('stanpress-ai-reasoning.js',
+					'StanPressAIReasoningCore');
+				loadModule('stanpress-ai-plus.js', 'StanPressAIPlus');
+				loadModule('stanpress-ai-skills.js',
+					'StanPressAISkills');
+				loadModule('stanpress-ai-frontier-training.js',
+					'StanPressAIFrontierTraining');
+				loadModule('stanpress-ai-frontier-knowledge.js',
+					'StanPressAIFrontierKnowledge');
+				loadModule('stanpress-ai-frontier-code.js',
+					'StanPressAIFrontierCode');
+				loadModule('stanpress-ai-frontier-weights.js',
+					'StanPressAIFrontierWeights');
+				mountChat(chatRoot, kb);
+			}
 			if (wantWidget) mountWidget(kb);
 			return kb;
 		};
@@ -2558,6 +6911,13 @@
 		mountChat: mountChat, mountWidget: mountWidget, autoInit: autoInit,
 		privacyDisclosure: privacyDisclosure,
 		TitansMemory: TitansMemory, EsnRls: EsnRls, Hypernetwork: Hypernetwork,
+		ChimeraLayer: ChimeraLayer, CHIMERA_BRANCHES: CHIMERA_BRANCHES,
+		CalculatorGrounding: CalculatorGrounding,
+		normalizeChimeraMode: normalizeChimeraMode,
+		LivBranch: LivBranch, StateMatrixBranch: StateMatrixBranch,
+		GatedDeltaBranch: GatedDeltaBranch, RosaBranch: RosaBranch,
+		SuLoraBranch: SuLoraBranch, TttBranch: TttBranch,
+		JepaBranch: JepaBranch,
 		jepaMcts: jepaMcts, activeInference: activeInference, Calibration: Calibration,
 		parseableAnswerKind: parseableAnswerKind, extractAnswer: extractAnswer,
 		voteAnswers: voteAnswers, lzLen: lzLen, ncd: ncd,

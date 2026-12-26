@@ -4520,6 +4520,52 @@ UnifiedSession.prototype.recordGenerated = function (tier, mechanism, question, 
     this.learnVerified(question, answer);
   } else this.verifierFails++;
 };
+/* Real Chimera state in the session blobs (2026-12-25): the
+ * chimera blob is the core ChimeraLayer f32 pack, tttBlob/jepaBlob
+ * are the TTT-E2E / JEPA branch array packs — computed state, not
+ * opaque host bytes. Core is global.StanPressAI (always loaded
+ * before lazy modules in the plugin; injectable for tests). */
+function chimeraPackBytes(arrays) {
+  var total = 0;
+  arrays.forEach(function (a) { total += a.length; });
+  var pack = new Float32Array(total), at = 0;
+  arrays.forEach(function (a) { pack.set(a, at); at += a.length; });
+  return new Uint8Array(pack.buffer.slice(0));
+}
+function chimeraUnpackBytes(bytes) {
+  var copy = Uint8Array.from(bytes || []);
+  if (copy.length % 4 !== 0) throw new Error('chimera blob not f32-aligned');
+  return new Float32Array(copy.buffer);
+}
+UnifiedSession.prototype._coreChimera = function (core) {
+  core = core || global.StanPressAI;
+  if (!core || !core.ChimeraLayer || !core.bundle)
+    throw new Error('core ChimeraLayer unavailable');
+  if (!this._chimeraLayer) {
+    this._chimeraLayer = new core.ChimeraLayer({});
+    if (this.chimera && this.chimera.length)
+      this._chimeraLayer.loadPack(chimeraUnpackBytes(this.chimera));
+  }
+  return { core: core, layer: this._chimeraLayer };
+};
+UnifiedSession.prototype.absorbChimera = function (text, core) {
+  var ctx = this._coreChimera(core), layer = ctx.layer;
+  var x = ctx.core.bundle(String(text || ''));
+  var result = layer.step(x);
+  layer.train(x, result.output, { lr: 0.05, gate: 0 });
+  this.chimeraTokensAbsorbed +=
+    String(text || '').split(/\s+/).filter(Boolean).length;
+  this.tttUpdates = layer.branches.ttt.scalars[3];
+  this.jepaEnergyEma = layer.branches.jepa.scalars[1];
+  this.chimera = chimeraPackBytes([layer.serializePack()]);
+  this.tttBlob = chimeraPackBytes(layer.branches.ttt.arrays());
+  this.jepaBlob = chimeraPackBytes(layer.branches.jepa.arrays());
+  return layer.attribution();
+};
+UnifiedSession.prototype.restoreChimera = function (core) {
+  var ctx = this._coreChimera(core);
+  return ctx.layer;
+};
 UnifiedSession.prototype.contextDigest = function () {
   var parts = [];
   if (this.dialogue.userName) parts.push('user name: ' + this.dialogue.userName);

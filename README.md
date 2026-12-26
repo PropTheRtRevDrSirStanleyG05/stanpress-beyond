@@ -123,7 +123,13 @@ Rust toolchain.
   visitor's browser, cite their source pages, and decline honestly
   when the site doesn't cover a question. Inactive by default; off =
   zero export footprint. Chimera Layers + Pseudo-AI Tier only —
-  GGUF/Seed AI are out of scope by design, so exports stay purely
+  the composed Chimera layer (LIV/State Matrix/Gated DeltaNet/
+  ROSA/SuLoRA/TTT-E2E/JEPA/Titans MAC-MAG-MAL) runs on every
+  answer in the visitor's browser, with calculator grounding
+  (STANBEYOND Labs Calculator active inside the Pseudo-AI,
+  verifying numerals — not a callable tool); GGUF/Seed AI are
+  out of scope
+  by design, so exports stay purely
   static and GitHub Pages / Cloudflare Pages free-tier compliant
   (relative paths, `.nojekyll`, every file far under 25 MiB).
   See [docs/stanpress-ai.md](docs/stanpress-ai.md); port ledger [docs/stanpress-ai-port.md](docs/stanpress-ai-port.md).

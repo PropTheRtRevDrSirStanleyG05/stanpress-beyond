@@ -80,6 +80,14 @@
  *    state_matrix.rs BPTT, sulora.rs): analytic gradient math for
  *    the forwards in stanpress-ai-reason.js, finite-difference
  *    checked in tests. Gradient clipping at 5.0 on apply, as Rust.
+ *    These reason/ml mixer ports are the Rust-parity reference
+ *    implementations (library-only); the production Chimera layer
+ *    is the composed gated branch mix in stanpress-ai.js core,
+ *    wired into Brain.process and MlBrain.finalizeAnswer below;
+ *    calculator grounding (core CalculatorGrounding) also runs
+ *    in finalizeAnswer: gate + latent + Titans traces,
+ *    trained from verified traces via TeacherDistiller, and
+ *    persisted in the KEIMBRN1 chimera tail (on-device only).
  *
  * Honest scope: heuristic NLP/media answers say what they are and
  * carry heuristic confidence; no vision model, OCR engine or ASR is
@@ -7028,18 +7036,22 @@
 	}
 	/** Verified-trace distillation into ESN/Titans (core classes when
 	 * available; records + recall work regardless). */
-	function TeacherDistiller(esn, titans) {
+	function TeacherDistiller(esn, titans, onVerified) {
 		this.records = [];
 		this.anchors = [];
 		this.rejectedUnverified = 0;
 		this.esn = esn || null;
 		this.titans = titans || null;
+		/* Verified-trace hook (Chimera trainVerified: SuLoRA
+		 * subspaces + all branches + Titans from verified QA). */
+		this.onVerified = onVerified || null;
 	}
 	TeacherDistiller.prototype.ingest = function (record) {
 		if (!record.verified) { this.rejectedUnverified++; return false; }
 		var x = bundle32(record.prompt), y = bundle32(record.response);
 		if (this.esn) this.esn.train(x, y);
-		if (this.titans) this.titans.write(x, y, 0);
+		if (this.onVerified) this.onVerified(x, y, record);
+		else if (this.titans) this.titans.write(x, y, 0);
 		if (this.anchors.length && this.esn) {
 			var anchor = this.anchors[0];
 			this.esn.train(bundle32(anchor.prompt), bundle32(anchor.response));
@@ -7354,17 +7366,24 @@
 	}
 	MlBrain.prototype.ensureTeacher = function () {
 		if (!this.teacher) {
-			var esn = null, titans = null;
+			var esn = null, titans = null, onVerified = null;
 			if (this.core) {
-				if (!this.core.titans && Core.TitansMemory) {
+				if (this.core.ensure) this.core.ensure();
+				else if (!this.core.titans && Core.TitansMemory) {
 					this.core.titans = new Core.TitansMemory();
 					this.core.esn = new Core.EsnRls();
 					this.core.hyper = new Core.Hypernetwork();
 					if (!this.core.calibration) this.core.calibration = this.calibration;
 				}
 				esn = this.core.esn; titans = this.core.titans;
+				var core = this.core;
+				if (core.chimera) {
+					onVerified = function (x, y) {
+						core.chimera.trainVerified(x, y);
+					};
+				}
 			}
-			this.teacher = new TeacherDistiller(esn, titans);
+			this.teacher = new TeacherDistiller(esn, titans, onVerified);
 		}
 		return this.teacher;
 	};
@@ -7387,6 +7406,17 @@
 	 * calibrated confidence. Exact payloads pass through untouched. */
 	MlBrain.prototype.finalizeAnswer = function (query, raw, mechanism, confidence) {
 		this.finalizedAnswers++;
+		/* Calculator grounding gate (core, default ON): exact
+		 * perception + step-claim correction + bare-numeral
+		 * replacement + fail-closed, before candidate variation.
+		 * Protected calculator values must survive candidates. */
+		var groundingEnabled = !this.core ||
+			this.core.calculatorGroundingEnabled !== false;
+		var grounded = (Core && Core.CalculatorGrounding)
+			? Core.CalculatorGrounding.groundAnswer(query, raw, groundingEnabled)
+			: null;
+		var groundingReport = grounded ? grounded.report : null;
+		if (grounded) raw = grounded.text;
 		this.discourse.turns++;
 		var resolved = this.discourse.resolveCoreference(query);
 		var coreference = resolved ? resolved.entity : null;
@@ -7397,6 +7427,8 @@
 		var style = styleProfile(query);
 		var words = String(raw).split(/\s+/).filter(Boolean).length;
 		var uncertainty = 0.5, deqIterations = 0, deqResidual = 0;
+		var chimeraInfo = { enabled: false, calls: 0 };
+		var reasoningInfo = null;
 		if (this.core) {
 			this.ensureTeacher();
 			var qx = bundle32(query), ax = bundle32(raw);
@@ -7407,16 +7439,47 @@
 			var esnPred = Array.from(this.core.esn.predict(qx));
 			var budget = words > 120 ? 24 : words > 40 ? 8
 				: Math.min(modulation.deqBudget, 8);
+			/* Chimera layer on the query+answer stream: gated
+			 * branch mix (LIV/StateMatrix/GatedDelta/ROSA/SuLoRA/
+			 * TTT/JEPA/Titans) feeding the DEQ bottleneck. */
+			var chimeraResult = null;
+			if (this.core.chimera) {
+				var stream = new Float32Array(BRAIN_DIM);
+				for (var si = 0; si < BRAIN_DIM; si++) {
+					stream[si] = Math.tanh(qx[si] + ax[si]);
+				}
+				chimeraResult = this.core.chimera.step(stream);
+			}
 			var input = new Array(BRAIN_DIM);
 			for (var i = 0; i < BRAIN_DIM; i++) {
-				input[i] = 0.4 * cfcQ[i] + 0.3 * cfcA[i] +
-					0.15 * titansRead[i] + 0.15 * esnPred[i];
+				input[i] = chimeraResult
+					? 0.3 * cfcQ[i] + 0.25 * cfcA[i] +
+						0.25 * chimeraResult.output[i] +
+						0.1 * titansRead[i] + 0.1 * esnPred[i]
+					: 0.4 * cfcQ[i] + 0.3 * cfcA[i] +
+						0.15 * titansRead[i] + 0.15 * esnPred[i];
 			}
-			var scratch = scratchpadMicrocall(query);
-			if (scratch) {
-				// Core Deq.solve has no inject hook; blend the exact
-				// value into input[0] (Rust injects z[0] at k=0).
+			var calcLatent = groundingReport && Core.CalculatorGrounding
+				? Core.CalculatorGrounding.latentValue(groundingReport) : null;
+			var scratch = calcLatent === null
+				? scratchpadMicrocall(query) : null;
+			if (calcLatent !== null) {
+				// Exact calculator value into the DEQ latent
+				// (Rust injects z[0] at k=0; JS blends input[0]).
+				input[0] = calcLatent;
+			} else if (scratch) {
 				input[0] = scratch.value / (1 + Math.abs(scratch.value));
+			}
+			/* Recurrent Reasoning Core folded latent (core Brain
+			 * ran it in process(); cached per query) into DEQ. */
+			reasoningInfo = (this.core.lastReasoning &&
+				this.core.lastReasoning.query === query)
+				? this.core.lastReasoning : null;
+			if (reasoningInfo) {
+				for (var ri = 0; ri < BRAIN_DIM; ri++) {
+					input[ri] = 0.8 * input[ri] + 0.2 * reasoningInfo.folded[ri];
+				}
+				if (calcLatent !== null) input[0] = calcLatent;
 			}
 			var latent = Array.from(this.core.deq.solve(input, budget));
 			deqIterations = this.core.deq.lastIterations;
@@ -7425,7 +7488,15 @@
 				uncertainty = Core.activeInference(
 					[cfcQ, cfcA, titansRead, esnPred, latent], true).uncertainty;
 			}
-			var surprise = this.core.titans.write(ax, latent, modulation.titansGate);
+			var surprise = chimeraResult
+				? this.core.chimera.train(ax, latent,
+					{ lr: 0.05, gate: modulation.titansGate })
+				: this.core.titans.write(ax, latent, modulation.titansGate);
+			if (chimeraResult) chimeraInfo = this.core.chimera.attribution();
+			if (groundingReport && this.core.absorbCalcTraces) {
+				this.core.absorbCalcTraces(
+					groundingReport.calculations, latent);
+			}
 			this.widening.observeSurprise(surprise, confidence >= 0.8);
 		}
 		var candidates = [raw];
@@ -7475,6 +7546,11 @@
 		var queryTerms = brainTokenize(query).filter(function (t) { return t.length > 3; });
 		function score(candidate) {
 			if (!protectedPreserved(raw, candidate)) return -Infinity;
+			if (groundingReport && groundingReport.protectedValues &&
+				!groundingReport.protectedValues.every(function (v) {
+					return raw.indexOf(v) === -1 ||
+						candidate.indexOf(v) !== -1;
+				})) return -Infinity;
 			var semantic = cosine32(rawBundle, bundle32(candidate));
 			if (semantic < 0.55) return -Infinity;
 			var coverage = !queryTerms.length ? 1 : queryTerms.filter(function (term) {
@@ -7501,6 +7577,14 @@
 				',w=' + style.warmth.toFixed(2) +
 				',v=' + style.verbosity.toFixed(2) +
 				(style.technical ? ',technical' : '') + ')' +
+				' chimera=' + (chimeraInfo.enabled
+					? chimeraInfo.mode + '/' + chimeraInfo.topBranch +
+						'#' + chimeraInfo.calls : 'off') +
+				' ' + (groundingReport && Core && Core.CalculatorGrounding
+					? Core.CalculatorGrounding.statusLine(groundingReport)
+					: 'calculator-grounding=unavailable') +
+				' ' + (reasoningInfo ? reasoningInfo.status
+					: 'reasoning-core=not-loaded') +
 				' protected=' + protectedSpans(raw).length +
 				' candidates=' + candidates.length +
 				' vary=' + varySource +
@@ -7513,7 +7597,26 @@
 			candidatesScored: candidates.length, varied: best !== raw,
 			varySource: varySource,
 			coreference: coreference,
+			chimera: chimeraInfo,
+			grounding: groundingReport,
+			groundingStatus: groundingReport && Core &&
+				Core.CalculatorGrounding
+				? Core.CalculatorGrounding.statusLine(groundingReport)
+				: 'calculator-grounding=unavailable',
+			reasoning: reasoningInfo ? reasoningInfo.report : null,
+			reasoningStatus: reasoningInfo ? reasoningInfo.status
+				: 'reasoning-core=not-loaded',
 		};
+	};
+	/** Chimera Memory Layer weight programming: delegates to
+	 * the core Brain (lazy frontier-weights module, per-branch
+	 * budgets, canary gate + rollback). Explicit/idle only. */
+	MlBrain.prototype.optimizeChimeraMemory = function (options) {
+		if (!this.core || !this.core.optimizeChimeraMemory) {
+			return { ok: false, committed: false,
+				reason: 'core brain unavailable' };
+		}
+		return this.core.optimizeChimeraMemory(options);
 	};
 	MlBrain.prototype.consolidateMemory = function () {
 		var teacher = this.ensureTeacher();
@@ -7576,7 +7679,10 @@
 			if (teacher.esn) {
 				teacher.esn.train(bundle32(record.prompt), bundle32(record.response));
 			}
-			if (teacher.titans) {
+			if (teacher.onVerified) {
+				teacher.onVerified(bundle32(record.prompt),
+					bundle32(record.response), record);
+			} else if (teacher.titans) {
 				teacher.titans.write(bundle32(record.prompt), bundle32(record.response), 0);
 			}
 		});
@@ -9748,6 +9854,9 @@
 		}
 		pushStrs((state.discourseEntities || []).slice(0, 16));
 		pushU64(state.finalizedAnswers || 0);
+		if (state.chimeraPack && state.chimeraPack.length) {
+			pushF32s(Array.from(state.chimeraPack));
+		}
 		var body = Uint8Array.from(out);
 		var checksum = fnv1a64(body);
 		var full = new Uint8Array(body.length + 8);
@@ -9847,6 +9956,7 @@
 		var calibrationBins = [];
 		var discourseEntities = [];
 		var finalizedAnswers = 0;
+		var chimeraPack = [];
 		if (cursor < body.length) {
 			for (var b = 0; b < 10; b++) {
 				var n = readU32();
@@ -9859,6 +9969,9 @@
 				throw new Error('discourse entities out of bounds');
 			}
 			finalizedAnswers = Number(readU64());
+			if (cursor < body.length) {
+				chimeraPack = readF32s(expected.chimeraPack);
+			}
 		}
 		return {
 			titansW2: titansW2, esnReadout: esnReadout, teacher: teacher,
@@ -9866,12 +9979,14 @@
 			calibrationBins: calibrationBins,
 			discourseEntities: discourseEntities,
 			finalizedAnswers: finalizedAnswers,
+			chimeraPack: chimeraPack,
 		};
 	}
 	/** Wire an MlBrain to/from the KEIMBRN1 state object. */
 	MlBrain.prototype.saveState = function () {
 		this.ensureTeacher();
 		var core = this.core;
+		if (core && core.ensure) core.ensure();
 		var titansW2 = core && core.titans ? Array.from(core.titans.w2) : [];
 		var esnReadout = core && core.esn ? Array.from(core.esn.readout) : [];
 		var skills = {};
@@ -9888,6 +10003,8 @@
 			calibrationBins: this.calibration ? this.calibration.bins : [],
 			discourseEntities: this.discourse.entities,
 			finalizedAnswers: this.finalizedAnswers,
+			chimeraPack: core && core.chimera
+				? core.chimera.serializePack() : [],
 		});
 	};
 	MlBrain.prototype.loadState = function (bytes) {
@@ -9902,6 +10019,12 @@
 		}
 		if (core && core.esn && state.esnReadout.length) {
 			core.esn.readout.set(state.esnReadout);
+		}
+		if (core && core.chimera && state.chimeraPack &&
+			state.chimeraPack.length) {
+			/* Full Chimera+Titans state; pack wins over the legacy
+			 * titans.w2 field (same values, wider state). */
+			core.chimera.loadPack(Float32Array.from(state.chimeraPack));
 		}
 		this.teacher.records = state.teacher.slice();
 		this.teacher.anchors = state.teacher.slice(0, 100).map(function (record) {

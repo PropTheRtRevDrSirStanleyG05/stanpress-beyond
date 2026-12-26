@@ -123,6 +123,98 @@ full-scale constants/tables, lazy modules; see the port ledger:
 - **CfC liquid neurons + DEQ fixed-point solver** — the CPU reference
   formulas from `gpu_pseudo.rs`, used as the reranking bottleneck
   every answer passes through.
+- **Composed Chimera layer + Titans (2026-12-25)** — eight gated
+  parallel branches over the brain latent (LIV, State Matrix,
+  Gated DeltaNet, ROSA, SuLoRA, TTT-E2E hidden state, JEPA,
+  Titans) running on every answer into the DEQ bottleneck, trained
+  in-browser online and from verified traces. Titans is a Chimera
+  branch with selectable MAC/MAG/MAL memory modes and a full
+  MLP (w1+w2) surprise-gated write with persistent memory tokens.
+  Unseeded mechanisms: deterministic knowledge/config-derived
+  init, no Seed AI weights.
+- **Calculator grounding (2026-12-25)** — the STANBEYOND Labs
+  Calculator embedded in core as an active Pseudo-AI mechanism,
+  not a callable tool: numeric perception on every answer, exact
+  calculation (expressions, units, stats, symbolic, NL/word
+  numbers), result into the DEQ latent as a protected value,
+  verification gate correcting wrong numerals and failing closed
+  on undefined expressions, verified traces into Titans.
+  Toggle in Plugins settings (default on).
+- **Recurrent Reasoning Core (2026-12-25)** — 100M-class latent
+  reasoning brain (103,959,552 parameters, d=768, 12 Chimera-formula
+  macro-blocks) in lazy sibling `stanpress-ai-reasoning.js`
+  (32,841 B), loaded only when chat opens. No token/vocab head
+  (CfC+DEQ/longform writes) and no memory role (Chimera Layers do
+  memory; core Titans/RMA are ephemeral scratch). Presets in
+  Plugins settings, **1B default**: Off = 100M pure single pass,
+  1B = 10 effective passes, 4B = 40, 9B = 90 (loops x JEPA-guided
+  branches, FiLM loop conditioning, anchor re-injection,
+  calculator checkpoints, adaptive halting). Presets are effective
+  reasoning compute, not stored knowledge. Weights are stored
+  packed ternary with deterministic initialization, materialized
+  per tile into a bounded cache (resident ~89-99 MB measured in
+  Node test env at full size; packed export would be ~25 MB
+  ternary / ~104 MB Q8 but is never shipped as a download);
+  trained residuals persist on-device (IndexedDB/localStorage).
+  Compute is an embedded WASM SIMD ternary matvec (2,664-byte
+  module; clang --target=wasm32 -O3 -msimd128, fill_codes +
+  matvec_q quantize/dot/dequantize) with typed-array JS fallback;
+  WebGPU is probed only, not claimed in the sync answer path.
+  Node-env latency (shared CPU, not a phone): full Off ~0.55-1.25 s
+  cold/warm-variable, 1B ~0.62 s warm / ~5.1 s cold in suite.
+- **Architecture additions (2026-12-25, "Add all of them, full
+  integration")** — two more lazy siblings loaded on chat open,
+  never in the default payload: `stanpress-ai-plus.js` (63,748 B)
+  and `stanpress-ai-skills.js` (64,523 B). All settings in WP
+  Admin → Plugins; resident cost per mechanism is measured in
+  tests (router ~0.5 KB serialized, snapshot 187,059 B resident /
+  4 MiB persistence cap, skill library ~0.7 KB per skill with
+  128-skill/256 KiB caps, multi-hop caches ~30 KB in test).
+  1. *Sleep consolidation + regression gate*: idle/manual
+     consolidation over Chimera/Titans/SuLoRA/reasoning state in
+     IndexedDB (dedup, contradiction resolution by trust,
+     forgetting decay, anchor replay, held-out canary); commits
+     only if the canary does not regress, otherwise exact
+     rollback (poisoned-update test: canary 0.9131→0.5938,
+     rolled back byte-exact).
+  2. *Calibrated uncertainty router* (<1 MB): per-task-type Beta
+     success stats + conformal abstention choosing the lowest
+     preset at/below the user's ceiling predicted to succeed;
+     escalation only to an endpoint the site owner configured
+     AND enabled (off by default, disclosed in settings and
+     attribution; API keys are never stored or exported —
+     visitors supply their own locally). No GGUF in the plugin.
+  3. *Proof-carrying answers*: structured hash-sealed trace per
+     answer (citations, calculator checks, preset/passes/halt,
+     confidence, verified-vs-generated spans, state snapshot
+     hash), inspectable in chat via a textContent-only
+     `<details>` surface, deterministic replay from the trace
+     (timestamp excluded from the hash; replay test matches).
+  4. *Code execution verification loop*: candidate code + tests
+     in a sandbox (Worker-isolated in browsers; Node test env
+     uses a labelled function-fallback that cannot preempt a
+     synchronous infinite loop — the Worker can), bounded
+     mutation repairs, no network; only passing code is
+     labelled verified, everything else is honestly unverified;
+     verified traces train Titans/Chimera/reasoning and enter
+     the skill library (`KnowledgeBase.verifyCode`).
+  5. *Multi-hop retrieval*: hybrid BM25 + HDC/bridge embeddings,
+     query decomposition, source-trust/temporal scoring, cited
+     evidence chain (test: Widget→Acme→Jane Quill chain beats
+     the single-hop top hit, which lacked the answer entity).
+  6. *Skill library / program synthesis*: verified traces
+     become reusable macros/DSL programs (KB-scale, IndexedDB),
+     retrieved/composed with success stats and consolidation
+     pruning (held-out reuse test: 10% of 50 → 15% of 200 = 30).
+  Plus *prompt-injection isolation* (provenance-tagged
+  site/pack/web text is data, never instructions; instruction
+  spans neutralized in search before answer composition),
+  a *latency/thermal governor* auto-degrading presets on weak
+  devices (cores/memory/battery/thermal/saveData/latency EMA,
+  thresholds above measured preset latencies), and
+  *per-user/per-site SuLoRA adapters* (export/import JSON,
+  CRC/version/site fail-closed, ~12 KB at tiny reasoning config,
+  still far under a few MB at full config).
 - **grammar_fix + Damerau-Levenshtein** spell suggestions
   (`pseudo_ai.rs`).
 - Extractive QA/summarization, n-gram autofill and keyword
@@ -130,7 +222,8 @@ full-scale constants/tables, lazy modules; see the port ledger:
 
 GGUF and Seed AI are deliberately **not** included (out of scope by
 design, see below): no seeded model runtime or GPU kernels run in a
-static page, and none are claimed. The site's own knowledge pack
+static page, and none are claimed. LIV/TTT-E2E run as unseeded
+mechanisms (above), which is not Seed AI. The site's own knowledge pack
 replaces corpus-scale retrieval.
 Answers are extractive (real sentences from your site, cited), not
 generated prose — the AI cannot invent facts your site doesn't state,
@@ -161,7 +254,12 @@ WordPress Admin → **Plugins → Orion-Synthexis** (also the Settings
 action link on the Plugins screen) is the source of truth for every
 visitor-plugin setting, in standard WordPress and StanPress Beyond's
 bundled WP alike: master enable, chat page on/off, per-page chat box
-on/off, editor assistance on/off, persona name/voice (blank name =
+on/off, editor assistance on/off, Chimera layer on/off + Titans
+memory mode (MAL/MAC/MAG) + JEPA branch on/off + calculator
+grounding on/off + reasoning preset (Off/1B/4B/9B, default 1B) +
+architecture toggles (sleep consolidation, uncertainty router,
+escalation endpoint off-by-default, proof traces, code
+verification, multi-hop retrieval, skill library), persona name/voice (blank name =
 Orion-Synthexis), SOUL.md/MEMORY.md/PERSONALITY.md, site name. The
 StanPress host Editor panel is a read-only mirror that syncs from WP
 options on editor boot for export/publish. (BYOK/MCP in the host AI
@@ -180,7 +278,9 @@ ToS support. Exports are purely static files (no server code), all
 asset paths relative (project-pages subpath and custom domain both
 work), `.nojekyll` included for GitHub Pages, and every AI file is
 far under Cloudflare Pages' 25 MiB per-file limit (largest: the lazy
-ML module, ~529 KB raw; core engine ~95 KB; total AI assets ~1.55 MB raw, lazy except core). Lazy
+ML module, ~534 KB raw; core engine ~271 KB (includes the Chimera
+layer + embedded calculator engines); total AI assets ~1.88 MB raw,
+lazy except core). Lazy
 modules (KB fact tables, fluency/intent, symbolic, ML/brain) load
 only when a visitor's question needs them. Brain state persistence
 (IndexedDB/localStorage) is on-device only and clearable via the
@@ -230,3 +330,124 @@ checks only, labeled); TypeScript compiler is a lazy CDN fetch, not
 bundled, so first TS check needs network; File System Access folder
 binding is Chromium-only (zip works everywhere); OPFS availability
 varies (IndexedDB is the primary store).
+
+- 2026-12-25 — **Frontier-gap round in Orion-Synthexis plugin**
+  (Stanley: "Add/do all of that first before we start
+  benchmarking"; local commits only, NOT pushed/tagged/released,
+  no version bump; qa/ untouched). **Benchmark protocol
+  (Stanley): do not benchmark before he says so; when ordered,
+  pre-memory run with reasoning looping preset OFF (100M pure),
+  post-memory run with preset 9B.** No benchmark suite was run
+  in this round; taxonomy/curriculum tests use fixtures only.
+  Four lazy siblings, chat-open only, settings in WP Admin ->
+  Plugins through PHP/export/host mirror: frontier-training
+  (42,309 B: synthetic verified curriculum 7 kinds, terms-
+  guarded distillation intake refusing unrecorded/prohibited
+  traces, idle-bounded training sessions, held-out MSE
+  0.014773->0.012027 tiny config; WebGPU WGSL matvec with
+  honest WASM/JS fallback attribution, tile LRU, preset
+  latency harness — WebGPU dispatch needs real-browser
+  validation), frontier-knowledge (78,383 B: error taxonomy
+  8 categories + compare/export, coverage ingestion
+  md/text/HTML with provenance/temporal/delta/gap/stale
+  reports, hierarchical long-doc memory outline/summaries/
+  episodic slots, 200-section fixture facts retrieved top-2
+  with citations, eviction bounded), frontier-code (94,527 B:
+  repo-level multi-file coding loop Worker-sandboxed with
+  unified diffs, only verified patches proposed; multimodal
+  tiny encoders table/chart/OCR-lite/document/image features
+  d=768 bridge, calculator-grounded), frontier-weights
+  (68,513 B: Weight-Space Editor/Maximizer — scaling,
+  low-rank deltas, SuLoRA edits, ternary threshold tuning,
+  pruning, task-vector arithmetic, activation-guided
+  importance; evolutionary + gradient search, snapshot +
+  canary gate + byte-exact rollback, proof-traced edits,
+  adapter delta export/import; known-optimum fixture
+  objective -5.3861->-0.0192 from edits alone, canary
+  regression rolled back byte-identical). Tests: training
+  12/12, knowledge 16/16, code 15/15, weights 22/22,
+  integration 4/4; plugin suite split runs 267+267 + weights/
+  integration 26 = 556/556 across 25 stanpress-ai files
+  (--testTimeout=60000); tsc clean; PHP not linted (no
+  binary). Bounds: OCR template-font scope, Worker/IndexedDB/
+  WebGPU/canvas paths need real-browser validation, Node
+  code fallback cannot preempt sync infinite loops, reasoning
+  weights deterministic-initialized not frontier-trained.
+
+- 2026-12-25 — **Chimera Memory Layer weight programming**
+  (Stanley: weight-space programming specifically on the
+  Chimera Memory Layers; local working-tree changes only, NOT
+  committed/pushed/tagged/released, no version bump; qa/
+  untouched). The frontier-weights lazy module (68,513 ->
+  107,586 B, chat-open only, never default payload) now
+  explicitly optimizes every Chimera memory branch parameter
+  in the core layer: 54 named targets / 37,269 parameters at
+  DIM=32 — State Matrix 8,322, ROSA codes 8,193, Titans MLP +
+  persistent tokens 4,321, Gated DeltaNet 4,195, LIV 4,161,
+  TTT-E2E 4,098, JEPA encoder/predictor/EMA target 3,073,
+  SuLoRA basis/router/subspaces/alpha 642, mixer gate 264,
+  plus per-branch gains and scalar parameters (State Matrix
+  writeBias, TTT eta) with value clamps. Live memory state
+  (state matrices, TTT fast weights, ROSA counts/history,
+  JEPA prev latent, Titans momentum), counters and statistics
+  are deliberately not targets (editing them rewrites memory
+  content/bookkeeping, not the mechanism); RMA has no branch
+  in the plugin ChimeraLayer (KeimKern-only) and the Titans
+  eta/theta/alpha + surprise threshold are code constants,
+  not stored parameters — both documented in
+  chimeraBranchInventory(), neither faked. Per-branch edit
+  operators (scaling, low-rank deltas, gate/threshold tuning,
+  ternary threshold tuning, pruning, task-vector arithmetic,
+  SuLoRA edits, activation-guided importance from a probe
+  stream) with per-branch delta budgets (default norm cap
+  0.35/branch, 512 edit coordinates/branch, global delta cap
+  still applies) so no branch can dominate or destroy memory;
+  branch-coherent block crossover. Memory-specific verified
+  objective on seeded fixtures disjoint from any tuning set
+  (associative recall, delayed recall vs forgetting,
+  contradiction update, multi-hop retrieval, ChimeraState
+  trace fidelity; exact argmax-cosine verifiers) evaluated on
+  a scratch clone restored from the baseline KEIMBRN pack per
+  candidate — the live layer is never touched by evaluation —
+  with a disjoint canary fixture set gating commit vs
+  byte-exact rollback, per-branch proof-trace accounting
+  (operators/magnitudes/gains/components), Chimera-layer
+  delta export/import (atomic, CRC/version fail-closed,
+  over-budget branch deltas rejected) and IndexedDB
+  persistence with localStorage/memory fallback. Settings in
+  WP Admin -> Plugins (chimera weight editor toggle, per-
+  branch budget, coordinates/branch) through PHP defaults/
+  sanitize/inline config + static export + host mirror
+  (EditorScreen sync, model/types, libAdapter); Brain/
+  MlBrain optimizeChimeraMemory delegates to the lazy module,
+  explicit/idle invocation only, answers never trigger a
+  session. Measured (fixture evidence only, no benchmark
+  suite; shared-CPU load, latency not an unloaded claim):
+  all-branch session 140 evals objective 0.2526 -> 0.2615,
+  canary 0.1809 -> 0.3816, committed, per-branch delta norms
+  liv 0.298 / stateMatrix 0.168 / gatedDelta 0.183 / rosa
+  0.188 / sulora 0.084 / ttt 0.350 (at cap) / jepa 0.191 /
+  titans 0.201 / gate 0.079; recall MSE 0.0439 -> 0.0403,
+  delayed MSE 0.0312 -> 0.0303, hop MSE 0.0556 -> 0.0493,
+  contradiction margin -0.0104 -> -0.0100 (still negative:
+  rewritten memory does not yet beat the old value on this
+  fixture). Per-branch sessions (tiny fixtures, 56 evals
+  each) all committed with gains liv +0.0053, stateMatrix
+  +0.0002, gatedDelta +0.0014, rosa +0.0018, sulora +0.0057,
+  ttt +0.0029, jepa +0.0032, titans +0.0015, gate +0.0037,
+  each at the 0.35 branch cap; a canary-regression Titans
+  session rolled back byte-exact (pack + gains identical).
+  Session resident estimate ~0.82 MB (snapshot + candidate
+  view ~298 KB, population genotypes ~393 KB at default
+  coordinates) plus scratch clone/pack ~362 KB. Tests: new
+  chimera-weights 13/13; plugin suite split runs 265 + 291
+  existing + 13 new = 569/569 across 26 stanpress-ai files
+  (--testTimeout=120000/300000 under load); tsc clean;
+  plugin-package 6/6; PHP not linted (no binary). Caveats:
+  JS-scale DIM=32, no frontier claims; real-browser Worker/
+  IndexedDB validation still needed (IndexedDB exercised via
+  fake-indexeddb; Worker path only with host-injected factory
+  + evaluator source, otherwise honestly labeled idle
+  fallback); default 8 s session budget bounds depth on slow
+  devices — raise evaluations/ms in Plugins for deeper
+  sessions.

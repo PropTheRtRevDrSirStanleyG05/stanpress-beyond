@@ -29,7 +29,7 @@ export interface UiSite {
   lastPushedAt?: string;
   lastHeadSha?: string;
   /** Optional Orion-Synthexis (StanPress AI) plugin export (chat page + widget + knowledge pack). */
-  stanpressAi?: { enabled: boolean; chatPage?: boolean; widget?: boolean; personaName?: string; personaVoice?: string; soulMd?: string; memoryMd?: string; personalityMd?: string };
+  stanpressAi?: { enabled: boolean; chatPage?: boolean; widget?: boolean; personaName?: string; personaVoice?: string; soulMd?: string; memoryMd?: string; personalityMd?: string; chimeraEnabled?: boolean; chimeraMode?: string; jepaEnabled?: boolean; calculatorGroundingEnabled?: boolean; reasoningPreset?: string; sleepConsolidationEnabled?: boolean; uncertaintyRouterEnabled?: boolean; escalationEnabled?: boolean; escalationUrl?: string; proofTraceEnabled?: boolean; codeVerificationEnabled?: boolean; multihopEnabled?: boolean; skillLibraryEnabled?: boolean; weightEditorEnabled?: boolean; weightEditorMaxEvaluations?: number; weightEditorMaxMs?: number; weightEditorMaxDelta?: number; chimeraWeightEditorEnabled?: boolean; chimeraWeightBranchBudget?: number; chimeraWeightMaxCoordinatesPerBranch?: number };
 }
 
 export interface UiUser {

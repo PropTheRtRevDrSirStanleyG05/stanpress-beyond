@@ -16,7 +16,7 @@ export interface SiteProfile {
   /** For local sites: where it came from (folder path / zip name), display only. */
   localSource?: string;
   /** Optional Orion-Synthexis (StanPress AI) plugin export toggle for this site. */
-  stanpressAi?: { enabled: boolean; chatPage?: boolean; widget?: boolean; personaName?: string; personaVoice?: string; soulMd?: string; memoryMd?: string; personalityMd?: string };
+  stanpressAi?: { enabled: boolean; chatPage?: boolean; widget?: boolean; personaName?: string; personaVoice?: string; soulMd?: string; memoryMd?: string; personalityMd?: string; chimeraEnabled?: boolean; chimeraMode?: string; jepaEnabled?: boolean; calculatorGroundingEnabled?: boolean; reasoningPreset?: string; sleepConsolidationEnabled?: boolean; uncertaintyRouterEnabled?: boolean; escalationEnabled?: boolean; escalationUrl?: string; proofTraceEnabled?: boolean; codeVerificationEnabled?: boolean; multihopEnabled?: boolean; skillLibraryEnabled?: boolean; weightEditorEnabled?: boolean; weightEditorMaxEvaluations?: number; weightEditorMaxMs?: number; weightEditorMaxDelta?: number; chimeraWeightEditorEnabled?: boolean; chimeraWeightBranchBudget?: number; chimeraWeightMaxCoordinatesPerBranch?: number };
   /** Sub-directory of the repo that holds the static site, e.g. "docs". */
   path?: string;
   createdAt?: string;

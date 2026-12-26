@@ -5,7 +5,10 @@
  * pseudo_ir.rs (FM-index, random indexing, e-graph, CEGIS, ATN, AIML,
  * CBR, experience cache, compact IR, gate formula),
  * pseudo_symbolic2.rs (ontology, MegaHAL, symbolic TTT/JEPA, CfC,
- * reservoir RLS, dense DEQ, local Forward-Forward),
+ * reservoir RLS, dense DEQ, local Forward-Forward) — SymbolicTtt/
+ * SymbolicJepa/CfcCell/DenseDeq/TitansMemoryP/ModernHopfield are
+ * library-only Rust-parity references; production equivalents run
+ * in the core Chimera layer + CfC/DEQ/Titans brain (stanpress-ai.js),
  * paradigms_dynamics.rs / paradigms_memory.rs / paradigms_planning.rs /
  * paradigms_training.rs (CPU math + full ablation harness reports;
  * RESEARCH ABLATIONS, not product paths),

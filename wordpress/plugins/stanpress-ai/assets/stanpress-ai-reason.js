@@ -9,6 +9,10 @@
  * Gated DeltaNet state step (gated_delta.rs), ROSA suffix-automaton
  * indices (rosa.rs), State Matrix + SuLoRA forwards
  * (state_matrix.rs, sulora.rs), Rule-110 reservoir (reservoir.rs).
+ * The Chimera mixer forwards here are Rust-parity reference
+ * implementations (library-only, FD-checked with ml.js backward
+ * passes); the production composed Chimera layer that runs on
+ * every answer is in stanpress-ai.js core (ChimeraLayer).
  * See docs/stanpress-ai-port.md for the full inventory/status.
  * GPL-2.0-or-later (part of StanPress Beyond); mechanisms MIT.
  */
