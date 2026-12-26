@@ -4,7 +4,7 @@ Tags: ai, chat, knowledge base, coding, static site
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.4
+Stable tag: 0.6.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -75,7 +75,7 @@ needed for the static-export workflow.
 
 == Changelog ==
 
-= Unreleased =
+= 0.6.5 =
 * Chimera Memory Layer weight programming: the Weight-Space
   Editor explicitly optimizes every Chimera memory branch
   (State Matrix, LIV, TTT-E2E, SuLoRA, ROSA, Gated DeltaNet,

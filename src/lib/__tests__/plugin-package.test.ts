@@ -19,7 +19,7 @@ describe("standalone WordPress plugin package", () => {
     expect(php).toContain("Requires PHP:      7.4");
     expect(php).toContain("Educational AI Technology developed by");
     expect(php).toContain("never harvests them to improve this AI");
-    expect(pluginVersion(php)).toBe("0.6.4");
+    expect(pluginVersion(php)).toBe("0.6.5");
   });
 
   it("no StanPress-core dependency; graceful standalone paths", () => {
@@ -36,7 +36,7 @@ describe("standalone WordPress plugin package", () => {
 
   it("readme.txt carries disclosures and standalone install", () => {
     expect(readme).toContain("=== Orion-Synthexis by STANBEYOND ===");
-    expect(readme).toContain("Stable tag: 0.6.4");
+    expect(readme).toContain("Stable tag: 0.6.5");
     expect(readme).toContain("Educational AI Technology developed by");
     expect(readme).toContain("never harvests them to improve this AI");
     expect(readme).toContain("no StanPress");
@@ -45,7 +45,7 @@ describe("standalone WordPress plugin package", () => {
   it("zip is deterministic, slug-rooted, plugin files only", () => {
     const a = packagePlugin(mkdtempSync(join(tmpdir(), "spai-a-")));
     const b = packagePlugin(mkdtempSync(join(tmpdir(), "spai-b-")));
-    expect(a.outPath.endsWith("orion-synthexis-0.6.4.zip")).toBe(true);
+    expect(a.outPath.endsWith("orion-synthexis-0.6.5.zip")).toBe(true);
     expect(a.sha256).toBe(b.sha256);
     const names = a.entries.map((e: { name: string }) => e.name);
     expect(names.every((n: string) => n.startsWith("stanpress-ai/"))).toBe(true);
