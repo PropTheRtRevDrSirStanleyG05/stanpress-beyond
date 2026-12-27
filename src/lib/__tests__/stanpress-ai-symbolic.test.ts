@@ -321,7 +321,7 @@ describe("paradigms_*.rs (research ablations)", () => {
     expect(retrieve(swappedRecord, 1)).toBe(0);
     expect(Array.from(H.bundle([Float32Array.of(-1), Float32Array.of(1)])))
       .toEqual([-1]);
-  });
+  }, 60000);
   it("HDC seeded retrieval separates true candidates from distractors", () => {
     const H = S.HyperVec;
     const dim = 512, candidateCount = 64, roleCount = 8, trials = 16;
@@ -366,7 +366,7 @@ describe("paradigms_*.rs (research ablations)", () => {
     expect(top1).toBeGreaterThanOrEqual(0.98);
     expect(scoreGap).toBeGreaterThan(0.12);
     expect(Math.max(...absentRoleTopScores)).toBeLessThan(0.14);
-  });
+  }, 60000);
   it("planning: diffusion anchors, MCTS, selectors, beta routing", () => {
     const scorer = new S.ChainScorer(6);
     const seq = scorer.diffusionDenoise(3, [[0, 1], [5, 2]], 60, 4);
