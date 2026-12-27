@@ -2,9 +2,27 @@
 
 Status 2026-12-19: UI beginner pass + app-wide bug hunt + unlimited local import/export done. Release artifacts run #7 SUCCESS (all four: .EXE/.APK/.Deb/AppImage). Android keystore secrets set 2026-12-19; run #8 (50550184637) desktop/bundle SUCCESS, Android Build APK FAILED: injected signing block used java.util.Properties()/java.io.FileInputStream, unresolved in Kotlin DSL (`java` = JavaPluginExtension). Fixed in scripts/patch-android-signing.py (import + Properties().apply/inputStream, self-repairing, simulation-validated); run #9/#10 still failed (PKCS12 key password must equal store password); fixed, and run #11 (50564597131, a4fcc80) SUCCESS all jobs with signed release APK (android-apk 149,479,888 B, no debug warning) + .EXE/.Deb/AppImage. **Stanley gave the go-ahead and v0.1.0 was tagged/released 2026-12-20 (see verified assets below).**
 
+## Artifact naming scheme
+
+All release assets use one uniform scheme —
+`StanPress.Beyond_<version>_<platform>-<arch>.<ext>`:
+
+| Asset | Name |
+|---|---|
+| Windows installer | `StanPress.Beyond_<version>_x64-setup.exe` (+ `.sig`) |
+| Linux .deb | `StanPress.Beyond_<version>_amd64.deb` (+ `.sig`) |
+| Linux AppImage | `StanPress.Beyond_<version>_amd64.AppImage` (+ `.sig`) |
+| Android APK | `StanPress.Beyond_<version>_android-arm64.apk` |
+| Plugin zip | `Orion-Synthexis_<plugin-version>_wordpress.zip` |
+| Updater manifest | `latest.json` (exact name required by the Tauri updater endpoint) |
+
+(Renamed 2026-12-27; earlier releases shipped the APK as
+`app-universal-release.apk`/`app-arm64-release.apk` and the plugin as
+`orion-synthexis-<version>.zip`.)
+
 ## Version proposal
 - App: **0.1.19** (consistent: package.json, package-lock, tauri.conf.json, Cargo.toml/lock, core VERSION, UpdatesPanel; Android versionName 0.1.19 / versionCode 1019 using the existing Tauri version-code scheme). Plugin Orion-Synthexis: **0.6.12** (stanpress-ai.php header + STANPRESS_AI_VERSION, readme.txt Stable tag + 0.6.12 changelog, asset version strings, test assertions).
-- v0.1.19 notes: docs/release-notes-v0.1.19.md (Cargo.lock corruption fix + v0.1.18 corpus MC calibration, KeimKern v0.3.18 parity; fully unified incl. Chimera; settings in WP Admin > Plugins; disclosures unchanged). Packages: Windows .EXE, Android .APK, Linux .Deb and AppImage, plus orion-synthexis-0.6.12.zip, latest.json + sigs.
+- v0.1.19 notes: docs/release-notes-v0.1.19.md (Cargo.lock corruption fix + v0.1.18 corpus MC calibration, KeimKern v0.3.18 parity; fully unified incl. Chimera; settings in WP Admin > Plugins; disclosures unchanged). Packages: Windows .EXE, Android .APK, Linux .Deb and AppImage, plus Orion-Synthexis_0.6.12_wordpress.zip, latest.json + sigs.
 - Publish: push, verify CI green, tag v0.1.19, tag-triggered Release workflow; verify all 9 packages attached before calling it done.
 
 ## Changelog draft (v0.1.0)

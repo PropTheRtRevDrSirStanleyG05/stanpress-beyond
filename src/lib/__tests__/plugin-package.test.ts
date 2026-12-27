@@ -45,7 +45,7 @@ describe("standalone WordPress plugin package", () => {
   it("zip is deterministic, slug-rooted, plugin files only", () => {
     const a = packagePlugin(mkdtempSync(join(tmpdir(), "spai-a-")));
     const b = packagePlugin(mkdtempSync(join(tmpdir(), "spai-b-")));
-    expect(a.outPath.endsWith("orion-synthexis-0.6.12.zip")).toBe(true);
+    expect(a.outPath.endsWith("Orion-Synthexis_0.6.12_wordpress.zip")).toBe(true);
     expect(a.sha256).toBe(b.sha256);
     const names = a.entries.map((e: { name: string }) => e.name);
     expect(names.every((n: string) => n.startsWith("stanpress-ai/"))).toBe(true);

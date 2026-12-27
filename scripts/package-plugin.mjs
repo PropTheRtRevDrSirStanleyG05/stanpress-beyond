@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Package Orion-Synthexis as a standalone WordPress plugin zip:
- *   dist/orion-synthexis-<version>.zip
+ *   dist/Orion-Synthexis_<version>_wordpress.zip
  * containing a single top folder `stanpress-ai/` (slug compatibility)
  * with only plugin files — no dev/QA/test material. Deterministic:
  * sorted entries, fixed 1980-01-01 zip timestamps, fixed permissions,
@@ -158,7 +158,7 @@ export function packagePlugin(outDir = join(root, "dist")) {
   });
   const zip = buildZip(entries);
   mkdirSync(outDir, { recursive: true });
-  const outPath = join(outDir, `orion-synthexis-${version}.zip`);
+  const outPath = join(outDir, `Orion-Synthexis_${version}_wordpress.zip`);
   writeFileSync(outPath, zip);
   return {
     outPath,

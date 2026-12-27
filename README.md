@@ -161,7 +161,7 @@ Rust toolchain.
 | Windows | NSIS `.exe` installer | No plain-binary portable build: it would ship without the bundled WordPress/Playground resources |
 | Linux | `.deb` + AppImage | WebKitGTK system libraries (see build deps) |
 | Android | `.apk` | Release signing needs a keystore secret in CI; unsigned/debug-signed builds are for testing only |
-| Standard WordPress | `orion-synthexis-<version>.zip` plugin | Orion-Synthexis standalone plugin (from v0.1.1); install via Plugins > Add New > Upload Plugin, no StanPress core needed |
+| Standard WordPress | `Orion-Synthexis_<version>_wordpress.zip` plugin | Orion-Synthexis standalone plugin (from v0.1.1); install via Plugins > Add New > Upload Plugin, no StanPress core needed |
 
 ## Quick start (users)
 

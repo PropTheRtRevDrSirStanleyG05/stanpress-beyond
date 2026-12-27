@@ -9,7 +9,7 @@ custom persona name is configured. Stored configs carrying the old
 default name upgrade automatically.
 
 Optional plugin — bundled with StanPress Beyond and also released as a
-standalone zip (`orion-synthexis-<version>.zip`, from v0.1.1) for
+standalone zip (`Orion-Synthexis_<version>_wordpress.zip`, from v0.1.1) for
 **standard WordPress** (Plugins > Add New > Upload Plugin; no
 StanPress core required, `[stanpress_ai_chat]` / block /
 `[stanpress_ai_chat harness="yes"]`, Plugins > Orion-Synthexis) —
