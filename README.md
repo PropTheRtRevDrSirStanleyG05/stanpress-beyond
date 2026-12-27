@@ -275,7 +275,11 @@ imply endorsement.
 
 ## Status
 
-**v0.1.16 / Orion-Synthexis 0.6.9** (latency: inverted-index BM25,
+**v0.1.17 / Orion-Synthexis 0.6.10** (citation-hedge format fix:
+structured/short-form answers never prefixed, hedge metadata-only,
+KeimKern v0.3.17 parity; MC corpus/KB gating; unicode-safe
+slicing; notes in docs/release-notes-v0.1.17.md). **v0.1.16 /
+Orion-Synthexis 0.6.9** (latency: inverted-index BM25,
 batch MC bonuses; KeimKern parity: finalize citation stage, diverse
 calculator candidate, router-after-evidence; notes in
 docs/release-notes-v0.1.16.md, parity table in

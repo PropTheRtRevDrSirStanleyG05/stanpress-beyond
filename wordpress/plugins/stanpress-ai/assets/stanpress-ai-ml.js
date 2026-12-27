@@ -3353,7 +3353,7 @@
 			if (/^(return|break|continue|throw|panic!|exit|process::exit)\b/.test(t)) {
 				var next = lines.slice(i + 1).find(function (l) { return l.trim(); });
 				if (next && next.trim() !== '}' && !/^(else|case|default)/.test(next.trim())) {
-					findings.push('line ' + (i + 2) + ': possibly unreachable after "' + t.slice(0, 40) + '"');
+					findings.push('line ' + (i + 2) + ': possibly unreachable after "' + truncateSafe(t, 40) + '"');
 				}
 			}
 			if (/if\s*\(\s*(false|0)\s*\)/.test(t) || /if\s+false\b/.test(t)) {
@@ -3494,7 +3494,7 @@
 		}, 0);
 	}
 	function maskSecret(s) {
-		return s.length <= 8 ? '****' : s.slice(0, 4) + '…' + s.slice(-2) + ' (' + s.length + ' chars)';
+		return s.length <= 8 ? '****' : truncateSafe(s, 4) + '…' + tailSafe(s, 2) + ' (' + s.length + ' chars)';
 	}
 	function secretScan(text) {
 		var findings = [];
@@ -6976,6 +6976,25 @@
 	function denseInit(i, scale) {
 		return (Math.sin(i * 0.618034) + Math.cos(i * 0.31831)) * 0.5 * scale;
 	}
+	/* Unicode-safe truncation (JS char-boundary equivalent of
+	 * KeimKern's byte-slice panics): fixed .slice(0, n) can split a
+	 * surrogate pair and leave a lone surrogate. */
+	function truncateSafe(text, max) {
+		var out = String(text == null ? '' : text);
+		if (out.length <= max) return out;
+		out = out.slice(0, max);
+		var c = out.charCodeAt(out.length - 1);
+		if (c >= 0xD800 && c <= 0xDBFF) out = out.slice(0, -1);
+		return out;
+	}
+	function tailSafe(text, max) {
+		var out = String(text == null ? '' : text);
+		if (out.length <= max) return out;
+		out = out.slice(out.length - max);
+		var c = out.charCodeAt(0);
+		if (c >= 0xDC00 && c <= 0xDFFF) out = out.slice(1);
+		return out;
+	}
 	function brainTokenize(text) {
 		return String(text || '').toLowerCase().split(/[^a-z0-9\u00C0-\uFFFF]+/)
 			.filter(Boolean);
@@ -7176,9 +7195,16 @@
 		for (var pass = 0; pass < count; pass++) {
 			var changed = false;
 			CLICHES.forEach(function (pair) {
-				var pos = out.toLowerCase().indexOf(pair[0]);
-				if (pos !== -1) {
-					out = out.slice(0, pos) + pair[1] + out.slice(pos + pair[0].length);
+				/* Case-insensitive search on the ORIGINAL string: an
+				 * index taken from a lowercased copy is not valid in
+				 * the original when lowercasing changes length
+				 * (U+0130 lowercases to two code units), which could
+				 * cut mid-character. */
+				var m = new RegExp(pair[0].replace(/[.*+?^${}()|[\]\\]/g,
+					'\\$&'), 'i').exec(out);
+				if (m) {
+					out = out.slice(0, m.index) + pair[1] +
+						out.slice(m.index + m[0].length);
 					changed = true;
 				}
 			});
@@ -7429,7 +7455,7 @@
 	 * does not support are dropped (hybrid lexical+semantic verdict
 	 * from the additions verifier when loaded; lexical content-word
 	 * support otherwise), exact payloads are checked without being
-	 * rewritten except hedging an unsupported span, and a draft with
+	 * rewritten (unsupported = hedged=true metadata only), and a draft with
 	 * no supported sentence is hedged rather than asserted. Runs
 	 * inside finalize after calculator grounding, before candidate
 	 * voting -- the same stage order as KeimKern. */
@@ -7466,7 +7492,7 @@
 			var supported;
 			if (letterChoice) {
 				var words = t.slice(2).trim().toLowerCase()
-					.split(/[^a-z0-9]+/)
+					.split(/[^\p{L}\p{N}]+/u)
 					.filter(function (w) { return w.length > 3; });
 				supported = words.length > 0 &&
 					words.filter(function (w) {
@@ -7479,12 +7505,13 @@
 				return { text: draft, status:
 					'citation-hybrid[checked=1 supported=1 dropped=0 hedged=false exact=true]' };
 			}
-			if (!letterChoice && !isNumber && !isYesNo) {
-				return { text: 'Based on the passage, ' + t, status:
-					'citation-hybrid[checked=1 supported=0 dropped=0 hedged=true exact=true]' };
-			}
+			/* Structured/short-form surface is NEVER rewritten
+			 * (entailment label, MC letter, numeral, yes/no, short
+			 * span): prefixing broke one-word/structured scorers
+			 * (KeimKern run4 ANLI/CB answered=0). Hedge is
+			 * metadata-only; textual hedge is prose-branch only. */
 			return { text: draft, status:
-				'citation-hybrid[checked=1 supported=0 dropped=0 hedged=false exact=true]' };
+				'citation-hybrid[checked=1 supported=0 dropped=0 hedged=true exact=true]' };
 		}
 		var sentences = corpusSplitSentences(t)
 			.map(function (x) { return x.trim(); }).filter(Boolean);
@@ -7526,15 +7553,31 @@
 				return best * 2 >= words.length;
 			});
 		}
-		var kept = sentences.filter(function (_, i) { return verdicts[i]; });
-		var supportedCount = kept.length;
-		var dropped = sentences.length - supportedCount;
+		/* A structured label/answer sentence ("Neutral.",
+		 * "Answer: (B) ...", "B. asleep") is the answer surface,
+		 * not a passage claim: dropping it because the label word
+		 * itself is unsupported turns an answered structured
+		 * response into unanswered prose (same collapse class as
+		 * the exact-branch hedge). Protected sentences are always
+		 * kept; only unsupported prose sentences drop. */
+		var isStructured = sentences.map(function (sent) {
+			return /^(entailment|neutral|contradiction|yes|no|true|false)[.!]?$/i
+				.test(sent) ||
+				/^answer:\s*\(?[A-F]\)?\b/i.test(sent) ||
+				(/^[A-Z]\.\s/.test(sent) &&
+					sent.split(/\s+/).filter(Boolean).length <= 6);
+		});
+		var kept = sentences.filter(function (_, i) {
+			return verdicts[i] || isStructured[i];
+		});
+		var supportedCount = verdicts.filter(Boolean).length;
+		var dropped = sentences.length - kept.length;
 		if (!dropped) {
 			return { text: draft, status: 'citation-hybrid[checked=' +
 				sentences.length + ' supported=' + supportedCount +
 				' dropped=0 hedged=false]' };
 		}
-		if (supportedCount > 0) {
+		if (kept.length > 0) {
 			return { text: kept.join(' '), status:
 				'citation-hybrid[checked=' + sentences.length +
 				' supported=' + supportedCount + ' dropped=' + dropped +
@@ -12701,7 +12744,7 @@
 				self.router.record(call.tool, false);
 				throw new Error(call.tool +
 					' result failed verification: ' +
-					parsed.text.slice(0, 120));
+					truncateSafe(parsed.text, 120));
 			}
 			self.router.record(call.tool, true);
 			prev = parsed.text;

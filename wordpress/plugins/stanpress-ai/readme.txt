@@ -4,7 +4,7 @@ Tags: ai, chat, knowledge base, coding, static site
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.9
+Stable tag: 0.6.10
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,6 +81,14 @@ No. Standard WordPress is fully supported. StanPress Beyond is only
 needed for the static-export workflow.
 
 == Changelog ==
+
+= 0.6.10 =
+* Citation-hedge format fix (KeimKern parity): unsupported
+  structured/short-form answers (entailment labels, MC letters,
+  numerals, yes/no, short spans) are never prefixed with
+  "Based on the passage, " — that broke one-word/structured
+  answer formats. The hedge is recorded in citation metadata
+  (hedged=true) only; textual hedging applies to prose only.
 
 = 0.6.9 =
 * Latency + KeimKern parity: BM25 is now an inverted index (was

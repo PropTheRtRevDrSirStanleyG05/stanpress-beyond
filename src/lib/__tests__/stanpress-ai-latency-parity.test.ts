@@ -152,7 +152,7 @@ describe("parity: finalize citation stage + router-after-evidence", () => {
     expect(out.text).not.toContain("interplanetary");
   });
 
-  it("exact payload citation check hedges unsupported span", () => {
+  it("exact payload citation check hedges in metadata only, surface intact", () => {
     const S = load(["stanpress-ai.js", "stanpress-ai-ml.js"]);
     const brain = new S.StanPressAI.Brain({});
     const exec = S.StanPressAIML.createExecutive(brain);
@@ -161,8 +161,20 @@ describe("parity: finalize citation stage + router-after-evidence", () => {
       "Question: What does it cover?";
     const out = exec.finalizeAnswer(query, "lifetime repairs",
       "retrieval", 0.9);
-    expect(out.text).toBe("Based on the passage, lifetime repairs");
+    // Regression (KeimKern run4): prefixing short-form answers
+    // ("Based on the passage, neutral") broke one-word scorers.
+    expect(out.text).toBe("lifetime repairs");
     expect(out.citation).toContain("hedged=true exact=true");
+    const nli = "Premise: A man in a blue shirt is standing on a " +
+      "ladder cleaning a window on a tall building downtown.\n" +
+      "Hypothesis: The man is asleep in bed at home right now.\n" +
+      "Answer with one word: entailment, neutral, or contradiction?";
+    for (const label of ["neutral", "entailment", "contradiction",
+      "yes", "no", "B. asleep", "42"]) {
+      const o = exec.finalizeAnswer(nli, label, "nli", 0.75);
+      expect(o.text).toBe(label);
+      expect(o.citation).toContain("hedged=true exact=true");
+    }
   });
 
   it("router final reflects evidence, not just provisional", () => {

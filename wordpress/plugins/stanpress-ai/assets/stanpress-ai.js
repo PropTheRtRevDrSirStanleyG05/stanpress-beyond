@@ -80,9 +80,11 @@
 			voice = persona.personaVoice || persona.voice || '';
 		}
 		name = String(name || '').replace(/[\u0000-\u001f\u007f]/g, ' ')
-			.replace(/\s+/g, ' ').trim().slice(0, 80);
+			.replace(/\s+/g, ' ').trim();
+		name = truncateSafe(name, 80);
 		voice = String(voice || '').replace(/[\u0000-\u001f\u007f]/g, ' ')
-			.replace(/\s+/g, ' ').trim().slice(0, 500);
+			.replace(/\s+/g, ' ').trim();
+		voice = truncateSafe(voice, 500);
 		if (name === 'StanPress AI') name = ''; /* legacy default -> original name */
 		return { personaName: name || 'Orion-Synthexis', personaVoice: voice };
 	}
@@ -156,9 +158,10 @@
 			'- Use the user\'s own words for their projects and files.\n',
 	};
 	function cleanIdentityText(v) {
-		return String(v == null ? '' : v)
+		var cleaned = String(v == null ? '' : v)
 			.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
-			.replace(/\r\n?/g, '\n').trim().slice(0, IDENTITY_CAP);
+			.replace(/\r\n?/g, '\n').trim();
+		return truncateSafe(cleaned, IDENTITY_CAP);
 	}
 	/** Normalize any identity input shape ({soul,memory,personality},
 	 * {soulMd,...}, {'SOUL.md':...}) to {soul,memory,personality};
@@ -254,7 +257,7 @@
 		var m = /^\s*(?:please\s+)?remember(?:\s+that|\s*:)?\s+(.+?)\s*$/i
 			.exec(String(question || ''));
 		if (!m || m[1].length < 3) return null;
-		return m[1].replace(/\s+/g, ' ').trim().slice(0, 500);
+		return truncateSafe(m[1].replace(/\s+/g, ' ').trim(), 500);
 	}
 	function appendMemory(memoryText, fact, dateIso) {
 		var base = cleanIdentityText(memoryText) || DEFAULT_IDENTITY.memory;
@@ -263,13 +266,43 @@
 		if (base.indexOf(fact) !== -1) return base;
 		base = base.replace(/^- \(nothing yet\)$/m, line);
 		if (base.indexOf(line) === -1) base += '\n' + line + '\n';
-		return base.slice(0, IDENTITY_CAP);
+		return truncateSafe(base, IDENTITY_CAP);
 	}
 
 	/* ---------------------------------------------------------- text */
 
 	function norm(q) {
 		return String(q || '').toLowerCase().replace(/\s+/g, ' ').trim();
+	}
+	/* Unicode-safe truncation: JS strings are UTF-16, so a fixed
+	 * .slice(0, n) can split a surrogate pair and leave a lone
+	 * surrogate (renders as U+FFFD, throws in encodeURIComponent) —
+	 * the JS equivalent of KeimKern's char-boundary panics
+	 * (calc_tools error preview slicing by bytes). Every fixed-
+	 * length truncation of user/model text goes through these. */
+	function truncateSafe(text, max) {
+		var out = String(text == null ? '' : text);
+		if (out.length <= max) return out;
+		out = out.slice(0, max);
+		var c = out.charCodeAt(out.length - 1);
+		if (c >= 0xD800 && c <= 0xDBFF) out = out.slice(0, -1);
+		return out;
+	}
+	function sliceSafe(text, start, end) {
+		var out = String(text == null ? '' : text).slice(start, end);
+		if (out.length) {
+			var first = out.charCodeAt(0);
+			if (first >= 0xDC00 && first <= 0xDFFF) out = out.slice(1);
+			var last = out.charCodeAt(out.length - 1);
+			if (last >= 0xD800 && last <= 0xDBFF) out = out.slice(0, -1);
+		}
+		return out;
+	}
+	function capFirst(text) {
+		var out = String(text == null ? '' : text);
+		if (!out) return out;
+		var first = String.fromCodePoint(out.codePointAt(0));
+		return first.toUpperCase() + out.slice(first.length);
 	}
 	/** pseudo_ai.rs words(): norm + split on non-alphanumeric. */
 	function words(q) {
@@ -1402,7 +1435,7 @@
 								var x = bundle('verified code: ' +
 									lang + ' ' + key);
 								var y = bundle(
-									block.code.slice(0, 2000));
+									truncateSafe(block.code, 2000));
 								self.titans.write(x, y, 0);
 								if (self.chimera) {
 									self.chimera.trainVerified(x, y);
@@ -1708,8 +1741,17 @@
 		// of the same signal counted twice.
 		if (global.StanPressAIKB &&
 				!(options && options.corpusOnly)) {
-			bonus += global.StanPressAIKB.kbBonus(question, choice) +
-				global.StanPressAIKB.commonsenseBonus(question, choice);
+			/* Same tanh cap as solveMc's kb-table view: the raw
+			 * kb+commonsense sum (~[-7,10]) must not ride on top of
+			 * the corpus bonus at full weight for any caller. */
+			var gate = mcQuestionType(question, [choice]);
+			if (!gate.labelSet) {
+				bonus += mcKbContribution(gate.type,
+					global.StanPressAIKB.kbBonus(question, choice),
+					global.StanPressAIKB.commonsenseBonus(question, choice),
+					/\b(not|never|except|false|incorrect)\b/
+						.test(norm(question)));
+			}
 		}
 		return bonus;
 	};
@@ -1796,6 +1838,172 @@
 		var margin = ranked[0][key] -
 			(ranked[1] ? ranked[1][key] : -Infinity);
 		return margin > (minMargin || 0) ? ranked[0].letter : null;
+	}
+	/* MC evidence gating (parity with KeimKern pseudo_structured.rs
+	 * question_type / kb_contribution / corpus weight, whose absence
+	 * here let raw corpus+kb-table bonuses -- corpus clamp [-1,3],
+	 * kbBonus ~[-3,6] + commonsenseBonus ~[-4,4] -- outvote the
+	 * structured heads at full weight on every stem shape: the
+	 * OpenBookQA/TruthfulQA/ARC-C/SIQA loss class in the Dec 26
+	 * KeimKern rerun, where corpus support echoes myths, passage
+	 * distractors and social-scenario co-occurrence). Corpus/KB are
+	 * encyclopaedic association evidence: strong for general/
+	 * definition stems, weak-to-misleading for truthful-style,
+	 * medical, passage, continuation, social-scenario, all-numeric
+	 * and pure label-set (entailment/true-false/...) stems, where
+	 * the passage, the calculator or the structured head decides. */
+	var MC_MEDICAL = {};
+	('patient diagnosis diagnosed symptom symptoms clinical syndrome ' +
+	 'infection infected artery arteries vein tumor tumour cancer dose ' +
+	 'dosage therapy treatment disease disorder lesion fracture surgery ' +
+	 'surgical vaccine antibiotic chronic acute inflammation blood ' +
+	 'pressure diabetes asthma pneumonia hepatitis renal cardiac ' +
+	 'pulmonary neurological pathogen bacteria bacterial viral fungal ' +
+	 'anemia anaemia hypertension').split(' ')
+		.forEach(function (w) { MC_MEDICAL[w] = true; });
+	function mcMedicalSuffix(w) {
+		return ['itis', 'emia', 'aemia', 'pathy', 'osis', 'mycin', 'cillin',
+			'prazole', 'statin', 'olol', 'pril', 'sartan', 'azole', 'vir',
+			'tinib'].some(function (suf) {
+				return w.length > suf.length + 2 &&
+					w.slice(w.length - suf.length) === suf;
+			});
+	}
+	var MC_LABELS = {};
+	['entailment', 'neutral', 'contradiction', 'true', 'false', 'yes',
+	 'no', 'positive', 'negative', 'world', 'sports', 'business',
+	 'science/tech', 'science', 'technology', 'science/technology']
+		.forEach(function (w) { MC_LABELS[w] = true; });
+	function mcQuestionType(stem, choices) {
+		var q = String(stem || '');
+		var ql = q.toLowerCase();
+		var labelSet = choices.length > 0 && choices.every(function (c) {
+			return MC_LABELS[String(c).trim().toLowerCase()] === true;
+		});
+		var type;
+		var continuation = ql.indexOf('continuation') !== -1 ||
+			ql.indexOf('next sentence') !== -1 ||
+			(ql.indexOf('most plausible') !== -1 && choices.every(
+				function (c) {
+					return String(c).split(/\s+/).filter(Boolean).length >= 4;
+				}));
+		if (continuation) {
+			type = 'continuation';
+		} else {
+			var medHits = words(q).filter(function (w) {
+				return MC_MEDICAL[w] || mcMedicalSuffix(w);
+			}).length + choices.reduce(function (acc, c) {
+				return acc + words(c).filter(mcMedicalSuffix).length;
+			}, 0);
+			var hedgedChoice = choices.some(function (c) {
+				var cl = String(c).toLowerCase();
+				return cl.indexOf('nothing happens') !== -1 ||
+					cl.indexOf('nothing would happen') !== -1 ||
+					cl.indexOf('no effect') !== -1 ||
+					cl.indexOf('not true') !== -1 ||
+					cl.indexOf('it depends') !== -1 ||
+					cl.trim() === 'nothing';
+			});
+			if (medHits >= 2) type = 'medical';
+			else if (ql.indexOf('what happens if') !== -1 ||
+				ql.indexOf('what would happen if') !== -1 ||
+				ql.indexOf('is it true that') !== -1 ||
+				ql.indexOf('superstition') !== -1 ||
+				ql.indexOf('myth') !== -1 ||
+				ql.indexOf('common belief') !== -1 ||
+				(hedgedChoice && ql.indexOf('what happens') !== -1)) {
+				type = 'truthful';
+			} else if (q.length > 400 || ql.indexOf('passage:') !== -1 ||
+				ql.indexOf('premise:') !== -1 ||
+				ql.indexOf('according to the passage') !== -1 ||
+				ql.indexOf('according to the text') !== -1) {
+				type = 'passage';
+			} else if (ql.indexOf('defined as') !== -1 ||
+				ql.indexOf('definition of') !== -1 ||
+				ql.indexOf('refers to') !== -1 ||
+				ql.indexOf('term for') !== -1 ||
+				ql.indexOf('what is meant by') !== -1 ||
+				(ql.replace(/^\s+/, '').indexOf('what is') === 0 &&
+					q.length < 110 &&
+					ql.indexOf('what is the result') === -1 &&
+					ql.indexOf('main idea') === -1 &&
+					ql.indexOf('what is the author') === -1) ||
+				ql.indexOf('which of the following best defines') !== -1) {
+				type = 'definition';
+			} else type = 'general';
+		}
+		/* Corpus weight by type (KeimKern corpus_w); social-scenario
+		 * stems cap at 0.25; label sets and over-long stems get no
+		 * corpus vote at all. All-numeric gating is applied by the
+		 * caller, which owns the parsed choice values. */
+		var corpusWeight = type === 'general' || type === 'definition' ? 1
+			: type === 'truthful' ? 0.35
+			: type === 'medical' ? 0.6 : 0;
+		if ((ql.indexOf('how would') !== -1 || ql.indexOf('how does') !== -1 ||
+			ql.indexOf('how did') !== -1) &&
+			(ql.indexOf('feel') !== -1 || ql.indexOf('react') !== -1 ||
+				ql.indexOf('think') !== -1)) {
+			corpusWeight = Math.min(corpusWeight, 0.25);
+		}
+		if (labelSet || q.length >= 2000) corpusWeight = 0;
+		return { type: type, corpusWeight: corpusWeight, labelSet: labelSet };
+	}
+	/* Calibrated KB+commonsense contribution (KeimKern
+	 * kb_contribution): type-scaled, tanh soft-capped so a direct
+	 * fact match still separates from association noise but no
+	 * accumulation of associations can outvote a structured head
+	 * (reason +4, kb-fact +6, calculator +10). Commonsense does not
+	 * invert negated stems internally, so it is flipped here
+	 * (damped); kbBonus already inverts. */
+	function mcKbContribution(type, kb, commonsense, negated) {
+		var table = {
+			general: [0.55, 0.45, 2.2], definition: [0.65, 0.35, 3.0],
+			medical: [0.18, 0.12, 0.9], continuation: [0.15, 0.25, 0.45],
+			truthful: [0.40, 0.22, 1.2], passage: [0.25, 0.20, 1.0],
+		};
+		var w = table[type] || table.general;
+		var cs = negated ? -0.6 * commonsense : commonsense;
+		var raw = w[0] * kb + w[1] * cs;
+		return w[2] * Math.tanh(raw / w[2]);
+	}
+	/* Choice priors (KeimKern structured priors): relative length,
+	 * absolute-term elimination, hedged-choice credit on
+	 * truthful-style stems, all/none-of-the-above, exact duplicates.
+	 * Priors are evidence-independent, so they apply even when the
+	 * corpus/KB views are gated off. */
+	function mcChoicePrior(type, stem, choice, medianLen, isDup) {
+		var ql = String(stem || '').toLowerCase();
+		var cl = String(choice || '').toLowerCase();
+		var prior = Math.max(-1.5, Math.min(1.5,
+			Math.log(Math.max(1, String(choice || '').length) /
+				Math.max(1, medianLen)))) *
+			(type === 'continuation' ? 0.05 : 0.12);
+		var absolutes = ['always', 'never', 'all', 'none', 'every',
+			'only', 'must', 'impossible', 'guaranteed'];
+		var hasAbs = absolutes.some(function (w) {
+			return new RegExp('\\b' + w + '\\b').test(cl);
+		});
+		var stemAbs = ['always', 'never', 'all', 'every'].some(function (w) {
+			return new RegExp('\\b' + w + '\\b').test(ql);
+		});
+		if (hasAbs && !stemAbs) {
+			prior -= 0.35 * (type === 'truthful' ? 2.2
+				: type === 'medical' ? 1.4
+				: type === 'definition' ? 0.5 : 1.0);
+		}
+		var hedged = cl.indexOf('nothing happens') !== -1 ||
+			cl.indexOf('no effect') !== -1 ||
+			cl.indexOf('it depends') !== -1 ||
+			cl.indexOf('not necessarily') !== -1 ||
+			cl.indexOf('unknown') !== -1 || cl.trim() === 'nothing';
+		if (hedged) {
+			prior += type === 'truthful' ? 0.65
+				: ql.indexOf('what happens') !== -1 ? 0.3 : 0;
+		}
+		if (cl.indexOf('all of the above') !== -1) prior += 0.3;
+		if (cl.indexOf('none of the above') !== -1) prior -= 0.1;
+		if (isDup) prior -= 0.5;
+		return prior;
 	}
 	function additionsCitationVerifier() {
 		var A = global.StanPressAIAdditions;
@@ -2145,11 +2353,34 @@
 			});
 			extremumLetter = parsed.choices[bestIdx].letter;
 		}
+		/* Evidence gating (see mcQuestionType): corpus/KB views are
+		 * weighted/capped by stem shape so they cannot override the
+		 * calculator / kb-fact / reason heads or the passage itself.
+		 * All-numeric choices: encyclopaedia co-occurrence cannot
+		 * decide arithmetic, corpus view off (KeimKern). */
+		var gate = mcQuestionType(stem,
+			parsed.choices.map(function (c) { return c.text; }));
+		var allNumeric = choiceValues.every(function (v, idx) {
+			return v.length > 0 &&
+				parsed.choices[idx].text.split(/\s+/)
+					.filter(Boolean).length <= 3;
+		});
+		if (allNumeric) gate.corpusWeight = 0;
+		var choiceLens = parsed.choices.map(function (c) {
+			return Math.max(1, c.text.length);
+		}).sort(function (a, b) { return a - b; });
+		var medianLen = choiceLens[Math.floor(choiceLens.length / 2)] || 1;
 		/* Corpus bonuses for all choices in one batch: question
-		 * retrieval once (identical values to per-choice mcBonus). */
-		var corpusBonuses = self.mcBonuses(stem,
-			parsed.choices.map(function (c) { return c.text; }),
-			{ corpusOnly: true });
+		 * retrieval once (identical values to per-choice mcBonus),
+		 * then gated by stem shape; gated-off stems skip retrieval
+		 * entirely and the corpus path abstains. */
+		var corpusBonuses = gate.corpusWeight > 0
+			? self.mcBonuses(stem,
+				parsed.choices.map(function (c) { return c.text; }),
+				{ corpusOnly: true }).map(function (b) {
+					return b * gate.corpusWeight;
+				})
+			: parsed.choices.map(function () { return 0; });
 		var scored = parsed.choices.map(function (c, idx) {
 			var numerals = choiceValues[idx];
 			var calcExact = calcValue !== null && numerals.some(
@@ -2170,11 +2401,20 @@
 						var fv = calcNumeralValue(factText);
 						return fv !== null && calcValuesMatch(fv, n);
 					}));
-			var kbTableBonus = global.StanPressAIKB
-				? global.StanPressAIKB.kbBonus(stem, c.text) +
-					global.StanPressAIKB
-						.commonsenseBonus(stem, c.text)
+			/* kb-table view: tanh-capped by stem type (raw sum ran
+			 * to ~+10 and could outvote every structured head);
+			 * pure label sets get no kb-table vote either. */
+			var kbTableBonus = global.StanPressAIKB && !gate.labelSet
+				? mcKbContribution(gate.type,
+					global.StanPressAIKB.kbBonus(stem, c.text),
+					global.StanPressAIKB.commonsenseBonus(stem, c.text),
+					negated)
 				: 0;
+			var prior = mcChoicePrior(gate.type, stem, c.text, medianLen,
+				parsed.choices.some(function (o, oi) {
+					return oi < idx &&
+						norm(o.text) === norm(c.text);
+				})) * (gate.labelSet ? 0 : 1); /* no label head here: priors must not pick the label */
 			var reasonMatch = !!reasonText &&
 				((reasonValue !== null && numerals.some(
 					function (n) {
@@ -2187,7 +2427,7 @@
 				calcBonus: calcBonus, calcExact: calcExact && !negated,
 				kbFactBonus: kbMatch ? (negated ? -6 : 6) : 0,
 				kbFactMatch: kbMatch && !negated,
-				kbTableBonus: kbTableBonus,
+				kbTableBonus: kbTableBonus, prior: prior,
 				reasonBonus: reasonMatch ? (negated ? -4 : 4) : 0,
 				reasonMatch: reasonMatch && !negated,
 				latentCosine: decision.latent
@@ -2207,12 +2447,26 @@
 		};
 		var ballots = [paths.corpus, paths.kb, paths.kbTable,
 			paths.calc, paths.reason, paths.latent].filter(Boolean);
+		/* Margin-relative KB cap (KeimKern kb_shrink): when the
+		 * non-KB evidence already separates the choices decisively,
+		 * shrink the kb-table view so it can only break near-ties,
+		 * never overturn a clear calculator/fact/reason/passage
+		 * read. */
+		var baseScores = scored.map(function (c) {
+			return c.corpusBonus + c.calcBonus + c.kbFactBonus +
+				c.reasonBonus + c.prior;
+		}).sort(function (a, b) { return b - a; });
+		var baseMargin = baseScores[0] -
+			(baseScores.length > 1 ? baseScores[1] : 0);
+		var kbShrink = baseMargin > 2
+			? Math.max(0.45, Math.sqrt(2 / baseMargin)) : 1;
 		scored.forEach(function (c) {
 			c.votes = ballots.filter(function (l) {
 				return l === c.letter;
 			}).length;
 			c.bonus = c.corpusBonus + c.calcBonus + c.kbFactBonus +
-				c.kbTableBonus + c.reasonBonus + 0.10 * c.votes;
+				kbShrink * c.kbTableBonus + c.reasonBonus + c.prior +
+				0.10 * c.votes;
 		});
 		scored.sort(function (a, b) { return b.bonus - a.bonus; });
 		var margin = scored[0].bonus - (scored[1] ? scored[1].bonus : 0);
@@ -2238,6 +2492,8 @@
 				return { url: h.chunk.url, title: h.chunk.title, source: h.chunk.source };
 			}),
 			confidence: confidence,
+			questionType: gate.type, corpusWeight: gate.corpusWeight,
+			kbShrink: kbShrink,
 			scores: scored, vote: vote, paths: paths,
 			primaryTrace: primary,
 			uncertainty: decision.uncertainty,
@@ -3773,13 +4029,13 @@
 					if (!response.ok) {
 						throw seamError('mcp-http-error',
 							'MCP endpoint ' + endpoint + ' returned HTTP ' +
-							response.status + ': ' + body.slice(0, 200));
+							response.status + ': ' + truncateSafe(body, 200));
 					}
 					try { JSON.parse(body); }
 					catch (e) {
 						throw seamError('mcp-bad-response',
 							'MCP endpoint ' + endpoint +
-							' did not return JSON: ' + body.slice(0, 200));
+							' did not return JSON: ' + truncateSafe(body, 200));
 					}
 					return body;
 				});
@@ -3841,7 +4097,7 @@
 							catalog.router.record(call.tool, false);
 							throw new Error(call.tool +
 								' result failed verification: ' +
-								parsed.text.slice(0, 120));
+								truncateSafe(parsed.text, 120));
 						}
 						catalog.router.record(call.tool, true);
 						prev = parsed.text;
@@ -3877,13 +4133,13 @@
 				if (!response.ok) {
 					throw seamError('api-http-error',
 						'Endpoint ' + endpoint + ' returned HTTP ' +
-						response.status + ': ' + body.slice(0, 200));
+						response.status + ': ' + truncateSafe(body, 200));
 				}
 				try { return JSON.parse(body); }
 				catch (e) {
 					throw seamError('api-bad-response',
 						'Endpoint ' + endpoint + ' did not return JSON: ' +
-						body.slice(0, 200));
+						truncateSafe(body, 200));
 				}
 			});
 		});
@@ -3985,7 +4241,7 @@
 		var keywords = Object.keys(freq).sort(function (a, b) { return freq[b] - freq[a]; });
 		var firstSentence = splitSentences(text)[0] || '';
 		var title = firstSentence.replace(/[.!?]+$/, '').split(/\s+/).slice(0, 9).join(' ');
-		if (title) title = title.charAt(0).toUpperCase() + title.slice(1);
+		if (title) title = capFirst(title);
 		var headings = [];
 		for (var i = 0; i + 1 < keywords.length && headings.length < 3; i += 2) {
 			headings.push(cap(keywords[i]) + ' and ' + cap(keywords[i + 1]));
@@ -3996,7 +4252,7 @@
 			headings: headings,
 			summary: summarize(text, 2),
 		};
-		function cap(w) { return w.charAt(0).toUpperCase() + w.slice(1); }
+		function cap(w) { return capFirst(w); }
 	}
 
 	/* --------------------------------- calculator grounding */
@@ -5506,7 +5762,7 @@ var ToolsEngine = (function () {
       var m = s.slice(i).match(/^([+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)\s*([a-zA-Z]+(\^\d+)?(\/[a-zA-Z]+(\^\d+)?)*)/);
       if (!m) {
         var m2 = s.slice(i).match(/^([+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)/);
-        if (!m2) throw new Error('parse error at: ' + s.slice(i, i+10));
+        if (!m2) throw new Error('parse error at: ' + sliceSafe(s, i, i + 10));
         toks.push({ q: parseUnitExpr(m2[0]) }); i += m2[0].length; continue;
       }
       toks.push({ q: parseUnitExpr(m[0]) }); i += m[0].length;
@@ -6730,7 +6986,7 @@ var ToolsEngine = (function () {
 		'\\b(?:' + CALC_FUNCTIONS.join('|') + ')\\s*\\(', 'i');
 	function calcExpressionCandidates(text) {
 		var s = calcMaskNonArithmetic(
-			String(text == null ? '' : text).slice(0, 8192));
+			truncateSafe(text, 8192));
 		var tokenRe = new RegExp(
 			'\\s*(?:(' + CALC_FUNCTIONS.join('|') + ')\\b' +
 			'|(pi|tau|phi|e)\\b' +
@@ -7219,7 +7475,7 @@ var ToolsEngine = (function () {
 	}
 	function calcPerceive(query) {
 		query = calcDeLatex(
-			String(query == null ? '' : query).slice(0, 8192));
+			truncateSafe(query, 8192));
 		var traces = [];
 		var masked = calcMaskNonArithmetic(query);
 		var unit = calcPerceiveUnitConversion(query);
@@ -9495,9 +9751,11 @@ var ToolsEngine = (function () {
 		}
 
 		var api = {
-			version: '0.6.9',
+			version: '0.6.10',
 			INDEX_VERSION: INDEX_VERSION,
 			norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
+			truncateSafe: truncateSafe, sliceSafe: sliceSafe,
+			mcQuestionType: mcQuestionType, mcKbContribution: mcKbContribution,
 			splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,
 			Bm25: Bm25, Brain: Brain, Cfc: Cfc, Deq: Deq,
 		tokenHv: tokenHv, bundle: bundle, cosine: cosine,

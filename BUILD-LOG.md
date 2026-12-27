@@ -1446,3 +1446,33 @@
   via async finalize). Parity table docs/interconnection-parity.md
   (identical in KeimKern). App 0.1.15->0.1.16, plugin 0.6.8->0.6.9.
   Release notes docs/release-notes-v0.1.16.md.
+
+- 2026-12-26 — Benchmark-parity fix (KeimKern rerun losses: NLI
+  answered collapse, OpenBookQA/TruthfulQA/ARC-C/SIQA down,
+  char-boundary panics; StanPress equivalent mechanisms audited
+  and fixed, no version bump, no push/release). Citation stage:
+  exact/structured payloads never rewritten (unsupported =
+  hedged=true metadata only; textual "Based on the passage,"
+  hedge is prose-only) and structured label/answer sentences are
+  protected from dropping in the prose branch. MC: corpus/KB
+  evidence gated by stem shape mirroring KeimKern
+  pseudo_structured.rs (question_type, corpus_w: passage/
+  continuation/label-set/all-numeric 0, truthful 0.35, medical
+  0.6, social cap 0.25; kb_contribution tanh caps 0.45–3.0;
+  margin-relative kb_shrink; choice priors) so association
+  bonuses cannot override calculator/kb-fact/reason heads or the
+  passage; general/definition corpus weight stays 1 (gains kept).
+  Unicode: truncateSafe/sliceSafe/tailSafe/capFirst across
+  executive paths (persona, identity, memory, calc input + parse-
+  error preview, error bodies, suggestMeta), denoisingRewrite
+  searches the original string (lowercase-index invalidation),
+  citation letter-choice words are unicode-letter split. New
+  stanpress-ai-benchmark-parity.test.ts 14/14.
+
+- 2026-12-26 — v0.1.17 / plugin 0.6.10 citation-hedge format fix
+  (KeimKern v0.3.17 parity): structured/short-form answers never
+  prefixed "Based on the passage, ", hedge metadata-only,
+  structured label sentences protected; includes benchmark-parity
+  round above (MC corpus/KB gating, unicode-safe slicing).
+  Targeted tests 91/91. Release notes docs/release-notes-v0.1.17.md.
+  App 0.1.16->0.1.17, plugin 0.6.9->0.6.10.
