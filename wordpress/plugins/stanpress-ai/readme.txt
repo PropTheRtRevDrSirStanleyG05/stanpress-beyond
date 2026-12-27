@@ -4,7 +4,7 @@ Tags: ai, chat, knowledge base, coding, static site
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.8
+Stable tag: 0.6.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,6 +81,17 @@ No. Standard WordPress is fully supported. StanPress Beyond is only
 needed for the static-export workflow.
 
 == Changelog ==
+
+= 0.6.9 =
+* Latency + KeimKern parity: BM25 is now an inverted index (was
+  O(N^2) index build + linear-scan search), MC corpus bonuses are
+  batched (question retrieval once for all choices, identical
+  values), posting lookups binary-searched.
+* Finalize stage parity with KeimKern: citation stage drops
+  passage-unsupported sentences, calculator-verified candidate
+  joins voting with an evidence bonus, reasoning checkpoint
+  failures penalise varied candidates, router decides after
+  evidence and learns from the verified outcome.
 
 = 0.6.8 =
 * Architecture interconnection: MC/format parsing and calculator

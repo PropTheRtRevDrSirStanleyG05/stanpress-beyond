@@ -321,43 +321,68 @@
 	/* ---------------------------------------------------------- BM25 */
 	/* Faithful port of pseudo_ai.rs Bm25 (k1=1.5, b=0.75). */
 
+	/* BM25 over an inverted index (latency parity with KeimKern
+	 * pseudo_corpus.rs, 2026-12-26): previously `add` recomputed the
+	 * corpus token total over every doc on every add (O(N^2) index
+	 * build at KnowledgeBase construction) and `search` linearly
+	 * scanned every doc, recomputing each doc length per query.
+	 * Postings + precomputed doc lengths give identical scores and
+	 * ordering (score desc, doc index asc on ties -- the old stable
+	 * sort over doc-order pushes) in O(postings of query terms). */
 	function Bm25() {
 		this.docs = [];
-		this.tf = [];
+		this.docLen = [];
+		this.postings = Object.create(null); // term -> [[doc, tf], ...]
 		this.df = Object.create(null);
+		this.totalLen = 0;
 		this.avgLen = 0;
 	}
 	Bm25.prototype.add = function (doc) {
 		var toks = words(doc);
 		var tf = Object.create(null);
 		toks.forEach(function (t) { tf[t] = (tf[t] || 0) + 1; });
-		for (var k in tf) this.df[k] = (this.df[k] || 0) + 1;
+		var docId = this.docs.length;
+		for (var k in tf) {
+			this.df[k] = (this.df[k] || 0) + 1;
+			(this.postings[k] || (this.postings[k] = []))
+				.push([docId, tf[k]]);
+		}
 		this.docs.push(String(doc));
-		this.tf.push(tf);
-		var total = 0;
-		this.tf.forEach(function (m) { for (var key in m) total += m[key]; });
-		this.avgLen = total / Math.max(1, this.docs.length);
+		this.docLen.push(toks.length);
+		this.totalLen += toks.length;
+		this.avgLen = this.totalLen / Math.max(1, this.docs.length);
 	};
 	Bm25.prototype.search = function (q) {
 		var k1 = 1.5, b = 0.75, nDocs = this.docs.length, self = this;
 		var qWords = words(q);
-		var scores = [];
-		this.tf.forEach(function (tf, i) {
-			var len = 0;
-			for (var key in tf) len += tf[key];
-			var score = 0;
-			qWords.forEach(function (w) {
-				var f = tf[w] || 0;
-				if (!f) return;
-				var df = self.df[w] || 0;
-				var idf = Math.log((nDocs - df + 0.5) / (df + 0.5) + 1.0);
-				score += idf * f * (k1 + 1.0) /
-					(f + k1 * (1.0 - b + b * len / Math.max(1.0, self.avgLen)));
+		var scores = Object.create(null);
+		var touched = [];
+		/* Per-doc additions happen in qWords order, exactly as the
+		 * old linear scan accumulated them (duplicate query words
+		 * count per occurrence, as before). */
+		qWords.forEach(function (w) {
+			var plist = self.postings[w];
+			if (!plist) return;
+			var df = self.df[w] || 0;
+			var idf = Math.log((nDocs - df + 0.5) / (df + 0.5) + 1.0);
+			plist.forEach(function (entry) {
+				var i = entry[0], f = entry[1];
+				var len = self.docLen[i];
+				var add = idf * f * (k1 + 1.0) /
+					(f + k1 * (1.0 - b + b * len /
+						Math.max(1.0, self.avgLen)));
+				if (scores[i] === undefined) {
+					scores[i] = add;
+					touched.push(i);
+				} else {
+					scores[i] += add;
+				}
 			});
-			if (score > 0) scores.push([i, score]);
 		});
-		scores.sort(function (a, c) { return c[1] - a[1]; });
-		return scores;
+		return touched
+			.filter(function (i) { return scores[i] > 0; })
+			.map(function (i) { return [i, scores[i]]; })
+			.sort(function (a, c) { return c[1] - a[1] || a[0] - c[0]; });
 	};
 
 	/* ------------------------------------------- HDC + CfC + DEQ brain */
@@ -827,18 +852,14 @@
 							[]).length,
 					].join('|');
 				}
-				/* Router/governor learn from the measured outcome:
-				 * calculator-verified counts as success, otherwise
-				 * the core's own uncertainty is the label proxy. */
+				/* Governor learns latency here; the ROUTER learns
+				 * only from the verified outcome in finalize
+				 * (router-after-evidence, KeimKern parity) -- the
+				 * provisional choice above only governed how much
+				 * reasoning compute ran. */
 				if (routerChoice && this.plus) {
 					var latencyMs = rout.report.latencyMs != null
 						? rout.report.latencyMs : null;
-					this.plus.router.learn(routerChoice.taskType,
-						effectivePreset,
-						!!primaryTrace ||
-							rout.uncertainty < 0.5,
-						latencyMs,
-						{ uncertainty: routerChoice.uncertainty });
 					if (latencyMs != null) {
 						this.plus.governor.recordLatency(latencyMs);
 					}
@@ -1596,24 +1617,56 @@
 	/** Corpus MC bonus (pseudo_corpus.rs): support=0.5*coverage+
 	 * 0.3*choice-doc+0.2*phrase, bonus=conf*(-1+4*support) clamp[-1,3],
 	 * negated stem x-0.7. Site KB stands in for the SimpleWiki corpus. */
-	KnowledgeBase.prototype.mcBonus = function (question, choice, options) {
+	/* Batch form (latency parity with KeimKern mc_bonuses): the
+	 * question search (which also runs Brain.think), hit weights and
+	 * normalised hit haystacks are computed ONCE for all choices
+	 * instead of once per choice. Bonuses are identical to calling
+	 * mcBonus per choice. */
+	KnowledgeBase.prototype.mcBonuses = function (question, choices, options) {
 		var qTerms = contentWords(question);
+		if (!this.chunks.length) return choices.map(function () { return 0; });
+		var hits = this.search(question, 10);
+		var top = hits.length ? (hits[0].bm25 || 1) : 1;
+		var confidence = top / (top + 3);
+		var hitTexts = hits.map(function (hit) {
+			return (hit.chunk.title + ' ' + hit.chunk.text).toLowerCase();
+		});
+		var hitWeights = hits.map(function (hit) {
+			return Math.pow((hit.bm25 || 0) / top, 3);
+		});
+		var hitNorms = hits.slice(0, 8).map(function (hit) {
+			return {
+				title: norm(hit.chunk.title),
+				hay: norm(hit.chunk.title + ' ' + hit.chunk.text),
+			};
+		});
+		var self = this;
+		return choices.map(function (choice) {
+			return self.mcBonusPrepared(question, choice, options, {
+				qTerms: qTerms, hits: hits, confidence: confidence,
+				hitTexts: hitTexts, hitWeights: hitWeights,
+				hitNorms: hitNorms,
+			});
+		});
+	};
+	KnowledgeBase.prototype.mcBonus = function (question, choice, options) {
+		return this.mcBonuses(question, [choice], options)[0];
+	};
+	KnowledgeBase.prototype.mcBonusPrepared = function (
+			question, choice, options, prep) {
+		var qTerms = prep.qTerms;
 		var cTerms = contentWords(choice).filter(function (w) {
 			return qTerms.indexOf(w) === -1;
 		}).slice(0, 12);
-		if (!cTerms.length || !this.chunks.length) return 0;
-		var hits = this.search(question, 10);
-		if (!hits.length) return 0;
-		var top = hits[0].bm25 || 1;
-		var confidence = top / (top + 3);
+		if (!cTerms.length || !prep.hits.length) return 0;
+		var confidence = prep.confidence;
 		var coverage = 0;
 		cTerms.forEach(function (term) {
 			var best = 0;
-			hits.forEach(function (hit) {
-				var weight = Math.pow((hit.bm25 || 0) / top, 3);
-				var text = (hit.chunk.title + ' ' + hit.chunk.text).toLowerCase();
+			prep.hitTexts.forEach(function (text, idx) {
 				var tf = text.split(term).length - 1;
-				if (tf) best = Math.max(best, weight * tf / (tf + 1.5));
+				if (tf) best = Math.max(best,
+					prep.hitWeights[idx] * tf / (tf + 1.5));
 			});
 			coverage += Math.min(1, best);
 		});
@@ -1621,26 +1674,33 @@
 		var choiceHits = this.search(choice, 5);
 		var choiceDoc = 0;
 		if (choiceHits.length) {
-			var docText = (choiceHits[0].chunk.title + ' ' + choiceHits[0].chunk.text).toLowerCase();
+			var docText = (choiceHits[0].chunk.title + ' ' +
+				choiceHits[0].chunk.text).toLowerCase();
 			var qCov = qTerms.length
-				? qTerms.filter(function (w) { return docText.indexOf(w) !== -1; }).length / qTerms.length
+				? qTerms.filter(function (w) {
+					return docText.indexOf(w) !== -1;
+				}).length / qTerms.length
 				: 0;
 			choiceDoc = qCov;
 		}
 		var phrase = 0;
 		var phraseText = norm(choice);
 		if (phraseText.length >= 3) {
-			hits.slice(0, 8).forEach(function (hit) {
-				var weight = Math.pow((hit.bm25 || 0) / top, 3);
-				if (norm(hit.chunk.title).indexOf(phraseText) !== -1) phrase = Math.max(phrase, weight);
-				else if (norm(hit.chunk.title + ' ' + hit.chunk.text).indexOf(phraseText) !== -1) {
+			prep.hitNorms.forEach(function (hit, idx) {
+				var weight = prep.hitWeights[idx];
+				if (hit.title.indexOf(phraseText) !== -1) {
+					phrase = Math.max(phrase, weight);
+				} else if (hit.hay.indexOf(phraseText) !== -1) {
 					phrase = Math.max(phrase, 0.85 * weight);
 				}
 			});
 		}
-		var support = Math.min(1, Math.max(0, 0.5 * coverage + 0.3 * choiceDoc + 0.2 * phrase));
+		var support = Math.min(1, Math.max(0,
+			0.5 * coverage + 0.3 * choiceDoc + 0.2 * phrase));
 		var bonus = confidence * (-1 + 4 * support);
-		if (/\b(not|never|except|false|incorrect)\b/.test(norm(question))) bonus *= -0.7;
+		if (/\b(not|never|except|false|incorrect)\b/.test(norm(question))) {
+			bonus *= -0.7;
+		}
 		bonus = Math.min(3, Math.max(-1, bonus));
 		// pseudo_kb.rs tables (lazy module): fact/commonsense
 		// bonuses. solveMc passes corpusOnly so the corpus vote
@@ -2085,6 +2145,11 @@
 			});
 			extremumLetter = parsed.choices[bestIdx].letter;
 		}
+		/* Corpus bonuses for all choices in one batch: question
+		 * retrieval once (identical values to per-choice mcBonus). */
+		var corpusBonuses = self.mcBonuses(stem,
+			parsed.choices.map(function (c) { return c.text; }),
+			{ corpusOnly: true });
 		var scored = parsed.choices.map(function (c, idx) {
 			var numerals = choiceValues[idx];
 			var calcExact = calcValue !== null && numerals.some(
@@ -2118,8 +2183,7 @@
 					String(reasonText)
 						.replace(/^answer[:\s]*/i, '')));
 			return { letter: c.letter, text: c.text,
-				corpusBonus: self.mcBonus(stem, c.text,
-					{ corpusOnly: true }),
+				corpusBonus: corpusBonuses[idx],
 				calcBonus: calcBonus, calcExact: calcExact && !negated,
 				kbFactBonus: kbMatch ? (negated ? -6 : 6) : 0,
 				kbFactMatch: kbMatch && !negated,
@@ -9431,7 +9495,7 @@ var ToolsEngine = (function () {
 		}
 
 		var api = {
-			version: '0.6.8',
+			version: '0.6.9',
 			INDEX_VERSION: INDEX_VERSION,
 			norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 			splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,

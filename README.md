@@ -275,8 +275,12 @@ imply endorsement.
 
 ## Status
 
-**v0.1.15 / Orion-Synthexis 0.6.8 approved for publish by Stanley
-2026-12-26** (architecture interconnection: perception/MC first,
+**v0.1.16 / Orion-Synthexis 0.6.9** (latency: inverted-index BM25,
+batch MC bonuses; KeimKern parity: finalize citation stage, diverse
+calculator candidate, router-after-evidence; notes in
+docs/release-notes-v0.1.16.md, parity table in
+docs/interconnection-parity.md). **v0.1.15 / Orion-Synthexis 0.6.8
+approved for publish by Stanley 2026-12-26** (architecture interconnection: perception/MC first,
 ledger+equation+LaTeX calculator, generator competition, independent
 MC votes, citation drop, code oracle/repair loop; fully unified incl.
 Chimera; notes in docs/release-notes-v0.1.15.md). **v0.1.14 /

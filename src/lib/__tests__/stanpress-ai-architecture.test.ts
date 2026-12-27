@@ -81,7 +81,7 @@ describe("architecture wiring through Brain + KnowledgeBase", () => {
   const AI = S.StanPressAI;
   const R = S.StanPressAIReasoningCore;
 
-  it("Brain.process routes preset, learns, governor records latency", () => {
+  it("Brain.process routes preset provisionally, governor records latency (router learns in finalize)", () => {
     const brain = new AI.Brain({
       reasoningPreset: "1b", reasoningConfig: R.tinyConfig(),
     });
@@ -96,7 +96,10 @@ describe("architecture wiring through Brain + KnowledgeBase", () => {
     expect(decision.router.abstain).toBe(false);
     expect(decision.routerStatus).toContain("router preset=1b");
     expect(decision.reasoning.preset).toBe("1b");
-    expect(brain.plus.router.outcomes).toBe(1);
+    // Router-after-evidence (KeimKern parity): the provisional
+    // process-time choice governs compute only; the router learns
+    // from the verified outcome in finalize, not here.
+    expect(brain.plus.router.outcomes).toBe(0);
     expect(brain.plus.governor.latencyEmaMs).not.toBeNull();
     console.log(`router ${decision.routerStatus}`);
   });

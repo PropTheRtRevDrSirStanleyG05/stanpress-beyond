@@ -1433,3 +1433,16 @@
   (MEMORY.md chunks retrievable in extractive, evidence bar light
   stemming). Remote main expected 0f693f2 before snapshot push.
   Untracked qa/ screenshots untouched, not committed.
+
+- 2026-12-26 — v0.1.16 / plugin 0.6.9 latency + KeimKern parity round
+  (Stanley: both repos equivalent code-wise, fixes land both).
+  Latency: Bm25 inverted index (was O(N^2) add + linear-scan search,
+  identical scores/order vs brute force), batch mcBonuses for site KB
+  + CorpusIndex (question retrieval once, identical values),
+  binary-search postings, solveMc uses batch. Parity: finalize
+  citation stage, diverse calculator candidate + evidence bonus,
+  reasoning-checkpoint penalty, router-after-evidence with verified
+  outcome record (process proxy learn removed; code outcome included
+  via async finalize). Parity table docs/interconnection-parity.md
+  (identical in KeimKern). App 0.1.15->0.1.16, plugin 0.6.8->0.6.9.
+  Release notes docs/release-notes-v0.1.16.md.

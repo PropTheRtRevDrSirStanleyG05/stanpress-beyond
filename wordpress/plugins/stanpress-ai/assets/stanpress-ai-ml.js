@@ -7424,6 +7424,129 @@
 	/** THE bottleneck: discourse plan/style, CfC+DEQ pass (core),
 	 * candidate self-consistency with protected/semantic gates,
 	 * calibrated confidence. Exact payloads pass through untouched. */
+	/* Citation stage (parity with KeimKern pseudo_brain.rs
+	 * citation_stage): passage-grounded draft sentences the passage
+	 * does not support are dropped (hybrid lexical+semantic verdict
+	 * from the additions verifier when loaded; lexical content-word
+	 * support otherwise), exact payloads are checked without being
+	 * rewritten except hedging an unsupported span, and a draft with
+	 * no supported sentence is hedged rather than asserted. Runs
+	 * inside finalize after calculator grounding, before candidate
+	 * voting -- the same stage order as KeimKern. */
+	function passageFromQuery(query) {
+		var labels = ['Passage:', 'Context:', 'Premise:'];
+		for (var li = 0; li < labels.length; li++) {
+			var pos = String(query).indexOf(labels[li]);
+			if (pos === -1) continue;
+			var rest = String(query).slice(pos + labels[li].length);
+			var end = rest.length;
+			['\nQuestion:', '\nHypothesis:', '\nAnswer ', '\nGive ',
+				'\nDoes ', '\nIs the', '\nBased on'].forEach(function (marker) {
+				var at = rest.indexOf(marker);
+				if (at !== -1) end = Math.min(end, at);
+			});
+			var passage = rest.slice(0, end).trim();
+			if (passage.split(/\s+/).filter(Boolean).length >= 8) {
+				return passage;
+			}
+		}
+		return null;
+	}
+	function citationStage(query, draft) {
+		var passage = passageFromQuery(query);
+		if (!passage) return { text: draft, status: null };
+		var t = String(draft).trim();
+		if (t.indexOf('```') === 0) return { text: draft, status: null };
+		var letterChoice = t.length > 2 && /^[A-Z]\./.test(t);
+		var wordCount = t.split(/\s+/).filter(Boolean).length;
+		var isNumber = t !== '' && isFinite(Number(t));
+		var isYesNo = /^(yes|no|true|false)$/i.test(t);
+		if (letterChoice || wordCount <= 6 || isNumber || isYesNo) {
+			var passageLower = passage.toLowerCase();
+			var supported;
+			if (letterChoice) {
+				var words = t.slice(2).trim().toLowerCase()
+					.split(/[^a-z0-9]+/)
+					.filter(function (w) { return w.length > 3; });
+				supported = words.length > 0 &&
+					words.filter(function (w) {
+						return passageLower.indexOf(w) !== -1;
+					}).length * 2 >= words.length;
+			} else {
+				supported = passageLower.indexOf(t.toLowerCase()) !== -1;
+			}
+			if (supported) {
+				return { text: draft, status:
+					'citation-hybrid[checked=1 supported=1 dropped=0 hedged=false exact=true]' };
+			}
+			if (!letterChoice && !isNumber && !isYesNo) {
+				return { text: 'Based on the passage, ' + t, status:
+					'citation-hybrid[checked=1 supported=0 dropped=0 hedged=true exact=true]' };
+			}
+			return { text: draft, status:
+				'citation-hybrid[checked=1 supported=0 dropped=0 hedged=false exact=true]' };
+		}
+		var sentences = corpusSplitSentences(t)
+			.map(function (x) { return x.trim(); }).filter(Boolean);
+		if (sentences.length < 2) return { text: draft, status: null };
+		var verdicts = null;
+		var A = global.StanPressAIAdditions;
+		if (A && typeof A.verifyCitations === 'function') {
+			try {
+				var v = A.verifyCitations(t, [passage], {
+					config: global.STANPRESS_AI_CONFIG || {},
+				});
+				if (v && v.enabled !== false && Array.isArray(v.claims) &&
+						v.claims.length === sentences.length) {
+					verdicts = v.claims.map(function (c) {
+						return c.status === 'supported';
+					});
+				}
+			} catch (e) { verdicts = null; }
+		}
+		if (!verdicts) {
+			/* Lexical fallback (additions module not loaded): a
+			 * sentence is supported when at least half its content
+			 * words appear in its best-matching passage sentence. */
+			var passageSets = corpusSplitSentences(passage).map(function (ps) {
+				return new Set(brainTokenize(ps)
+					.filter(function (w) { return w.length > 3; }));
+			});
+			verdicts = sentences.map(function (sent) {
+				var words = brainTokenize(sent)
+					.filter(function (w) { return w.length > 3; });
+				if (!words.length) return false;
+				var best = 0;
+				passageSets.forEach(function (set) {
+					var hit = words.filter(function (w) {
+						return set.has(w);
+					}).length;
+					best = Math.max(best, hit);
+				});
+				return best * 2 >= words.length;
+			});
+		}
+		var kept = sentences.filter(function (_, i) { return verdicts[i]; });
+		var supportedCount = kept.length;
+		var dropped = sentences.length - supportedCount;
+		if (!dropped) {
+			return { text: draft, status: 'citation-hybrid[checked=' +
+				sentences.length + ' supported=' + supportedCount +
+				' dropped=0 hedged=false]' };
+		}
+		if (supportedCount > 0) {
+			return { text: kept.join(' '), status:
+				'citation-hybrid[checked=' + sentences.length +
+				' supported=' + supportedCount + ' dropped=' + dropped +
+				' hedged=false]' };
+		}
+		return {
+			text: 'Based on the passage, ' +
+				t.replace(/^Based on the passage, /, ''),
+			status: 'citation-hybrid[checked=' + sentences.length +
+				' supported=0 dropped=0 hedged=true]',
+		};
+	}
 	MlBrain.prototype.finalizeAnswer = function (query, raw, mechanism, confidence) {
 		this.finalizedAnswers++;
 		/* Calculator grounding gate (core, default ON): exact
@@ -7463,6 +7586,13 @@
 				groundingReport.hedged.push(query);
 			}
 		}
+		/* Citation stage after calculator grounding (KeimKern stage
+		 * order: calc -> reasoning -> citation -> code -> router ->
+		 * voting; code verification is async in JS and runs in
+		 * finalizeAnswerAsync, which then finalises the router with
+		 * the code outcome included). */
+		var citation = citationStage(query, raw);
+		raw = citation.text;
 		this.discourse.turns++;
 		var resolved = this.discourse.resolveCoreference(query);
 		var coreference = resolved ? resolved.entity : null;
@@ -7620,6 +7750,38 @@
 					String(raw).replace(/^\s+/, ''));
 			}
 		}
+		/* Diverse candidate (parity with KeimKern finalize): the
+		 * calculator-verified rendering joins the fluency variants
+		 * in voting when the draft does not already carry the
+		 * verified value. Fluency variants of one draft are not an
+		 * ensemble; a verified candidate from another stage is. */
+		var evidenceBonus = {};
+		if (groundingReport && groundingReport.calculations &&
+				groundingReport.calculations.length &&
+				Core && Core.CalculatorGrounding &&
+				Core.CalculatorGrounding.looksLikeMath &&
+				Core.CalculatorGrounding.looksLikeMath(query)) {
+			var primary = Core.CalculatorGrounding.primaryTrace
+				? Core.CalculatorGrounding.primaryTrace(
+					query, groundingReport.calculations)
+				: groundingReport.calculations[0];
+			if (primary && typeof primary.value === 'number' &&
+					isFinite(primary.value)) {
+				var rendered = 'The answer is ' +
+					String(primary.resultText).trim() + '.';
+				var draftHasValue = Core.CalculatorGrounding
+					.numeralsIn(raw).some(function (n) {
+						var v = Number(String(n).replace(/%$/, '')
+							.replace(/,/g, ''));
+						return isFinite(v) && Math.abs(v - primary.value) <=
+							1e-9 * Math.max(Math.abs(primary.value), 1);
+					});
+				if (!draftHasValue && candidates.indexOf(rendered) === -1) {
+					evidenceBonus[rendered] = 0.85;
+					candidates.push(rendered);
+				}
+			}
+		}
 		var rawBundle = bundle32(raw);
 		var queryTerms = brainTokenize(query).filter(function (t) { return t.length > 3; });
 		function unitVec(v) {
@@ -7677,7 +7839,12 @@
 				})) return null;
 			var candBundle = bundle32(candidate);
 			var semantic = cosine32(rawBundle, candBundle);
-			if (semantic < 0.55) return null;
+			/* Evidence-backed candidates (calculator-verified) are
+			 * not paraphrases of the draft and bypass the drift
+			 * gate; their verification evidence is the score input
+			 * (KeimKern finalize voting semantics). */
+			var evBonus = evidenceBonus[candidate] || 0;
+			if (semantic < 0.55 && !evBonus) return null;
 			var coverage = !queryTerms.length ? 1 : queryTerms.filter(function (term) {
 				return candidate.toLowerCase().indexOf(term) !== -1;
 			}).length / queryTerms.length;
@@ -7698,10 +7865,18 @@
 			var varyBonus = candidate !== raw && semantic > 0.7
 				? 0.22 * (effUncertainty === null
 					? 1 : 1 - effUncertainty) : 0;
+			/* Reasoning disagreement is a selection input: failed
+			 * calculator checkpoints in the reasoning stage penalise
+			 * varied candidates, so disagreement keeps the exact
+			 * selected candidate (KeimKern reasoning_penalty). */
+			var reasoningPenalty = reasoningInfo && reasoningInfo.report
+				? Math.min((reasoningInfo.report.calcCheckpointsFailed || 0) *
+					0.08, 0.32) : 0;
 			return {
-				total: semantic + 0.3 * coverage - lengthPenalty -
+				total: semantic + evBonus + 0.3 * coverage - lengthPenalty -
 					0.4 * repetition + latentTerm + reasoningTerm +
-					uncertaintyTerm + varyBonus,
+					uncertaintyTerm + varyBonus -
+					(candidate !== raw ? reasoningPenalty : 0),
 				semantic: semantic, coverage: coverage,
 				lengthPenalty: lengthPenalty, repetition: repetition,
 				latentTerm: latentTerm, reasoningTerm: reasoningTerm,
@@ -7726,9 +7901,56 @@
 			primeError: primeError,
 			best: scoreParts(best),
 		};
-		var calibrated = this.calibration
-			? this.calibration.calibrate(confidence, uncertainty) : confidence;
+		var reasoningPenaltyFinal = reasoningInfo && reasoningInfo.report
+			? Math.min((reasoningInfo.report.calcCheckpointsFailed || 0) *
+				0.08, 0.32) : 0;
+		var calibrated = Math.max(0.01, Math.min(0.999,
+			(this.calibration
+				? this.calibration.calibrate(confidence, uncertainty)
+				: confidence) - reasoningPenaltyFinal));
 		if (this.finalizedAnswers % 32 === 0) this.consolidateMemory();
+		/* Router decision AFTER evidence (parity with KeimKern
+		 * finalize): verified calculator/citation outcomes keep the
+		 * answer at Tier 1; a corrected/hedged draft lets the
+		 * calibrated router abstain/escalate. The provisional router
+		 * choice in Brain.process only governed reasoning compute.
+		 * The router learns from this verified outcome here, not
+		 * from the process-time proxy. Code evidence is async in
+		 * JS: when the answer carries fenced code, recording is
+		 * deferred to finalizeAnswerAsync so the code outcome is
+		 * included, exactly as KeimKern includes code_reports. */
+		var evidenceVerified = confidence >= 0.85 &&
+			!(groundingReport && groundingReport.corrected &&
+				groundingReport.corrected.length) &&
+			!(groundingReport && groundingReport.hedged &&
+				groundingReport.hedged.length);
+		var routerFinal = null;
+		var provisional = primedDecision ? primedDecision.router : null;
+		if (evidenceVerified) {
+			routerFinal = {
+				preset: provisional ? provisional.preset
+					: (this.core ? this.core.reasoningPreset : null),
+				abstain: false, escalate: false,
+				evidenceVerified: true, final: true,
+			};
+		} else if (provisional) {
+			routerFinal = Object.assign({}, provisional, {
+				evidenceVerified: false, final: true,
+			});
+		}
+		if (this.core) this.core.lastRouterFinal = routerFinal;
+		var hasFencedCode = /```/.test(String(best || ''));
+		var routerRecorded = false;
+		if (!hasFencedCode && this.core && this.core.plus &&
+				this.core.plus.router && provisional &&
+				provisional.taskType) {
+			try {
+				this.core.plus.router.learn(provisional.taskType,
+					provisional.preset, evidenceVerified, null,
+					{ uncertainty: provisional.uncertainty });
+				routerRecorded = true;
+			} catch (e) { /* router learning never blocks an answer */ }
+		}
 		return {
 			text: best,
 			attribution: 'cfc-deq-brain: plan=' + plan + ' deq=' + deqIterations +
@@ -7781,12 +8003,22 @@
 			selection: selection,
 			answered: mechanism !== 'decline',
 			mechanism: mechanism,
-			router: primedDecision ? primedDecision.router || null : null,
-			routerStatus: primedDecision
+			router: routerFinal || (primedDecision
+				? primedDecision.router || null : null),
+			routerProvisional: provisional,
+			routerFinal: routerFinal,
+			routerRecorded: routerRecorded,
+			evidenceVerified: evidenceVerified,
+			citation: citation.status,
+			routerStatus: (primedDecision
 				? primedDecision.routerStatus || 'router=unknown'
-				: 'router=not-run (no reasoning prime this finalize)',
-			abstain: !!(primedDecision && primedDecision.abstain),
-			escalate: !!(primedDecision && primedDecision.escalate),
+				: 'router=not-run (no reasoning prime this finalize)') +
+				' final[evidence-verified=' + evidenceVerified + ']' +
+				(citation.status ? ' ' + citation.status : ''),
+			abstain: !!(routerFinal ? routerFinal.abstain
+				: primedDecision && primedDecision.abstain),
+			escalate: !!(routerFinal ? routerFinal.escalate
+				: primedDecision && primedDecision.escalate),
 		};
 	};
 	/** Unified-selection entry point: every surface calls this
@@ -7826,15 +8058,49 @@
 		if (!/```/.test(String(result.text || ''))) {
 			return Promise.resolve(result);
 		}
+		var self = this;
 		return this.verifyCodeAnswer(result.text,
 			options.codeVerify || {}).then(function (v) {
-			if (Core && Core.attachCodeVerification) {
-				return Core.attachCodeVerification(result, v);
+			var out = (Core && Core.attachCodeVerification)
+				? Core.attachCodeVerification(result, v) : result;
+			if (out === result && !(Core && Core.attachCodeVerification)) {
+				result.codeVerification = v;
+				result.codeVerifyLabel = v.label;
+				result.attribution += ' ' + v.status;
 			}
-			result.codeVerification = v;
-			result.codeVerifyLabel = v.label;
-			result.attribution += ' ' + v.status;
-			return result;
+			/* Router-after-evidence with the code outcome included
+			 * (KeimKern finalize includes code_reports in
+			 * evidence_verified and in the router record; JS code
+			 * verification is async, so the deferred record lands
+			 * here). Verified code keeps Tier 1; unverified code
+			 * lets the provisional router choice stand. */
+			var codeVerified = !!(v && (v.verified ||
+				v.label === 'verified'));
+			out.evidenceVerified = !!(out.evidenceVerified && codeVerified);
+			if (!codeVerified && out.routerProvisional) {
+				out.routerFinal = Object.assign({},
+					out.routerProvisional,
+					{ evidenceVerified: false, final: true });
+				out.router = out.routerFinal;
+				out.abstain = !!out.routerFinal.abstain;
+				out.escalate = !!out.routerFinal.escalate;
+			} else if (out.routerFinal) {
+				out.routerFinal.evidenceVerified = out.evidenceVerified;
+			}
+			if (!out.routerRecorded && self.core && self.core.plus &&
+					self.core.plus.router && out.routerProvisional &&
+					out.routerProvisional.taskType) {
+				try {
+					self.core.plus.router.learn(
+						out.routerProvisional.taskType,
+						out.routerProvisional.preset,
+						out.evidenceVerified, null,
+						{ uncertainty: out.routerProvisional.uncertainty });
+					out.routerRecorded = true;
+				} catch (e) { /* never blocks an answer */ }
+			}
+			if (self.core) self.core.lastRouterFinal = out.routerFinal;
+			return out;
 		});
 	};
 	/** Chimera Memory Layer weight programming: delegates to
@@ -8218,6 +8484,19 @@
 		if (start < text.length) out.push(text.slice(start));
 		return out;
 	}
+	/* Postings are built in doc order, so a doc lookup is a binary
+	 * search, not a linear filter over the whole posting list
+	 * (latency parity with pseudo_corpus.rs binary_search_by). */
+	function postingFor(plist, doc) {
+		if (!plist) return null;
+		var lo = 0, hi = plist.length - 1;
+		while (lo <= hi) {
+			var mid = (lo + hi) >> 1;
+			if (plist[mid].doc === doc) return plist[mid];
+			if (plist[mid].doc < doc) lo = mid + 1; else hi = mid - 1;
+		}
+		return null;
+	}
 	CorpusIndex.prototype.choiceDocSignal = function (qTerms, rawChoiceTerms, phrase) {
 		var docs = this.searchTerms(rawChoiceTerms, 5);
 		if (!docs.length) return 0;
@@ -8232,8 +8511,7 @@
 		if (qWeight <= 0) return 0;
 		var covered = 0;
 		qTerms.forEach(function (term) {
-			var plist = self.postings[term] || [];
-			if (plist.some(function (entry) { return entry.doc === doc; })) {
+			if (postingFor(self.postings[term], doc)) {
 				covered += self.idfOf(term);
 			}
 		});
@@ -8265,10 +8543,51 @@
 	};
 	/** MC support breakdown; bonus in [-1, 3], 0 = no signal. */
 	CorpusIndex.prototype.mcComponents = function (question, choice) {
-		var zero = { coverage: 0, choiceDoc: 0, phrase: 0, confidence: 0, bonus: 0 };
-		if (!this.docs.length) return zero;
+		var prep = this.mcPrepare(question);
+		return prep ? this.mcComponentsPrepared(question, choice, prep)
+			: { coverage: 0, choiceDoc: 0, phrase: 0, confidence: 0, bonus: 0 };
+	};
+	/* Batch form (latency parity with KeimKern mc_bonuses): question
+	 * retrieval, weights and top-doc phrase haystacks once for all
+	 * choices; identical bonuses to per-choice mcBonus calls. */
+	CorpusIndex.prototype.mcBonuses = function (question, choices) {
+		var prep = this.mcPrepare(question);
+		var self = this;
+		return choices.map(function (choice) {
+			return prep
+				? self.mcComponentsPrepared(question, choice, prep).bonus
+				: 0;
+		});
+	};
+	CorpusIndex.prototype.mcPrepare = function (question) {
+		if (!this.docs.length) return null;
 		var qTerms = corpusQueryTerms(question);
-		if (!qTerms.length) return zero;
+		if (!qTerms.length) return null;
+		var qDocs = this.searchTerms(qTerms, 32);
+		if (!qDocs.length || qDocs[0].score <= 0) return null;
+		var top = qDocs[0].score;
+		var weights = qDocs.map(function (entry) {
+			var ratio = entry.score / top;
+			return ratio * ratio * ratio;
+		});
+		var self = this;
+		var phraseDocs = qDocs.slice(0, 8).map(function (entry) {
+			var doc = self.docs[entry.doc];
+			return {
+				title: normalisedPhrase(doc.title),
+				hay: normalisedPhrase(doc.title + ' ' + doc.text),
+			};
+		});
+		return {
+			qTerms: qTerms, qDocs: qDocs, weights: weights,
+			confidence: top / (top + 3), phraseDocs: phraseDocs,
+		};
+	};
+	CorpusIndex.prototype.mcComponentsPrepared = function (
+			question, choice, prep) {
+		var zero = { coverage: 0, choiceDoc: 0, phrase: 0, confidence: 0, bonus: 0 };
+		var qTerms = prep.qTerms, qDocs = prep.qDocs;
+		var weights = prep.weights, confidence = prep.confidence;
 		var rawChoiceTerms = corpusQueryTerms(choice);
 		var cTerms = rawChoiceTerms.filter(function (term) {
 			return qTerms.indexOf(term) === -1;
@@ -8277,14 +8596,6 @@
 		var self = this;
 		cTerms.sort(function (a, b) { return self.idfOf(b) - self.idfOf(a); });
 		cTerms = cTerms.slice(0, 12);
-		var qDocs = this.searchTerms(qTerms, 32);
-		if (!qDocs.length || qDocs[0].score <= 0) return zero;
-		var top = qDocs[0].score;
-		var confidence = top / (top + 3);
-		var weights = qDocs.map(function (entry) {
-			var ratio = entry.score / top;
-			return ratio * ratio * ratio;
-		});
 		var covered = 0, totalWeight = 0;
 		cTerms.forEach(function (term) {
 			var w = self.idfOf(term);
@@ -8293,8 +8604,11 @@
 			if (!plist) return;
 			var presence = 0;
 			qDocs.forEach(function (entry, idx) {
-				var posting = plist.filter(function (p) { return p.doc === entry.doc; })[0];
-				if (posting) presence += weights[idx] * posting.tf / (posting.tf + 1.5);
+				var posting = postingFor(plist, entry.doc);
+				if (posting) {
+					presence += weights[idx] * posting.tf /
+						(posting.tf + 1.5);
+				}
 			});
 			covered += w * Math.min(presence, 1);
 		});
@@ -8302,20 +8616,21 @@
 		var phrase = normalisedPhrase(choice);
 		var phraseSupport = 0;
 		if (phrase.length >= 3) {
-			for (var i = 0; i < Math.min(qDocs.length, 8); i++) {
-				var doc = this.docs[qDocs[i].doc];
-				if (normalisedPhrase(doc.title) === phrase) {
+			for (var i = 0; i < prep.phraseDocs.length; i++) {
+				if (prep.phraseDocs[i].title === phrase) {
 					phraseSupport = Math.max(phraseSupport, weights[i]);
 					break;
 				}
-				if (normalisedPhrase(doc.title + ' ' + doc.text).indexOf(phrase) !== -1) {
-					phraseSupport = Math.max(phraseSupport, 0.85 * weights[i]);
+				if (prep.phraseDocs[i].hay.indexOf(phrase) !== -1) {
+					phraseSupport = Math.max(phraseSupport,
+						0.85 * weights[i]);
 					break;
 				}
 			}
 		}
 		var choiceDoc = this.choiceDocSignal(qTerms, rawChoiceTerms, phrase);
-		var support = clamp(0.5 * coverage + 0.3 * choiceDoc + 0.2 * phraseSupport, 0, 1);
+		var support = clamp(0.5 * coverage + 0.3 * choiceDoc +
+			0.2 * phraseSupport, 0, 1);
 		var bonus = confidence * (-1 + 4 * support);
 		if (isNegatedQuestion(question)) bonus = -0.7 * bonus;
 		return {
