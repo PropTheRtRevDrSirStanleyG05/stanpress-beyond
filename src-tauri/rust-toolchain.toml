@@ -1,0 +1,7 @@
+# Pin the Rust toolchain for every cargo invocation in this directory.
+# cargo-platform 0.3.5 (via tauri-utils -> cargo_metadata) requires
+# rustc 1.97; CI's workflow-level default (1.94.0) is overridden by
+# this file, and rustup auto-installs the pinned toolchain.
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"

@@ -21,8 +21,9 @@ fixed here:
   `npm test` always regenerates it, and gitignored as a build
   artifact. Author-profiles suite: 18/18.
 - **Rust job:** CI pinned rustc 1.94.0, but the locked dependency
-  `cargo-platform 0.3.5` requires rustc 1.97. CI now installs
-  Rust 1.97.0 (latest stable), and `rust-version` in
+  `cargo-platform 0.3.5` requires rustc 1.97. `src-tauri/rust-toolchain.toml`
+  now pins Rust 1.97.0 (latest stable; rustup honors it over the
+  workflow default), and `rust-version` in
   `src-tauri/Cargo.toml` is raised 1.94 -> 1.97 so the declared
   MSRV matches the locked dependency tree.
 
