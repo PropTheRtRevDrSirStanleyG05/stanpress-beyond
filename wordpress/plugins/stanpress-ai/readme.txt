@@ -4,12 +4,12 @@ Tags: ai, chat, knowledge base, coding, static site
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.6
+Stable tag: 0.6.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Client-side Chimera+Pseudo-AI for your website: the whole site becomes
-its knowledge pack. No server, no API keys — runs in the visitor's
+One unified executive architecture, client-side, for your website:
+the whole site becomes its knowledge pack. No server, no API keys — runs in the visitor's
 browser. Works on standard WordPress and on free static hosting.
 
 == Description ==
@@ -20,6 +20,13 @@ STANBEYOND / The Stanley Garland Institute.
 Orion-Synthexis runs locally in your browser. Your personal Knowledge
 Packs and chats stay on your device — the website you are visiting
 never harvests them to improve this AI or to help build other AI.
+
+Orion-Synthexis is one executive architecture, not separate
+modules: Pseudo-AI, Chimera, the calculator, and the 100M reasoning
+core are its stages (perception (including calculator numeric perception) → Chimera memory → the 100M reasoning core → candidate generation → verification → selection) — fully unified including Chimera, with no GGUF tier in the plugin. Settings toggles/presets are
+executive stage controls. A selection-path unification fix
+(candidate competition in selection) is in progress; no benchmark
+result is claimed for it yet.
 
 Features:
 
@@ -74,6 +81,21 @@ No. Standard WordPress is fully supported. StanPress Beyond is only
 needed for the static-export workflow.
 
 == Changelog ==
+
+= 0.6.7 =
+* Fully unified executive selection: every answer path — Pseudo-AI,
+  Chimera (State Matrix/LIV/TTT-E2E/SuLoRA/ROSA/Gated DeltaNet/
+  Titans MAL/RMA/JEPA), calculator grounding, knowledge base,
+  reasoning core, code verification, and the coding harness — now
+  proposes candidates into one shared selection seam (latent score
+  + citation check) instead of answering through separate paths.
+* Multiple-choice questions route through the calculator and
+  knowledge-base paths inside that seam; code answers that fail
+  verification are actively repaired and re-selected rather than
+  shipped or dropped.
+* Harness/finalize unified with the same executive: one finalize
+  path for chat and coding answers. No GGUF/Seed tier; fully
+  client-side, settings in WP Admin > Plugins.
 
 = 0.6.6 =
 * Bug hunt A/B/C: Plugins toggles that could never turn off,
@@ -149,18 +171,22 @@ needed for the static-export workflow.
   prompt-injection isolation, latency/thermal governor, and
   per-user/per-site SuLoRA adapters. Lazy-loaded client-side;
   toggles in Plugins settings.
-* Recurrent Reasoning Core: 100M-class latent reasoning brain,
-  lazy-loaded client-side, presets Off/1B(default)/4B/9B
-  effective reasoning compute in Plugins settings. WASM SIMD
-  matvec with JS fallback; no server, no weight download.
-* Full Chimera+TITANs: composed gated Chimera layer (LIV, State
-  Matrix, Gated DeltaNet, ROSA, SuLoRA, TTT-E2E, JEPA, Titans)
-  runs on every answer, trained in-browser; Titans MAC/MAG/MAL
-  modes + Chimera toggle in Plugins settings. No Seed AI/GGUF.
-* Calculator grounding: STANBEYOND Labs Calculator embedded in
-  core as an active Pseudo-AI mechanism (numeric perception,
-  exact compute, verification gate, Titans verified traces),
-  default on, toggle in Plugins settings. Not a callable tool.
+* Reasoning-core stage: 100M-class latent reasoning brain between
+  Chimera memory and candidate generation, lazy-loaded client-side
+  (packaging, not a separate AI), presets Off/1B(default)/4B/9B
+  effective reasoning compute as an executive stage control in
+  Plugins settings. WASM SIMD matvec with JS fallback; no server,
+  no weight download.
+* Chimera-memory stage (full Chimera+TITANs): composed gated
+  Chimera layer (LIV, State Matrix, Gated DeltaNet, ROSA, SuLoRA,
+  TTT-E2E, JEPA, Titans) runs on every answer, trained in-browser;
+  Titans MAC/MAG/MAL modes + Chimera stage control in Plugins
+  settings. No Seed AI/GGUF.
+* Calculator stage: STANBEYOND Labs Calculator as the executive's
+  numeric-perception and numeric-verification stage (exact compute,
+  verification gate, Titans verified traces), default on, Plugins
+  toggle as an executive stage control. Not a callable tool or
+  bolt-on.
 
 = 0.6.4 =
 * Adds bounded premise-support traces, counterfactual checks, HDC variable binding, and evidence-scored multi-step procedural question re-querying.

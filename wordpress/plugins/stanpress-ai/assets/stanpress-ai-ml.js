@@ -89,6 +89,17 @@
  *    trained from verified traces via TeacherDistiller, and
  *    persisted in the KEIMBRN1 chimera tail (on-device only).
  *
+ * Unified architecture: there is ONE executive (MlBrain over the
+ * core Brain). Harness layered retrieval, KnowledgeBase tiers,
+ * identity answers and every other answer surface are input
+ * surfaces feeding candidate text into the same executive
+ * selection (finalizeAnswer / selectAnswer) — calculator gate,
+ * CfC/DEQ/Chimera/reasoning bottleneck, latent/uncertainty/
+ * reasoning candidate scoring, calibrated confidence. No surface
+ * is a separate path bypassing the executive; a realm where this
+ * module is not loaded runs the degraded core-only form of the
+ * same contract and says so in attribution.
+ *
  * Honest scope: heuristic NLP/media answers say what they are and
  * carry heuristic confidence; no vision model, OCR engine or ASR is
  * claimed. Nothing here makes a network request.
@@ -7304,7 +7315,11 @@
 			}).length >= 3;
 	}
 	function discoursePlan(query, raw, mechanism) {
-		if (isStructuredAnswer(raw, mechanism) ||
+		/* Identity (non-removable disclosures verbatim) and decline
+		 * surfaces enter the executive as exact payloads: selection
+		 * still gates/scores them, variation never rewrites them. */
+		if (/^(identity-|decline$)/.test(String(mechanism || '')) ||
+			isStructuredAnswer(raw, mechanism) ||
 			String(raw).split(/\s+/).filter(Boolean).length <= 6) return 'exact';
 		var q = String(query).toLowerCase();
 		if (['sad', 'lonely', 'tired', 'anxious', 'stressed', 'hurt'].some(function (w) {
@@ -7348,8 +7363,13 @@
 		});
 		return changed && out !== raw ? out : null;
 	}
-	/** Central-executive wrapper: core Brain components (CfC/DEQ/
-	 * Titans/ESN/hypernet/calibration) + the pending brain parts.
+	/** THE central executive (one unified architecture): core Brain
+	 * components (CfC/DEQ/Titans/ESN/hypernet/calibration) + the
+	 * pending brain parts. Every answer surface — harness layered
+	 * retrieval, KnowledgeBase, identity, code — routes its
+	 * candidate through this executive's selection
+	 * (finalizeAnswer, alias selectAnswer); surfaces differ only in
+	 * how they gather evidence, never in bypassing selection.
 	 * Without core, finalize still runs discourse/protected/candidate
 	 * logic with neutral uncertainty (attribution says so). */
 	function MlBrain(coreBrain) {
@@ -7417,6 +7437,29 @@
 			: null;
 		var groundingReport = grounded ? grounded.report : null;
 		if (grounded) raw = grounded.text;
+		/* Unified decline handling: a surface that declined a math
+		 * question is answered by the executive from the exact
+		 * calculator trace (or fails closed when uncomputable),
+		 * so no surface needs its own calculator bypass. */
+		if (mechanism === 'decline' && groundingEnabled &&
+			groundingReport && Core && Core.CalculatorGrounding &&
+			Core.CalculatorGrounding.looksLikeMath(query)) {
+			if (groundingReport.calculations.length) {
+				var trace = groundingReport.calculations[0];
+				raw = trace.answerText || trace.resultText;
+				mechanism = 'calculator-grounding';
+				confidence = 0.99;
+				groundingReport.verifiedNumerals =
+					Core.CalculatorGrounding.numeralsIn(raw).length;
+			} else if (Core.CalculatorGrounding.hasUncomputable(query)) {
+				raw = "I can't compute that exactly — the expression is " +
+					'undefined or outside exact calculation (for example, ' +
+					'division by zero or a domain error).';
+				mechanism = 'calculator-grounding';
+				confidence = 0.99;
+				groundingReport.hedged.push(query);
+			}
+		}
 		this.discourse.turns++;
 		var resolved = this.discourse.resolveCoreference(query);
 		var coreference = resolved ? resolved.entity : null;
@@ -7429,8 +7472,33 @@
 		var uncertainty = 0.5, deqIterations = 0, deqResidual = 0;
 		var chimeraInfo = { enabled: false, calls: 0 };
 		var reasoningInfo = null;
+		/* Candidate-selection signals: DEQ latent, measured
+		 * uncertainty, reasoning folded latent/score. Null/false
+		 * standalone, where selection keeps its legacy terms. */
+		var latentVec = null, uncertaintyMeasured = false;
+		var primedDecision = null, primeError = null;
 		if (this.core) {
 			this.ensureTeacher();
+			/* Prime reasoning inside finalize: on a lastReasoning
+			 * cache miss/stale query, run Brain.process here so
+			 * the reasoning core actually runs for this answer
+			 * instead of finalize silently depending on an
+			 * earlier process() call on this same Brain instance.
+			 * Only when a reasoning core exists (ensureTeacher ->
+			 * core.ensure creates it when the lazy module is
+			 * loaded); without one there is nothing to prime and
+			 * finalize's own DEQ/Chimera pass is the bottleneck,
+			 * so no extra process/train pass is spent. Cache hit
+			 * also skips priming. */
+			if (this.core.process && this.core.reasoningCore &&
+				!(this.core.lastReasoning &&
+					this.core.lastReasoning.query === query)) {
+				try {
+					primedDecision = this.core.process(query, true);
+				} catch (e) {
+					primeError = String(e && e.message || e);
+				}
+			}
 			var qx = bundle32(query), ax = bundle32(raw);
 			var modulation = this.core.hyper.modulate(qx.slice(0, 16));
 			var cfcQ = Array.from(this.core.cfc.step(qx, 1.0, modulation.cfcGate));
@@ -7470,8 +7538,9 @@
 			} else if (scratch) {
 				input[0] = scratch.value / (1 + Math.abs(scratch.value));
 			}
-			/* Recurrent Reasoning Core folded latent (core Brain
-			 * ran it in process(); cached per query) into DEQ. */
+			/* Recurrent Reasoning Core folded latent (primed by
+			 * Brain.process above on cache miss, else the cached
+			 * per-query report) into DEQ. */
 			reasoningInfo = (this.core.lastReasoning &&
 				this.core.lastReasoning.query === query)
 				? this.core.lastReasoning : null;
@@ -7482,11 +7551,17 @@
 				if (calcLatent !== null) input[0] = calcLatent;
 			}
 			var latent = Array.from(this.core.deq.solve(input, budget));
+			latentVec = latent;
 			deqIterations = this.core.deq.lastIterations;
 			deqResidual = this.core.deq.lastResidual;
 			if (Core.activeInference) {
 				uncertainty = Core.activeInference(
 					[cfcQ, cfcA, titansRead, esnPred, latent], true).uncertainty;
+				uncertaintyMeasured = true;
+			} else if (primedDecision &&
+				typeof primedDecision.uncertainty === 'number') {
+				uncertainty = primedDecision.uncertainty;
+				uncertaintyMeasured = true;
 			}
 			var surprise = chimeraResult
 				? this.core.chimera.train(ax, latent,
@@ -7544,27 +7619,90 @@
 		}
 		var rawBundle = bundle32(raw);
 		var queryTerms = brainTokenize(query).filter(function (t) { return t.length > 3; });
-		function score(candidate) {
-			if (!protectedPreserved(raw, candidate)) return -Infinity;
+		function unitVec(v) {
+			if (!v || typeof v.length !== 'number') return null;
+			var arr = Array.from(v).slice(0, BRAIN_DIM);
+			var norm = Math.sqrt(dot(arr, arr));
+			return norm > 1e-12
+				? arr.map(function (x) { return x / norm; }) : null;
+		}
+		var latentUnit = unitVec(latentVec);
+		var reasoningUnit = reasoningInfo
+			? unitVec(reasoningInfo.folded) : null;
+		var reasoningScore = reasoningInfo &&
+			typeof reasoningInfo.score === 'number'
+			? reasoningInfo.score : null;
+		var reasoningUncertainty = reasoningInfo &&
+			typeof reasoningInfo.uncertainty === 'number'
+			? reasoningInfo.uncertainty : null;
+		/* Selection score with breakdown. Beyond the legacy
+		 * semantic/coverage/length/repetition terms, when the
+		 * core brain ran: latent alignment (candidate vs DEQ
+		 * latent), reasoning alignment (candidate vs folded
+		 * reasoning latent, weighted by reasoning score), and
+		 * a measured-uncertainty penalty on drifting from the
+		 * raw answer (high uncertainty prefers the faithful
+		 * candidate; the vary bonus also shrinks). Standalone
+		 * (no core) every added term is 0 and selection is
+		 * exactly the legacy score. */
+		function scoreParts(candidate) {
+			if (!protectedPreserved(raw, candidate)) return null;
 			if (groundingReport && groundingReport.protectedValues &&
 				!groundingReport.protectedValues.every(function (v) {
 					return raw.indexOf(v) === -1 ||
 						candidate.indexOf(v) !== -1;
-				})) return -Infinity;
-			var semantic = cosine32(rawBundle, bundle32(candidate));
-			if (semantic < 0.55) return -Infinity;
+				})) return null;
+			var candBundle = bundle32(candidate);
+			var semantic = cosine32(rawBundle, candBundle);
+			if (semantic < 0.55) return null;
 			var coverage = !queryTerms.length ? 1 : queryTerms.filter(function (term) {
 				return candidate.toLowerCase().indexOf(term) !== -1;
 			}).length / queryTerms.length;
 			var lengthPenalty = Math.abs(candidate.length / Math.max(raw.length, 1) - 1) * 0.5;
 			var toks = brainTokenize(candidate);
 			var repetition = toks.length ? 1 - new Set(toks).size / toks.length : 0;
-			return semantic + 0.3 * coverage - lengthPenalty - 0.4 * repetition +
-				(candidate !== raw && semantic > 0.7 ? 0.22 : 0);
+			var latentTerm = latentUnit
+				? 0.25 * cosine32(latentUnit, candBundle) : 0;
+			var reasoningTerm = reasoningUnit
+				? 0.2 * clamp(reasoningScore == null ? 0.5
+					: reasoningScore, 0, 1) *
+					cosine32(reasoningUnit, candBundle) : 0;
+			var effUncertainty = uncertaintyMeasured
+				? Math.max(uncertainty, reasoningUncertainty || 0)
+				: null;
+			var uncertaintyTerm = effUncertainty === null ? 0
+				: -0.3 * effUncertainty * (1 - semantic);
+			var varyBonus = candidate !== raw && semantic > 0.7
+				? 0.22 * (effUncertainty === null
+					? 1 : 1 - effUncertainty) : 0;
+			return {
+				total: semantic + 0.3 * coverage - lengthPenalty -
+					0.4 * repetition + latentTerm + reasoningTerm +
+					uncertaintyTerm + varyBonus,
+				semantic: semantic, coverage: coverage,
+				lengthPenalty: lengthPenalty, repetition: repetition,
+				latentTerm: latentTerm, reasoningTerm: reasoningTerm,
+				uncertaintyTerm: uncertaintyTerm, varyBonus: varyBonus,
+			};
+		}
+		function score(candidate) {
+			var parts = scoreParts(candidate);
+			return parts ? parts.total : -Infinity;
 		}
 		var best = candidates.reduce(function (acc, candidate) {
 			return score(candidate) > score(acc) ? candidate : acc;
 		}, raw);
+		var selection = {
+			latent: !!latentUnit,
+			uncertaintyMeasured: uncertaintyMeasured,
+			uncertainty: uncertaintyMeasured ? uncertainty : null,
+			reasoning: !!reasoningUnit,
+			reasoningScore: reasoningScore,
+			reasoningUncertainty: reasoningUncertainty,
+			primed: !!primedDecision,
+			primeError: primeError,
+			best: scoreParts(best),
+		};
 		var calibrated = this.calibration
 			? this.calibration.calibrate(confidence, uncertainty) : confidence;
 		if (this.finalizedAnswers % 32 === 0) this.consolidateMemory();
@@ -7584,7 +7722,14 @@
 					? Core.CalculatorGrounding.statusLine(groundingReport)
 					: 'calculator-grounding=unavailable') +
 				' ' + (reasoningInfo ? reasoningInfo.status
-					: 'reasoning-core=not-loaded') +
+					: primedDecision && primedDecision.reasoningStatus
+						? primedDecision.reasoningStatus
+						: 'reasoning-core=not-loaded') +
+				' select[latent=' + (selection.latent ? 'on' : 'off') +
+				' uncertainty=' + (selection.uncertaintyMeasured
+					? 'measured' : 'neutral') +
+				' reasoning=' + (selection.reasoning ? 'on' : 'off') +
+				' primed=' + selection.primed + ']' +
 				' protected=' + protectedSpans(raw).length +
 				' candidates=' + candidates.length +
 				' vary=' + varySource +
@@ -7603,11 +7748,34 @@
 				Core.CalculatorGrounding
 				? Core.CalculatorGrounding.statusLine(groundingReport)
 				: 'calculator-grounding=unavailable',
-			reasoning: reasoningInfo ? reasoningInfo.report : null,
+			reasoning: reasoningInfo ? reasoningInfo.report
+				: primedDecision ? primedDecision.reasoning || null
+				: null,
 			reasoningStatus: reasoningInfo ? reasoningInfo.status
-				: 'reasoning-core=not-loaded',
+				: primedDecision && primedDecision.reasoningStatus
+					? primedDecision.reasoningStatus
+					: 'reasoning-core=not-loaded',
+			selection: selection,
+			answered: mechanism !== 'decline',
+			mechanism: mechanism,
+			router: primedDecision ? primedDecision.router || null : null,
+			routerStatus: primedDecision
+				? primedDecision.routerStatus || 'router=unknown'
+				: 'router=not-run (no reasoning prime this finalize)',
+			abstain: !!(primedDecision && primedDecision.abstain),
+			escalate: !!(primedDecision && primedDecision.escalate),
 		};
 	};
+	/** Unified-selection entry point: every surface calls this
+	 * (finalizeAnswer is the historical name for the same
+	 * executive selection — one architecture, two names). */
+	MlBrain.prototype.selectAnswer = function (
+		query, raw, mechanism, confidence) {
+		return this.finalizeAnswer(query, raw, mechanism, confidence);
+	};
+	/** The one executive for a core Brain (shared across surfaces
+	 * in a realm so discourse/memory/selection state is unified). */
+	function createExecutive(coreBrain) { return new MlBrain(coreBrain); }
 	/** Phase-2 code verification: delegates to the core Brain
 	 * (lazy verify siblings, bounded by codeVerifyMaxMs,
 	 * fail-closed label; Titans trace only on 'verified').
@@ -12448,7 +12616,8 @@
 		DiscourseState: DiscourseState, protectedSpans: protectedSpans,
 		protectedPreserved: protectedPreserved, discoursePlan: discoursePlan,
 		isStructuredAnswer: isStructuredAnswer, varyCandidate: varyCandidate,
-		MlBrain: MlBrain, generateExpertMix: generateExpertMix,
+		MlBrain: MlBrain, createExecutive: createExecutive,
+		generateExpertMix: generateExpertMix,
 		compareCandidates: compareCandidates,
 		/* pseudo_corpus.rs (client scoring) */
 		corpusStem: corpusStem, corpusTerms: corpusTerms,

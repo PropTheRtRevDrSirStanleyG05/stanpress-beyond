@@ -1,7 +1,16 @@
-# Orion-Synthexis (StanPress AI) — Chimera+Pseudo-AI port inventory
+# Orion-Synthexis (StanPress AI) — unified-executive port inventory
 
 Faithful-port ledger for Synthexis KeimKern Studio (MIT, Stanley Garland)
-→ Orion-Synthexis client-side JS (plugin slug `stanpress-ai`). Source audited 2026-12-19 at synthexis
+→ Orion-Synthexis client-side JS (plugin slug `stanpress-ai`). The
+ported system is one unified executive architecture (perception (including calculator numeric perception) → Chimera memory → the 100M reasoning core → candidate generation → verification → selection);
+Pseudo-AI, Chimera, the calculator, and the reasoning core are its
+stages, not separate modules — ledger sections/files below are
+packaging and port bookkeeping. Settings toggles are executive
+stage controls. StanPress is fully unified including Chimera (no
+GGUF/API tiers in the plugin; in KeimKern, Chimera Memory Layers are
+shared across Tier 1/Tier 2/Tier 3 via the `ChimeraState` bus). A selection-path unification fix (candidate
+competition in selection) is in progress (2026-12-26); no benchmark
+result is claimed for it yet. Source audited 2026-12-19 at synthexis
 `c341b36` (136 Rust files in `src/`, ~210k lines; brain CPU-reference
 math lives in `gpu_pseudo.rs` ll.199–450, delegated to by
 `pseudo_brain.rs`). Status: **ported** (same formulas/constants, parity
@@ -191,7 +200,7 @@ Decision: stay JS; revisit only if a future mechanism is compute-bound
 
 Stanley: "Fix the caveats. Approximations should be replaced by full
 scale versions." Systematic audit vs current Synthexis clone (137
-files, 213,568 lines; strict in-scope Chimera+Pseudo 49 files /
+files, 213,568 lines; strict in-scope unified-executive (Chimera/Pseudo-AI stages) 49 files /
 87,703 lines, 511 Rust #[test]s; out-of-scope 76 files / 115,810
 lines GGUF/Seed/GPU/training/cluster/native).
 

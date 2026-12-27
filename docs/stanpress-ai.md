@@ -112,9 +112,22 @@ push sends only the files that changed.
 
 ## How it works (honest scope)
 
-Web-standard JavaScript port of the Chimera Layers + Pseudo-AI Tier
-from Synthexis KeimKern Studio (MIT) — mechanism parity in scope,
-full-scale constants/tables, lazy modules; see the port ledger:
+Web-standard JavaScript port of the one unified executive
+architecture from Synthexis KeimKern Studio (MIT) — Pseudo-AI,
+Chimera, the calculator, and the 100M reasoning core are stages of a
+single system (perception (including calculator numeric perception) → Chimera memory → the 100M reasoning core → candidate generation → verification → selection), not separate modules or sidecars
+(Stanley, 2026-12-26). Unlike KeimKern — where Chimera Memory Layers
+are shared across Tier 1/Tier 2 (No-Auth/BYOK)/Tier 3 (GGUF) via the
+`ChimeraState` bus — StanPress is **fully unified including Chimera**:
+the plugin has no GGUF/API tiers, so Chimera is a stage of its one
+executive, not a cross-tier shared layer here. Lazy-loaded files are packaging, and Plugins
+settings toggles/presets are executive stage controls (how much of a
+stage runs), not switches for bolt-on AIs. Mechanism parity in
+scope, full-scale constants/tables; see the port ledger. A
+selection-path unification fix is in progress (2026-12-26) so
+candidates compete in the executive's selection stage rather than an
+early route pre-empting them; no benchmark result is claimed for it
+yet:
 
 - **BM25 retrieval** — same formula/constants as `pseudo_ai.rs`
   (k1 = 1.5, b = 0.75).
@@ -123,7 +136,7 @@ full-scale constants/tables, lazy modules; see the port ledger:
 - **CfC liquid neurons + DEQ fixed-point solver** — the CPU reference
   formulas from `gpu_pseudo.rs`, used as the reranking bottleneck
   every answer passes through.
-- **Composed Chimera layer + Titans (2026-12-25)** — eight gated
+- **Chimera-memory stage: composed Chimera layer + Titans (2026-12-25)** — eight gated
   parallel branches over the brain latent (LIV, State Matrix,
   Gated DeltaNet, ROSA, SuLoRA, TTT-E2E hidden state, JEPA,
   Titans) running on every answer into the DEQ bottleneck, trained
@@ -132,21 +145,24 @@ full-scale constants/tables, lazy modules; see the port ledger:
   MLP (w1+w2) surprise-gated write with persistent memory tokens.
   Unseeded mechanisms: deterministic knowledge/config-derived
   init, no Seed AI weights.
-- **Calculator grounding (2026-12-25)** — the STANBEYOND Labs
-  Calculator embedded in core as an active Pseudo-AI mechanism,
+- **Calculator stage / grounding (2026-12-25)** — the STANBEYOND Labs
+  Calculator as the executive's numeric-perception and
+  numeric-verification stage,
   not a callable tool: numeric perception on every answer, exact
   calculation (expressions, units, stats, symbolic, NL/word
   numbers), result into the DEQ latent as a protected value,
   verification gate correcting wrong numerals and failing closed
   on undefined expressions, verified traces into Titans.
-  Toggle in Plugins settings (default on).
-- **Recurrent Reasoning Core (2026-12-25)** — 100M-class latent
+  Plugins-settings toggle (default on) is an executive stage control.
+- **Reasoning-core stage (2026-12-25)** — 100M-class latent
   reasoning brain (103,959,552 parameters, d=768, 12 Chimera-formula
-  macro-blocks) in lazy sibling `stanpress-ai-reasoning.js`
-  (32,841 B), loaded only when chat opens. No token/vocab head
+  macro-blocks), the executive's latent-reasoning stage between
+  Chimera memory and candidate generation. It ships in lazy sibling
+  `stanpress-ai-reasoning.js` (32,841 B), loaded only when chat
+  opens — lazy loading is packaging, not a separate AI. No token/vocab head
   (CfC+DEQ/longform writes) and no memory role (Chimera Layers do
   memory; core Titans/RMA are ephemeral scratch). Presets in
-  Plugins settings, **1B default**: Off = 100M pure single pass,
+  Plugins settings as an executive stage control, **1B default**: Off = 100M pure single pass,
   1B = 10 effective passes, 4B = 40, 9B = 90 (loops x JEPA-guided
   branches, FiLM loop conditioning, anchor re-injection,
   calculator checkpoints, adaptive halting). Presets are effective

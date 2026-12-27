@@ -275,7 +275,13 @@ imply endorsement.
 
 ## Status
 
-**v0.1.12 / Orion-Synthexis 0.6.6 approved for publish by Stanley
+**v0.1.13 / Orion-Synthexis 0.6.7 approved for publish by Stanley
+2026-12-26** (fully unified executive incl. Chimera: one candidate
+selection seam with latent + citation scoring for Pseudo-AI, Chimera,
+calculator grounding, knowledge base, reasoning core, code
+verification with active repair/reselection, and the coding harness;
+MC questions via calculator/kb paths; notes in
+docs/release-notes-v0.1.13.md). **v0.1.12 / plugin 0.6.6 published
 2026-12-26** (author profile importing incl. pfps, password-less local
 profile selection inside WordPress, full dependency sweep to latest
 stable incl. Playground 3.1.72 / Node 26 LTS / Android SDK 37; notes in

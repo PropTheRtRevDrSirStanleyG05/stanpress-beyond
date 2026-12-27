@@ -4,28 +4,43 @@ The AI's name is **Orion-Synthexis** (its original name); "StanPress AI"
 remains only as the plugin slug/folder (`stanpress-ai`) for compatibility.
 A custom persona name in settings overrides the default.
 
-Client-side Chimera+Pseudo-AI for free static sites: whole-website
+One unified executive architecture, client-side, for free static sites: whole-website
 knowledge pack + optional Knowledge Pack folder, AI Chat page, tiny
 per-page chat box, editor autocorrect/autofill/suggestions.
 Inactive by default. Full docs: `docs/stanpress-ai.md` in the
 StanPress Beyond repo.
 
-The composed Chimera layer (LIV, State Matrix, Gated DeltaNet,
-ROSA, SuLoRA, TTT-E2E, JEPA, Titans) runs on every answer in the
-visitor's browser, trained online and from verified traces;
-Titans memory mode (MAL/MAC/MAG) and the Chimera toggle live in
-Plugins > Orion-Synthexis. No Seed AI weights, no GGUF.
+Pseudo-AI, Chimera, the calculator, and the 100M reasoning core
+are stages of one executive architecture — perception (including calculator numeric perception) → Chimera memory → the 100M reasoning core → candidate generation → verification → selection — not separate
+modules or sidecars (Stanley, 2026-12-26). StanPress is fully unified
+including Chimera (no GGUF/API tiers in the plugin; in KeimKern,
+Chimera is instead shared across tiers via the `ChimeraState` bus).
+Lazy-loaded files are
+packaging; Plugins settings toggles/presets are executive stage
+controls. A selection-path unification fix is in progress
+(2026-12-26) so candidates compete in selection; no benchmark
+result is claimed for it yet.
 
-Calculator grounding: the STANBEYOND Labs Calculator runs inside
-the Pseudo-AI on every answer (exact calculation, numeral
-verification, fail-closed on undefined expressions) — an active
-internal mechanism, not a callable tool. Toggle in Plugins
-settings, default on.
+The Chimera-memory stage — composed Chimera layer (LIV, State
+Matrix, Gated DeltaNet, ROSA, SuLoRA, TTT-E2E, JEPA, Titans) — runs
+on every answer in the visitor's browser, trained online and from
+verified traces; Titans memory mode (MAL/MAC/MAG) and the Chimera
+stage control live in Plugins > Orion-Synthexis. No Seed AI
+weights, no GGUF.
 
-Recurrent Reasoning Core: a 100M-class latent reasoning brain
-(lazy-loaded when chat opens, fully client-side) with presets
-Off / 1B (default) / 4B / 9B effective reasoning compute in
-Plugins settings. No token head, no server, no weight download.
+Calculator stage: the STANBEYOND Labs Calculator is the executive's
+numeric-perception and numeric-verification stage, running on every
+answer (exact calculation, numeral verification, fail-closed on
+undefined expressions) — an active internal stage, not a callable
+tool or bolt-on. Its Plugins-settings toggle (default on) is an
+executive stage control.
+
+Reasoning-core stage: a 100M-class latent reasoning brain between
+Chimera memory and candidate generation (lazy-loaded when chat
+opens — packaging, not a separate AI — fully client-side), with
+presets Off / 1B (default) / 4B / 9B effective reasoning compute as
+an executive stage control in Plugins settings. No token head, no
+server, no weight download.
 
 Architecture additions (lazy-loaded, toggles in Plugins
 settings): sleep consolidation with a regression gate,

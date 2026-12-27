@@ -10,21 +10,41 @@
  * suggestions (pseudo_ai.rs). Extractive QA/summarization, n-gram
  * completion and keyword suggestion are built on those mechanisms.
  *
- * Calculator grounding (2026-12-25): STANBEYOND Labs Calculator
- * engines embedded in core as an active Pseudo-AI mechanism
- * (numeric perception -> exact compute -> DEQ latent/protected
- * values -> verification gate -> Titans verified traces), not a
- * callable tool. Default on; Plugins setting can disable.
- *
- * Recurrent Reasoning Core (2026-12-25): 100M-class latent
- * reasoning brain in lazy sibling stanpress-ai-reasoning.js,
- * loaded only when chat opens; presets Off/1B (default)/4B/9B
- * effective reasoning compute. No token head, no memory role.
- *
- * Chimera+TITANs (2026-12-25): the composed Chimera layer runs in
- * this core file on every answer (LIV / State Matrix / Gated
- * DeltaNet / ROSA / SuLoRA / TTT-E2E / JEPA / Titans MAC-MAG-MAL,
- * gated branch mix over the brain latent, trained in-browser).
+ * ONE unified Pseudo-AI executive (Stanley): perception,
+ * calculator, Chimera, the 100M reasoning core, candidate
+ * generation, voting/selection and verification are stages of a
+ * single architecture, not bolt-ons or separate systems. Lazy
+ * sibling files are packaging only. Every answer flows:
+ *   perception (incl. calculator exact compute, 2026-12-25:
+ *     numeric perception -> DEQ latent/protected values ->
+ *     verification gate -> Titans verified traces; never a
+ *     callable tool; Plugins setting can disable the stage)
+ *   -> Chimera shared-memory stage + 100M Recurrent Reasoning
+ *     Core latent (one Brain/Chimera per KnowledgeBase session,
+ *     shared across every answer surface — identity, MC,
+ *     extractive, kb-fact, calculator, conversational, code:
+ *     LIV / State Matrix / Gated DeltaNet / ROSA / SuLoRA /
+ *     TTT-E2E / JEPA / Titans MAC-MAG-MAL gated branch mix,
+ *     read on every executive decision and trained in-browser
+ *     by verified calculator/code traces; no per-tier memory.
+ *     Reasoning core in lazy stanpress-ai-reasoning.js,
+ *     chat-open only, presets Off/1B default/4B/9B, no token
+ *     head/memory role)
+ *   -> candidate generators (the former "tiers": identity,
+ *     reason, symbolic, extra, ML, multi-hop, long-form, MC,
+ *     kb-fact, calculator, extractive, conversational)
+ *   -> executive selection/voting (selectCandidates: base score
+ *     + decision-latent cosine + citation support; exact
+ *     generators submit a single candidate the executive
+ *     accepts, competitive generators are scored against
+ *     each other)
+ *   -> verification (calculator gate, citation rerank,
+ *     code repair/flag) on the selected answer.
+ * Stage toggles remain WP Admin -> Plugins settings exported
+ * via STANPRESS_AI_CONFIG (calculator grounding, citation
+ * verifier, Chimera/reasoning presets); this unification adds
+ * no new setting and leaves the non-removable Educational-AI /
+ * local-only disclosures intact. The plugin has no GGUF tier.
  * No Seed AI weights, no GGUF: deterministic knowledge/config-
  * derived init + online/verified-trace training. GPU kernels and
  * corpus-scale retrieval do not run in a static page and are not
@@ -634,9 +654,13 @@
 		}
 		return this;
 	};
-	/** CentralExecutive::process bottleneck (pseudo_brain.rs): bundle ->
-	 * hypernetwork modulation -> CfC/Titans/ESN ensemble -> DEQ latent ->
-	 * active-inference uncertainty -> surprise-gated Titans write. */
+	/** The one executive decision (CentralExecutive::process,
+	 * pseudo_brain.rs): perception bundle (calculator exact values
+	 * included) -> hypernetwork modulation -> CfC/Titans/ESN +
+	 * Chimera + 100M reasoning core -> DEQ latent -> active-
+	 * inference uncertainty -> surprise-gated Titans write. Its
+	 * latent/grounding/reasoning stages feed executive selection
+	 * (selectCandidates); nothing here is a separate system. */
 	/** Verified calculator traces -> Titans (brain + Chimera
 	 * branch), deduped per Brain so repeated process() calls for
 	 * one answer do not retrain the same trace. */
@@ -949,7 +973,112 @@
 			settingOn(cfg.codeVerifyEnabled) &&
 			settingOn(cfg.code_verify_enabled);
 	}
-	function attachCodeVerification(result, verification) {
+	/* Code verification is an active stage of the unified
+	 * executive, like voting/citation verification: it drives
+	 * repair first, then re-selection — a candidate whose code
+	 * is proven failed and cannot be repaired is rejected in
+	 * favour of the executive's runner-up candidate; merely
+	 * unverified code (no oracle) is flagged in the answer text
+	 * and kept, never silently trusted. Never label-only. */
+	function flagCodeVerificationFailure(result, verification, note) {
+		if (!result || typeof result.text !== 'string' ||
+				!verification ||
+				(verification.label !== 'failed' &&
+					verification.label !== 'unverified')) return result;
+		if (result.text.indexOf('Code verification:') !== -1) {
+			return result;
+		}
+		result.text += '\n\nCode verification: ' + verification.label +
+			' — the code above did not pass verification' +
+			(note ? ' (' + note + ')' : '') +
+			'; treat it as untested.';
+		return result;
+	}
+	function reselectAfterCodeFailure(kb, question, result,
+			verification, note) {
+		if (!result || verification.label !== 'failed') {
+			return flagCodeVerificationFailure(result, verification,
+				note);
+		}
+		var alternates = result._alternates || [];
+		var alt = null;
+		for (var i = 0; i < alternates.length; i++) {
+			var cand = alternates[i];
+			if (cand && cand.result &&
+					typeof cand.result.text === 'string' &&
+					!extractCodeBlocks(cand.result.text).length) {
+				alt = cand; break;
+			}
+		}
+		if (!alt) {
+			return flagCodeVerificationFailure(result, verification,
+				note);
+		}
+		var out = alt.result;
+		var enabled = !kb.brain ||
+			kb.brain.calculatorGroundingEnabled !== false;
+		var grounded = calcGroundAnswer(question, out.text, enabled);
+		out.text = grounded.text + '\n\nCode verification: the ' +
+			'selected code candidate failed verification' +
+			(note ? ' (' + note + ')' : '') +
+			'; the executive re-selected the runner-up candidate (' +
+			alt.mechanism + ') instead of delivering failed code.';
+		out.grounding = grounded.report;
+		out.groundingStatus = calcGroundingStatus(grounded.report);
+		out.selection = result.selection || null;
+		if (out.selection) {
+			out.selection.codeVerificationRejected = {
+				label: verification.label,
+				mechanism: result.mechanism || null };
+			out.selection.winner = alt.mechanism;
+		}
+		out.codeVerification = verification;
+		out.codeVerifyLabel = 'rejected-failed-reselected';
+		if (result.codeRepair) out.codeRepair = result.codeRepair;
+		return out;
+	}
+	/* Repair tests for KnowledgeBase.verifyCode, derived from the
+	 * same oracle the verifier was given: explicit tests, or
+	 * examples {args/input, expected/output/result} against the
+	 * code block's entry function. No oracle = no repair claim. */
+	function deriveCodeRepairTests(codeVerify, code) {
+		codeVerify = codeVerify || {};
+		if (Array.isArray(codeVerify.tests) && codeVerify.tests.length) {
+			return codeVerify.tests;
+		}
+		var examples = Array.isArray(codeVerify.examples)
+			? codeVerify.examples
+			: (codeVerify.spec &&
+				Array.isArray(codeVerify.spec.examples)
+				? codeVerify.spec.examples : []);
+		var entry = null;
+		var m = String(code || '').match(
+			/function\s+([A-Za-z_$][\w$]*)\s*\(/) ||
+			String(code || '').match(
+				/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/);
+		if (m) entry = m[1];
+		var tests = [];
+		examples.forEach(function (ex) {
+			if (!ex || typeof ex !== 'object') return;
+			var expected = 'expected' in ex ? ex.expected
+				: ('output' in ex ? ex.output
+					: ('result' in ex ? ex.result : undefined));
+			if (expected === undefined) return;
+			var call = typeof ex.fn === 'string' ? ex.fn
+				: (typeof ex.call === 'string' &&
+					/^[A-Za-z_$][\w$]*$/.test(ex.call.trim())
+					? ex.call.trim() : entry);
+			if (!call) return;
+			tests.push({ call: call,
+				args: Array.isArray(ex.args) ? ex.args
+					: ('input' in ex
+						? (Array.isArray(ex.input) ? ex.input : [ex.input])
+						: []),
+				expected: expected });
+		});
+		return tests;
+	}
+	function attachCodeVerification(result, verification, opts) {
 		if (!result || !verification ||
 				verification.label === 'no-code') return result;
 		result.codeVerification = verification;
@@ -974,6 +1103,9 @@
 		}
 		if (result.proofStatus) {
 			result.proofStatus += ' ' + verification.status;
+		}
+		if (!opts || opts.flagFailure !== false) {
+			flagCodeVerificationFailure(result, verification);
 		}
 		return result;
 	}
@@ -1400,36 +1532,554 @@
 		}
 		return bonus;
 	};
-	/** MC solver: parse (A)..(D) choices, score by corpus bonus through
-	 * the CfC+DEQ bottleneck (Brain.process), self-consistency vote. */
-	KnowledgeBase.prototype.solveMc = function (question) {
-		var matches = [...String(question).matchAll(/\(?([A-D])[).]\s*([^()]+?)(?=\(?[A-D][).]|$)/g)];
+	/* ---- executive selection (S1, unified architecture): the
+	 * candidate-scoring seam IS the executive's selection stage.
+	 * Perception/calculator and Chimera/reasoning have already
+	 * run inside the one Brain.process decision; the former
+	 * tiers are candidate generators feeding this stage. Exact
+	 * generators (identity/reason/symbolic/...) submit one
+	 * candidate via executiveAccept; competitive generators
+	 * (MC/kb-fact/calculator/extractive/conversational) are
+	 * scored against each other here with the decision latent +
+	 * citation support, and MC choices additionally vote across
+	 * independent paths (corpus/kb/calc/latent). ---- */
+	function parseMcQuestion(question) {
+		var matches = [...String(question).matchAll(
+			/\(?([A-D])[).]\s*([^()]+?)(?=\(?[A-D][).]|$)/g)];
 		var choices = matches.map(function (m) {
-			return { letter: m[1], text: m[2].trim().replace(/[?]+$/, '') };
+			return { letter: m[1],
+				text: m[2].trim().replace(/[?;,]+$/, '').trim() };
 		}).filter(function (c) { return c.text; });
-		if (choices.length < 2) return null;
-		var stem = String(question).slice(0, matches[0].index).trim();
-		var decision = this.brain.process(stem || question, true);
+		var letters = {};
+		choices.forEach(function (c) { letters[c.letter] = true; });
+		if (choices.length < 2 || Object.keys(letters).length < 2) {
+			return null;
+		}
+		return { stem: String(question).slice(0, matches[0].index).trim(),
+			choices: choices };
+	}
+	/* A kb-fact bare answer ("Paris") maps to a choice only on an
+	 * exact/phrase match, never on a shared stopword. */
+	function choiceMatchesFact(choiceText, factText) {
+		var c = norm(choiceText).replace(/[.!?]+$/, '');
+		var f = norm(factText).replace(/[.!?]+$/, '');
+		if (!c || !f) return false;
+		if (c === f) return true;
+		var bounded = function (hay, needle) {
+			return needle.length >= 2 &&
+				(' ' + hay + ' ').indexOf(' ' + needle + ' ') !== -1;
+		};
+		return bounded(c, f) || bounded(f, c);
+	}
+	/* Argmax letter for one independent path; abstains (null) on a
+	 * tie/weak margin so a path with no signal casts no vote. */
+	function pathVoteLetter(scored, key, minMargin) {
+		var ranked = scored.slice().sort(function (a, b) {
+			return b[key] - a[key];
+		});
+		if (!ranked.length) return null;
+		var margin = ranked[0][key] -
+			(ranked[1] ? ranked[1][key] : -Infinity);
+		return margin > (minMargin || 0) ? ranked[0].letter : null;
+	}
+	function additionsCitationVerifier() {
+		var A = global.StanPressAIAdditions;
+		if (!A || typeof A.verifyCitations !== 'function') return null;
+		var cfg = global.STANPRESS_AI_CONFIG || {};
+		if (!settingOn(cfg.citationVerifierEnabled) ||
+				!settingOn(cfg.citation_verifier_enabled)) return null;
+		return A;
+	}
+	/* Citation support ratio in [0,1] via the additions verifier,
+	 * or null when the lazy module/config is off (no penalty). */
+	KnowledgeBase.prototype.citationSupport = function (text, sources) {
+		var A = additionsCitationVerifier();
+		if (!A || !sources || !sources.length || !String(text || '').trim()) {
+			return null;
+		}
+		try {
+			var v = A.verifyCitations(text, sources, {
+				config: global.STANPRESS_AI_CONFIG || {},
+				brain: this.brain,
+			});
+			if (!v || v.enabled === false || !v.summary ||
+					!v.summary.total) return null;
+			return { support: (v.summary.supported +
+					0.5 * v.summary.partial) / v.summary.total,
+				verification: v };
+		} catch (e) { return null; }
+	};
+	/* Citation rerank for an extractive candidate: verifyCitations
+	 * (when additions are loaded) drops unsupported sentences and
+	 * citations that support no kept sentence, and reranks the
+	 * kept sentences by claim support score. No additions = the
+	 * candidate is returned byte-identical. */
+	KnowledgeBase.prototype.rerankCandidateByCitations =
+		function (candidate) {
+		if (!candidate || !candidate.sentences ||
+				!candidate.sentences.length) return candidate;
+		var text = candidate.sentences.map(function (x) {
+			return x.text;
+		}).join(' ');
+		var checked = this.citationSupport(text, candidate.sources);
+		if (!checked) return candidate;
+		var v = checked.verification;
+		candidate.citationSupport = checked.support;
+		var claims = v.claims || [];
+		/* Claims align 1:1 with sentences only when the verifier
+		 * split the joined text the same way; otherwise keep the
+		 * support score for seam scoring and do not rewrite. */
+		if (claims.length !== candidate.sentences.length) {
+			candidate.result.citationVerification = {
+				label: v.label, summary: v.summary,
+				keptSentences: candidate.sentences.length,
+				droppedSentences: 0, droppedCitations: 0 };
+			return candidate;
+		}
+		var scored = candidate.sentences.map(function (sentence, i) {
+			var claim = claims[i] || {};
+			return { sentence: sentence, status: claim.status,
+				score: typeof claim.score === 'number' ? claim.score
+					: (claim.overlap || 0), index: i };
+		});
+		var kept = scored.filter(function (x) {
+			return x.status !== 'unsupported';
+		});
+		if (!kept.length) {
+			kept = [scored.slice().sort(function (a, b) {
+				return b.score - a.score;
+			})[0]];
+		}
+		var reranked = kept.slice().sort(function (a, b) {
+			return b.score - a.score || a.index - b.index;
+		});
+		var keptUrls = {};
+		reranked.forEach(function (x) {
+			if (x.sentence.url) keptUrls[x.sentence.url] = true;
+		});
+		var beforeCitations = (candidate.result.citations || []).length;
+		var citations = (candidate.result.citations || []).filter(
+			function (c) { return keptUrls[c.url]; });
+		if (!citations.length && reranked.length) {
+			var seen = {};
+			reranked.forEach(function (x) {
+				if (x.sentence.url && !seen[x.sentence.url]) {
+					seen[x.sentence.url] = true;
+					citations.push({ url: x.sentence.url,
+						title: x.sentence.title || x.sentence.url,
+						source: x.sentence.source || 'site' });
+				}
+			});
+		}
+		candidate.sentences = reranked.map(function (x) {
+			return x.sentence;
+		});
+		candidate.result.text = applyPersonality(
+			candidate.sentences.map(function (x) { return x.text; })
+				.join(' '), candidate.identity);
+		candidate.result.citations = citations.slice(0, 4);
+		candidate.result.citationVerification = {
+			label: v.label, summary: v.summary,
+			keptSentences: reranked.length,
+			droppedSentences: scored.length - reranked.length,
+			droppedCitations: Math.max(0,
+				beforeCitations - candidate.result.citations.length) };
+		return candidate;
+	};
+	/* Candidate scoring seam: base mechanism score + decision-
+	 * latent cosine (Chimera/reasoning latent finally read, not
+	 * discarded) + citation support when additions are loaded.
+	 * Weights are bounded (latent <=0.10, support <=0.12) so they
+	 * arbitrate close candidates without overturning an exact
+	 * calculator/kb/MC-format signal. Ties keep priority order. */
+	KnowledgeBase.prototype.selectCandidates =
+		function (question, candidates, decision) {
 		var self = this;
-		var scored = choices.map(function (c) {
-			return { letter: c.letter, text: c.text, bonus: self.mcBonus(stem, c.text) };
-		}).sort(function (a, b) { return b.bonus - a.bonus; });
+		var latent = decision && decision.latent ? decision.latent : null;
+		var citationUsed = false;
+		var scored = candidates.map(function (candidate, index) {
+			if (candidate.sentences) {
+				self.rerankCandidateByCitations(candidate);
+			}
+			var support = candidate.citationSupport != null
+				? candidate.citationSupport : candidate.support;
+			if (support == null && candidate.sources &&
+					candidate.sources.length) {
+				var checked = self.citationSupport(
+					candidate.result.text, candidate.sources);
+				if (checked) {
+					support = checked.support;
+					if (!candidate.result.citationVerification) {
+						candidate.result.citationVerification = {
+							label: checked.verification.label,
+							summary: checked.verification.summary };
+					}
+				}
+			}
+			if (support != null) citationUsed = true;
+			var latentCosine = latent
+				? cosine(latent, bundle(candidate.result.text)) : 0;
+			var score = candidate.baseScore +
+				0.10 * latentCosine + 0.12 * (support || 0);
+			return { candidate: candidate, index: index,
+				mechanism: candidate.mechanism, score: score,
+				baseScore: candidate.baseScore,
+				latentCosine: latentCosine,
+				citationSupport: support == null ? null : support };
+		}).sort(function (a, b) {
+			return b.score - a.score || a.index - b.index;
+		});
+		var winner = scored[0];
+		var selection = {
+			winner: winner.mechanism,
+			latentUsed: !!latent,
+			citationVerifierUsed: citationUsed,
+			/* One executive, staged: perception/calculator and
+			 * Chimera/reasoning are the same Brain.process
+			 * decision whose latent scored these candidates. */
+			executive: decision ? {
+				perception: decision.groundingStatus || null,
+				calculations: decision.grounding &&
+					decision.grounding.calculations
+					? decision.grounding.calculations.length : 0,
+				chimeraTopBranch: decision.chimera
+					? decision.chimera.topBranch || null : null,
+				/* Chimera is the shared memory stage across all
+				 * answer surfaces of this KnowledgeBase session:
+				 * one Brain/Chimera, calls/trainCalls accumulate
+				 * across identity/MC/extractive/code surfaces. */
+				sharedMemoryStage: 'chimera-titans',
+				chimeraCalls: decision.chimera
+					? decision.chimera.calls : null,
+				chimeraTrainCalls: decision.chimera
+					? decision.chimera.trainCalls : null,
+				reasoning: decision.reasoningStatus || null,
+				router: decision.routerStatus || null,
+				uncertainty: decision.uncertainty,
+			} : null,
+			candidates: scored.map(function (x) {
+				return { mechanism: x.mechanism, score: x.score,
+					baseScore: x.baseScore,
+					latentCosine: x.latentCosine,
+					citationSupport: x.citationSupport };
+			}) };
+		try { winner.candidate.result.selection = selection; }
+		catch (e) { /* frozen generator result: selection still ran */ }
+		try {
+			Object.defineProperty(winner.candidate.result,
+				'_alternates', { value: scored.slice(1).map(
+					function (x) { return x.candidate; }),
+					enumerable: false, configurable: true });
+		} catch (e) { /* frozen result: no re-selection possible */ }
+		return winner.candidate.result;
+	};
+	/* Exact candidate generators (identity/reason/symbolic/extra/
+	 * ML/multi-hop/long-form): one candidate, accepted by the
+	 * same executive selection stage after the one Brain.process
+	 * decision — not a separate first-hit system. */
+	KnowledgeBase.prototype.executiveAccept =
+		function (question, mechanism, result, baseScore) {
+		var decision = this.brain.process(question, true);
+		if (result && typeof result === 'object') {
+			if (result.chimera === undefined) {
+				try { result.chimera = decision.chimera; } catch (e) {}
+			}
+			if (result.uncertainty === undefined) {
+				try { result.uncertainty = decision.uncertainty; }
+				catch (e) {}
+			}
+		}
+		return this.selectCandidates(question, [{
+			mechanism: (result && result.mechanism) || mechanism,
+			result: result, baseScore: baseScore, sources: [],
+		}], decision);
+	};
+	/** MC solver: parse (A)..(D) choices BEFORE kb-fact/fluency
+	 * can preempt with a bare fact. Each choice is scored by
+	 * independent paths — corpus bonus, kb-fact exact map,
+	 * calculator exact match (stem perceived, choice numerals
+	 * compared exactly; a numeric non-match is penalized), and
+	 * decision-latent cosine — and the paths vote (a path with
+	 * no signal abstains) instead of the old inert top-3 vote. */
+	KnowledgeBase.prototype.solveMc = function (question, decisionOpt) {
+		var parsed = parseMcQuestion(question);
+		if (!parsed) return null;
+		var stem = parsed.stem;
+		var decision = decisionOpt && decisionOpt.latent
+			? decisionOpt : this.brain.process(stem || question, true);
+		var self = this;
+		var calcEnabled = !this.brain ||
+			this.brain.calculatorGroundingEnabled !== false;
+		var calcValues = calcEnabled
+			? calcPerceive(stem || question)
+				.map(function (t) { return t.value; })
+				.filter(function (v) {
+					return typeof v === 'number' && isFinite(v);
+				})
+			: [];
+		var fact = null;
+		if (global.StanPressAIKB && global.StanPressAIKB.factAnswer) {
+			try { fact = global.StanPressAIKB.factAnswer(stem || question); }
+			catch (e) { fact = null; }
+		}
+		var factText = fact == null ? null
+			: (typeof fact === 'string' ? fact
+				: (fact.text || fact.answer || String(fact)));
+		var scored = parsed.choices.map(function (c) {
+			var numerals = calcNumeralsIn(c.text)
+				.map(calcNumeralValue)
+				.filter(function (v) { return v !== null; });
+			if (calcEnabled && /[+\-*/^%×÷]/.test(c.text)) {
+				calcPerceive(c.text).forEach(function (t) {
+					if (typeof t.value === 'number' && isFinite(t.value)) {
+						numerals.push(t.value);
+					}
+				});
+			}
+			var calcExact = calcValues.some(function (v) {
+				return numerals.some(function (n) {
+					return calcValuesMatch(v, n);
+				});
+			});
+			var calcBonus = calcExact ? 10
+				: (calcValues.length && numerals.length ? -2 : 0);
+			var kbMatch = factText !== null &&
+				(choiceMatchesFact(c.text, factText) ||
+					numerals.some(function (n) {
+						var fv = calcNumeralValue(factText);
+						return fv !== null && calcValuesMatch(fv, n);
+					}));
+			return { letter: c.letter, text: c.text,
+				corpusBonus: self.mcBonus(stem, c.text),
+				calcBonus: calcBonus, calcExact: calcExact,
+				kbFactBonus: kbMatch ? 6 : 0, kbFactMatch: kbMatch,
+				latentCosine: decision.latent
+					? cosine(decision.latent,
+						bundle((stem ? stem + ' ' : '') + c.text)) : 0,
+				votes: 0, bonus: 0 };
+		});
+		var paths = {
+			corpus: pathVoteLetter(scored, 'corpusBonus', 1e-9),
+			kb: pathVoteLetter(scored, 'kbFactBonus', 0),
+			calc: pathVoteLetter(scored, 'calcBonus', 0),
+			/* Latent is the weakest path: it votes only on a
+			 * clear margin, never on tie noise. */
+			latent: pathVoteLetter(scored, 'latentCosine', 0.08),
+		};
+		var ballots = [paths.corpus, paths.kb, paths.calc, paths.latent]
+			.filter(Boolean);
+		scored.forEach(function (c) {
+			c.votes = ballots.filter(function (l) {
+				return l === c.letter;
+			}).length;
+			c.bonus = c.corpusBonus + c.calcBonus + c.kbFactBonus +
+				0.10 * c.votes;
+		});
+		scored.sort(function (a, b) { return b.bonus - a.bonus; });
 		var margin = scored[0].bonus - (scored[1] ? scored[1].bonus : 0);
-		var vote = voteAnswers('multiple-choice', scored.slice(0, 3).map(function (c) {
-			return 'Answer: ' + c.letter;
-		}));
-		return {
+		var vote = voteAnswers('multiple-choice', ballots.map(
+			function (l) { return 'Answer: ' + l; }));
+		var confidence = Math.min(0.97, Math.max(0.42,
+			0.42 + 0.10 * Math.min(margin, 3) +
+			(vote.strictMajority && vote.answer === scored[0].letter
+				? 0.12 : 0)));
+		if (scored[0].calcExact) confidence = 0.97;
+		else if (scored[0].kbFactMatch) {
+			confidence = Math.max(confidence, 0.92);
+		}
+		var hits = this.search(stem + ' ' + scored[0].text, 2);
+		var result = {
 			answered: true, mechanism: 'mc-corpus-bonus',
 			text: 'Answer: (' + scored[0].letter + ') ' + scored[0].text,
-			citations: this.search(stem + ' ' + scored[0].text, 2).map(function (h) {
+			citations: hits.map(function (h) {
 				return { url: h.chunk.url, title: h.chunk.title, source: h.chunk.source };
 			}),
-			confidence: Math.min(0.97, Math.max(0.42, 0.42 + 0.10 * margin +
-				(vote.strictMajority ? 0.12 : 0))),
-			scores: scored, uncertainty: decision.uncertainty,
+			confidence: confidence,
+			scores: scored, vote: vote, paths: paths,
+			uncertainty: decision.uncertainty,
 			chimera: decision.chimera, grounding: decision.grounding,
 			groundingStatus: decision.groundingStatus,
 		};
+		/* Citation sources for the seam, non-enumerable so they
+		 * never leak into proof traces / UI payloads. */
+		Object.defineProperty(result, '_sources', {
+			value: hits.map(function (h, i) {
+				return { id: (h.chunk.url || 'chunk') + '#' + i,
+					text: h.chunk.title + '. ' + h.chunk.text };
+			}), enumerable: false });
+		return result;
+	};
+	/* Extractive candidate (best sentence per top chunk) as a
+	 * seam candidate; null when below the evidence threshold.
+	 * Confidence is finalized by seamAnswer once the single
+	 * Brain.process decision for the seam exists. */
+	KnowledgeBase.prototype.extractiveCandidate =
+		function (question, options) {
+		options = options || {};
+		var hits = this.search(question, options.limit || 4);
+		var qWords = contentWords(question);
+		var hasEvidence = hits.some(function (hit) {
+			var text = (hit.chunk.title + ' ' + hit.chunk.text).toLowerCase();
+			return qWords.some(function (w) { return text.indexOf(w) !== -1; });
+		});
+		if (!hits.length || hits[0].bm25 <= 0 || !hasEvidence) return null;
+		var picked = [];
+		var citations = [];
+		var seenUrl = {};
+		hits.forEach(function (hit) {
+			var sentences = splitSentences(hit.chunk.text);
+			var ranked = sentences.map(function (sentence) {
+				var sWords = contentWords(sentence);
+				var overlap = qWords.filter(function (w) {
+					return sWords.indexOf(w) !== -1;
+				}).length;
+				return { sentence: sentence, overlap: overlap };
+			}).sort(function (a, b) { return b.overlap - a.overlap; });
+			var best = ranked[0];
+			if (best && (best.overlap > 0 || picked.length === 0) &&
+					!picked.some(function (x) {
+						return x.text === best.sentence;
+					})) {
+				picked.push({ text: best.sentence, url: hit.chunk.url,
+					title: hit.chunk.title, source: hit.chunk.source });
+			}
+			if (!seenUrl[hit.chunk.url]) {
+				seenUrl[hit.chunk.url] = true;
+				citations.push({ url: hit.chunk.url,
+					title: hit.chunk.title, source: hit.chunk.source });
+			}
+		});
+		picked = picked.slice(0, 3);
+		if (!picked.length) return null;
+		var coverage = qWords.length
+			? qWords.filter(function (w) {
+				return picked.map(function (x) { return x.text; })
+					.join(' ').toLowerCase().indexOf(w) !== -1;
+			}).length / qWords.length
+			: 0;
+		var identity = options.identity || this.identity;
+		return { mechanism: 'extractive', baseScore: 0,
+			coverage: coverage, identity: identity,
+			sentences: picked,
+			sources: hits.map(function (hit, i) {
+				return { id: (hit.chunk.url || 'chunk') + '#' + i,
+					text: hit.chunk.title + '. ' + hit.chunk.text };
+			}),
+			result: { answered: true,
+				text: applyPersonality(picked.map(function (x) {
+					return x.text;
+				}).join(' '), identity),
+				citations: citations.slice(0, 4), confidence: 0 } };
+	};
+	/* Competitive candidate generation for the executive:
+	 * build MC/kb-fact/calculator/extractive/conversational
+	 * candidates, run Brain.process ONCE (perception/calculator
+	 * + Chimera/reasoning latent), score with that decision
+	 * (+ citation support), return the winner — or the honest
+	 * decline when no candidate clears its evidence bar. */
+	KnowledgeBase.prototype.seamAnswer =
+		function (question, options, mcParsed) {
+		options = options || {};
+		var candidates = [];
+		var decision = null;
+		var extractive = null;
+		if (mcParsed) {
+			decision = this.brain.process(question, true);
+			var mc = this.solveMc(question, decision);
+			if (mc) {
+				candidates.push({ mechanism: 'mc', result: mc,
+					baseScore: 0.62 + 0.33 * mc.confidence,
+					sources: mc._sources || [] });
+			}
+			extractive = this.extractiveCandidate(
+				mcParsed.stem || question, options);
+			if (extractive) {
+				/* Format mismatch: a prose sentence does not
+				 * answer a letter-choice question. */
+				extractive.formatPenalty = 0.55;
+				candidates.push(extractive);
+			}
+		} else {
+			if (global.StanPressAIKB &&
+					global.StanPressAIKB.factAnswer) {
+				var fact = null;
+				try { fact = global.StanPressAIKB.factAnswer(question); }
+				catch (e) { fact = null; }
+				if (fact) {
+					candidates.push({ mechanism: 'kb-fact',
+						baseScore: 0.80, sources: [],
+						result: { answered: true, mechanism: 'kb-fact',
+							text: typeof fact === 'string' ? fact
+								: (fact.text || fact.answer || String(fact)),
+							citations: [], confidence: 0.92 } });
+				}
+			}
+			var calcEnabled = !this.brain ||
+				this.brain.calculatorGroundingEnabled !== false;
+			if (calcEnabled && calcLooksLikeMath(question)) {
+				var traces = calcPerceive(question).filter(
+					function (t) {
+						return typeof t.value === 'number' &&
+							isFinite(t.value);
+					});
+				if (traces.length) {
+					candidates.push({ mechanism: 'calculator',
+						baseScore: 0.90, sources: [], support: 1,
+						result: { answered: true,
+							mechanism: 'calculator-grounding',
+							text: traces[0].answerText ||
+								traces[0].resultText,
+							citations: [], confidence: 0.99 } });
+				}
+			}
+			extractive = this.extractiveCandidate(question, options);
+			if (extractive) candidates.push(extractive);
+			if (global.StanPressAIFluency &&
+					global.StanPressAIFluency.answerConversational) {
+				try {
+					var conv = global.StanPressAIFluency
+						.answerConversational(question, [], this.persona);
+					if (conv && conv.text && conv.confidence >= 0.6) {
+						candidates.push({ mechanism: 'conversational',
+							baseScore: 0.55 * conv.confidence,
+							sources: [],
+							result: { answered: true,
+								mechanism: 'conversational',
+								text: conv.text, citations: [],
+								confidence: conv.confidence } });
+					}
+				} catch (e) { /* fluency is additive */ }
+			}
+			decision = this.brain.process(question,
+				candidates.length > 0);
+		}
+		if (extractive) {
+			extractive.result.confidence = Math.min(1, Math.max(0,
+				(0.35 + extractive.coverage * 0.65) *
+				(1 - 0.1 * decision.uncertainty)));
+			extractive.baseScore = 0.72 *
+				extractive.result.confidence *
+				(extractive.formatPenalty || 1);
+			extractive.result.chimera = decision.chimera;
+			extractive.result.uncertainty = decision.uncertainty;
+		}
+		candidates.forEach(function (candidate) {
+			if (candidate.result.chimera === undefined) {
+				candidate.result.chimera = decision.chimera;
+			}
+			if (candidate.result.uncertainty === undefined) {
+				candidate.result.uncertainty = decision.uncertainty;
+			}
+		});
+		if (!candidates.length) {
+			return { answered: false, chimera: decision.chimera,
+				text: 'I could not find that in this website\'s knowledge pack. ' +
+					'Try rephrasing, or browse the site pages linked below.',
+				citations: [], confidence: 0,
+				selection: { winner: null, latentUsed: true,
+					citationVerifierUsed: false, candidates: [] } };
+		}
+		return this.selectCandidates(question, candidates, decision);
 	};
 
 	KnowledgeBase.prototype.ensureSkills = function () {
@@ -1479,24 +2129,26 @@
 		options = options || {};
 		var idAns = identityAnswer(question, this.persona,
 			options.identity || this.identity);
-		if (idAns) { this.brain.process(question, true); return idAns; }
+		if (idAns) return this.executiveAccept(question, 'identity', idAns, 0.95);
 		// Reasoning module (lazy): math/symbolic payloads first.
 		if (global.StanPressAIReason && global.StanPressAIReason.answer) {
 			var reasoned = global.StanPressAIReason.answer(question, this);
 			if (reasoned) {
-				this.brain.process(question, true);
-				return reasoned;
+				return this.executiveAccept(question, 'reason',
+					reasoned, 0.95);
 			}
 		}
 		if (global.StanPressAISymbolic && global.StanPressAISymbolic.answer) {
 			var sym = global.StanPressAISymbolic.answer(question);
-			if (sym) { this.brain.process(question, true);
-				return typeof sym === 'string' ? { answered: true, mechanism: 'symbolic', text: sym, citations: [], confidence: 0.9 } : sym; }
+			if (sym) {
+				return this.executiveAccept(question, 'symbolic',
+					typeof sym === 'string' ? { answered: true, mechanism: 'symbolic', text: sym, citations: [], confidence: 0.9 } : sym, 0.90);
+			}
 		}
 		if (global.StanPressAIExtra && global.StanPressAIExtra.answer) {
 			try {
 				var extra = global.StanPressAIExtra.answer(question, options.extra || {});
-				if (extra && extra.answered) { this.brain.process(question, true); return extra; }
+				if (extra && extra.answered) return this.executiveAccept(question, 'extra', extra, extra.confidence || 0.85);
 			} catch (e) { /* extra module is additive; fall through */ }
 		}
 		if (global.StanPressAIML) {
@@ -1504,28 +2156,37 @@
 			['moreMlAnswer','nlpAnswer','sweepMlAnswer','multimodalAnswer'].forEach(function (fn) {
 				if (!mlAns && global.StanPressAIML[fn]) { try { mlAns = global.StanPressAIML[fn](question); } catch (e) { mlAns = null; } }
 			});
-			if (mlAns) { this.brain.process(question, true);
-				return typeof mlAns === 'string' ? { answered: true, mechanism: 'ml', text: mlAns, citations: [], confidence: 0.85 } : mlAns; }
+			if (mlAns) {
+				return this.executiveAccept(question, 'ml',
+					typeof mlAns === 'string' ? { answered: true, mechanism: 'ml', text: mlAns, citations: [], confidence: 0.85 } : mlAns, 0.85);
+			}
 		}
-		if (global.StanPressAIKB && global.StanPressAIKB.factAnswer) {
-			var fact = global.StanPressAIKB.factAnswer(question);
-			if (fact) { this.brain.process(question, true);
-				return { answered: true, mechanism: 'kb-fact',
-					text: typeof fact === 'string' ? fact : (fact.text || fact.answer || String(fact)),
-					citations: [], confidence: 0.92 }; }
+		/* Unified executive: MC is parsed BEFORE kb-fact /
+		 * fluency generators can preempt it with a bare fact
+		 * ("Paris" instead of "(B) Paris"); kb-fact, calculator,
+		 * extractive and conversational then compete as scored
+		 * candidates in executive selection. Multi-hop and
+		 * long-form are cue-gated generators, then fall into the
+		 * same selection stage when they decline. */
+		var mcParsed = parseMcQuestion(question);
+		if (mcParsed) return this.seamAnswer(question, options, mcParsed);
+		var longformCue = /\b(write|compose|essay|article|explain in detail|long[- ]form|opinion)\b/i
+			.test(question);
+		var multihopPossible = !!(this.brain.architecture.multihopEnabled &&
+			global.StanPressAISkills);
+		if (!longformCue && !multihopPossible) {
+			return this.seamAnswer(question, options, null);
 		}
 		/* Multi-hop retrieval upgrade: only when the question
 		 * carries a multi-hop cue and the chained evidence has
-		 * >=2 hops; single-hop questions keep the extractive path. */
-		if (this.brain.architecture.multihopEnabled &&
-			global.StanPressAISkills) {
+		 * >=2 hops; single-hop questions keep the seam path. */
+		if (multihopPossible) {
 			var skills = this.ensureSkills();
 			if (skills && skills.retriever &&
 				global.StanPressAISkills.decomposeQuery(question)
 					.multiHopCue) {
 				var mh = skills.retriever.answer(question);
 				if (mh.answered && mh.chain && mh.chain.length >= 2) {
-					this.brain.process(question, true);
 					mh.multihop = {
 						hops: mh.chain.length,
 						chain: mh.chain.map(function (l) {
@@ -1535,87 +2196,21 @@
 						}),
 						decomposition: mh.decomposition,
 					};
-					return mh;
+					return this.executiveAccept(question, 'multi-hop', mh, mh.confidence || 0.8);
 				}
 			}
 		}
-		if (global.StanPressAIFluency) {
-			var fl = global.StanPressAIFluency;
-			if (/\b(write|compose|essay|article|explain in detail|long[- ]form|opinion)\b/i.test(question) && fl.composeLongForm) {
-				var lf = fl.composeLongForm(question, this.chunks || []);
-				if (lf) { this.brain.process(question, true);
-					return { answered: true, mechanism: 'longform',
-						text: typeof lf === 'string' ? lf : lf.text, citations: (lf && lf.citations) || [], confidence: 0.7 }; }
-			}
-			if (fl.answerConversational) {
-				var conv = fl.answerConversational(question, [], this.persona);
-				if (conv && conv.text && conv.confidence >= 0.6) {
-					this.brain.process(question, true);
-					return { answered: true, mechanism: 'conversational', text: conv.text,
-						citations: [], confidence: conv.confidence };
-				}
+		if (longformCue && global.StanPressAIFluency &&
+				global.StanPressAIFluency.composeLongForm) {
+			var lf = global.StanPressAIFluency.composeLongForm(
+				question, this.chunks || []);
+			if (lf) {
+				return this.executiveAccept(question, 'longform',
+					{ answered: true, mechanism: 'longform',
+						text: typeof lf === 'string' ? lf : lf.text, citations: (lf && lf.citations) || [], confidence: 0.7 }, 0.7);
 			}
 		}
-		if (parseableAnswerKind(question) === 'multiple-choice' ||
-			/\([A-D]\)/.test(question)) {
-			var mc = this.solveMc(question);
-			if (mc) return mc;
-		}
-		var hits = this.search(question, options.limit || 4);
-		var qWords = contentWords(question);
-		// Evidence threshold: at least one content word of the question
-		// must actually occur in a retrieved passage (stopword-only BM25
-		// hits are not evidence).
-		var hasEvidence = hits.some(function (hit) {
-			var text = (hit.chunk.title + ' ' + hit.chunk.text).toLowerCase();
-			return qWords.some(function (w) { return text.indexOf(w) !== -1; });
-		});
-		if (!hits.length || hits[0].bm25 <= 0 || !hasEvidence) {
-			var declineDecision = this.brain.process(question, false);
-			return {
-				answered: false,
-				chimera: declineDecision.chimera,
-				text: 'I could not find that in this website\'s knowledge pack. ' +
-					'Try rephrasing, or browse the site pages linked below.',
-				citations: [],
-				confidence: 0,
-			};
-		}
-		var picked = [];
-		var citations = [];
-		var seenUrl = {};
-		hits.forEach(function (hit) {
-			var sentences = splitSentences(hit.chunk.text);
-			var scored = sentences.map(function (sentence) {
-				var sWords = contentWords(sentence);
-				var overlap = qWords.filter(function (w) { return sWords.indexOf(w) !== -1; }).length;
-				return { sentence: sentence, overlap: overlap };
-			}).sort(function (a, b) { return b.overlap - a.overlap; });
-			var best = scored[0];
-			if (best && (best.overlap > 0 || picked.length === 0)) {
-				if (picked.indexOf(best.sentence) === -1) picked.push(best.sentence);
-			}
-			if (!seenUrl[hit.chunk.url]) {
-				seenUrl[hit.chunk.url] = true;
-				citations.push({ url: hit.chunk.url, title: hit.chunk.title, source: hit.chunk.source });
-			}
-		});
-		var coverage = qWords.length
-			? qWords.filter(function (w) {
-				return picked.join(' ').toLowerCase().indexOf(w) !== -1;
-			}).length / qWords.length
-			: 0;
-		var decision = this.brain.process(question, true);
-		return {
-			answered: true,
-			text: applyPersonality(picked.slice(0, 3).join(' '),
-				options.identity || this.identity),
-			citations: citations.slice(0, 4),
-			confidence: Math.min(1, Math.max(0,
-				(0.35 + coverage * 0.65) * (1 - 0.1 * decision.uncertainty))),
-			chimera: decision.chimera,
-			uncertainty: decision.uncertainty,
-		};
+		return this.seamAnswer(question, options, null);
 	};
 
 	/** Every answer passes the calculator verification gate:
@@ -1745,9 +2340,74 @@
 				!this.brain || !this.brain.verifyCodeAnswer) {
 			return Promise.resolve(result);
 		}
+		var self = this;
 		return this.brain.verifyCodeAnswer(result.text,
 			options.codeVerify || {}).then(function (verification) {
-			return attachCodeVerification(result, verification);
+			attachCodeVerification(result, verification,
+				{ flagFailure: false });
+			if (verification.label !== 'failed' &&
+					verification.label !== 'unverified') {
+				return result;
+			}
+			/* Failure: attempt the existing bounded repair
+			 * (KnowledgeBase.verifyCode over the skills
+			 * sandbox) when an oracle is available; only a
+			 * verified repair replaces the code block.
+			 * Otherwise the failure is flagged in the text. */
+			var blocks = extractCodeBlocks(result.text);
+			var tests = blocks.length === 1
+				? deriveCodeRepairTests(options.codeVerify || {},
+					blocks[0].code) : [];
+			var lang = blocks.length ? blocks[0].language : '';
+			var repairable = tests.length && global.StanPressAISkills &&
+				self.brain.architecture.codeVerificationEnabled &&
+				(!lang || /^(js|javascript|ts|typescript|mjs|cjs)$/
+					.test(lang));
+			if (!repairable) {
+				return reselectAfterCodeFailure(self, question, result,
+					verification, tests.length
+						? 'repair unavailable'
+						: 'no test oracle supplied');
+			}
+			return self.verifyCode(blocks[0].code, tests, question)
+				.then(function (repair) {
+					result.codeRepair = { attempted: true,
+						verified: !!repair.verified,
+						repairs: repair.repairs || [],
+						attempts: repair.attempts || 0,
+						error: repair.error || null };
+					if (repair.verified && repair.code &&
+							repair.code !== blocks[0].code) {
+						result.text = result.text.replace(
+							/```([A-Za-z0-9_+#.-]*)[^\S\n]*\n[\s\S]*?```/,
+							function () {
+								return '```' + lang + '\n' +
+									repair.code.replace(/\n?$/, '\n') +
+									'```';
+							});
+						result.text += '\n\nCode verification: the ' +
+							'original code failed verification; the ' +
+							'repaired version above passed ' +
+							tests.length + ' test(s)' +
+							(repair.repairs && repair.repairs.length
+								? ' after repair: ' +
+									repair.repairs.join('; ') : '') + '.';
+						result.codeVerifyLabel = 'repaired-verified';
+						return result;
+					}
+					return reselectAfterCodeFailure(self, question,
+						result, verification,
+						'bounded repair attempted, ' +
+							'no verified repair found');
+				}).catch(function () {
+					result.codeRepair = { attempted: true,
+						verified: false, repairs: [], attempts: 0,
+						error: 'repair failed to run' };
+					return reselectAfterCodeFailure(self, question,
+						result, verification,
+						'bounded repair attempted, ' +
+							'no verified repair found');
+				});
 		});
 	};
 
@@ -5799,10 +6459,25 @@ var ToolsEngine = (function () {
 			var run = before.match(/[0-9A-Za-z_+\-*/^%().,! ×÷−]+$/);
 			if (!run) continue;
 			var expr = run[0].trim().replace(/^[.,!]+/, '').trim();
+			/* A step claim may sit in any sentence, not just the
+			 * first ("Blue. The total is 17 * 6 = 999 widgets."):
+			 * cut the run at the last sentence boundary before
+			 * the '=' so prior-sentence prose cannot poison the
+			 * expression. Decimals (digit.digit, no space) and
+			 * the claim's own sentence are preserved. */
+			var boundary = Math.max(expr.lastIndexOf('. '),
+				expr.lastIndexOf('! '), expr.lastIndexOf('? '),
+				expr.lastIndexOf('; '), expr.lastIndexOf('\n'));
+			if (boundary >= 0) {
+				expr = expr.slice(boundary +
+					(expr[boundary] === '\n' ? 1 : 2)).trim()
+					.replace(/^[.,!;:]+/, '').trim();
+			}
 			/* Strip prose words before the expression
 			 * ("the answer sqrt(16)", "compute 17*24"). */
 			var strip;
-			while ((strip = expr.match(/^([A-Za-z]+)\s+(.+)$/)) &&
+			while ((strip = expr.match(
+				/^([A-Za-z]+)[.,:;]?\s+(.+)$/)) &&
 				CALC_FUNCTIONS.indexOf(strip[1].toLowerCase()) === -1 &&
 				['pi', 'tau', 'phi', 'e'].indexOf(
 					strip[1].toLowerCase()) === -1) {
@@ -5837,18 +6512,39 @@ var ToolsEngine = (function () {
 				calcMaskNonArithmetic(expr).trim() === '') continue;
 			var claimed = calcNumeralValue(numTok);
 			if (claimed === null) continue;
-			var computed;
-			try { computed = calcEvaluate(expr); }
-			catch (e) {
+			var computed = null, computeFailed = false;
+			try {
+				computed = calcEvaluate(expr);
+				if (!isFinite(computed)) computeFailed = true;
+			} catch (e) { computeFailed = true; }
+			if (computeFailed) {
+				/* Prose-joined claim ("Pi is 3.14 and 2 * 3 = 7"):
+				 * retry the longest suffix that is a standalone
+				 * arithmetic expression before giving up. */
+				var parts = expr.split(/\s+/);
+				for (var pi = 1; pi < parts.length; pi++) {
+					var cand = parts.slice(pi).join(' ')
+						.replace(/^[.,;:]+/, '')
+						.replace(/[,;]+$/, '');
+					if (!/^[0-9(]/.test(cand) &&
+							!CALC_FN_RE.test(cand)) continue;
+					if (!/[+\-*/^%!×÷−]/.test(cand) &&
+							!CALC_FN_RE.test(cand)) continue;
+					try {
+						var candValue = calcEvaluate(cand);
+						if (isFinite(candValue)) {
+							expr = cand; computed = candValue;
+							computeFailed = false; break;
+						}
+					} catch (e2) { /* try a shorter suffix */ }
+				}
+			}
+			if (computeFailed) {
 				/* Function/pure-numeric claims that cannot be
 				 * computed are flagged, never silently kept. */
 				if (hasFn || /^[0-9+\-*/^%().,! ×÷−]+$/.test(expr)) {
 					flagged.push(expr + ' = ' + numTok);
 				}
-				continue;
-			}
-			if (!isFinite(computed)) {
-				flagged.push(expr + ' = ' + numTok);
 				continue;
 			}
 			if (calcValuesMatch(computed, claimed)) {
@@ -7921,7 +8617,7 @@ var ToolsEngine = (function () {
 		}
 
 		var api = {
-			version: '0.6.6',
+			version: '0.6.7',
 			INDEX_VERSION: INDEX_VERSION,
 			norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 			splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,

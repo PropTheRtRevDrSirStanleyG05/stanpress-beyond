@@ -1380,3 +1380,23 @@
   through v0.1.12, checklist version proposal updated, VERSIONS.md sweep
   table current. Preflight vs remote f90ffee: no file deletions, no
   exec-mode changes — snapshot push viable.
+
+- 2026-12-26 — v0.1.13 / plugin 0.6.7 version bump for release (Stanley
+  approved push + publish). Fully unified executive incl. Chimera:
+  MC calculator/kb paths, candidate seam with latent + citation,
+  active code-verification repair/reselection, harness/finalize
+  unified. App 0.1.12->0.1.13 consistent: package.json/lock,
+  tauri.conf.json, Cargo.toml/lock (stanpress-beyond entry only),
+  core VERSION, UpdatesPanel; Android versionName 0.1.13 /
+  versionCode 1013 via Tauri scheme. Plugin 0.6.6->0.6.7:
+  stanpress-ai.php header + STANPRESS_AI_VERSION, readme.txt Stable
+  tag + 0.6.7 changelog, asset version strings (stanpress-ai.js,
+  stanpress-ai-harness.js), test assertions (plugin-package,
+  bughunt-c, harness, identity). Release notes
+  docs/release-notes-v0.1.13.md (targeted evidence: MC 17x24=(B)408,
+  selection 24/24, regressions 153/153, tsc clean; no benchmark
+  claim). Docs audit: README status through v0.1.13, checklist
+  version proposal updated. Local history realigned onto origin/main
+  072af28 (v0.1.12 squash) with the unified commit replayed on top;
+  pre-realign HEAD 7ea2de2 kept on branch pre-v0.1.13-local-7ea2de2.
+  Untracked qa/ screenshots untouched, not committed.

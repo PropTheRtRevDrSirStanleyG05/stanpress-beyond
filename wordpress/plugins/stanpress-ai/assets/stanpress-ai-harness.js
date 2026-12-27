@@ -15,12 +15,26 @@
  * syntax check runs instead and says so. Python/Rust/C checks are
  * tokenizer/AST-shape checks in JS — never claimed as compilation.
  *
+ * Unified architecture: the harness is an input surface of the ONE
+ * executive (MlBrain over the core Brain, stanpress-ai-ml.js), not
+ * a separate answer path. Layered retrieval / identity / core-KB
+ * candidates all route through the executive's unified selection
+ * (selectAnswer: calculator gate, CfC/DEQ/Chimera/reasoning
+ * bottleneck, latent/uncertainty/reasoning scoring, calibrated
+ * confidence). The worker importScripts engine + 100M reasoning
+ * core + architecture additions (router/governor) + ML executive
+ * + harness, with the WP Admin -> Plugins settings
+ * (STANPRESS_AI_CONFIG) passed into the worker, so selection runs
+ * fully unified in-worker under the owner's settings; a realm
+ * without the ML module runs the degraded core-only form of the
+ * same contract and attribution says so.
+ *
  * GPL-2.0-or-later (part of StanPress Beyond); mechanisms MIT.
  */
 (function (global) {
 'use strict';
 
-var VERSION = '0.6.6';
+var VERSION = '0.6.7';
 var LAYERS = ['identity', 'identity-dev', 'visitor', 'developer', 'site'];
 var LAYER_LABEL = {
 		identity: 'Your identity file',
@@ -222,6 +236,7 @@ var LAYER_LABEL = {
 		});
 		var c = core();
 		this.brain = c ? new c.Brain() : null;
+		this.executive = null; /* shared MlBrain, lazily bound */
 		this.bm25 = c ? new c.Bm25() : null;
 		if (this.bm25) {
 			this.chunks.forEach(function (chunk) {
@@ -276,7 +291,178 @@ var LAYER_LABEL = {
 			packName: chunk.packName || null,
 		};
 	};
-	/** Extractive answer over layered hits; declines honestly. */
+	/** The one executive for this index, bound to its Brain so
+	 * retrieval, identity and KB surfaces share selection state.
+	 * Null when the ML executive module is not loaded in this
+	 * realm (degraded core-only contract below). */
+	LayeredIndex.prototype._executive = function () {
+		var ML = global.StanPressAIML;
+		if (!ML || !ML.MlBrain) return null;
+		if (!this.executive ||
+			(this.brain && this.executive.core !== this.brain)) {
+			this.executive = ML.createExecutive
+				? ML.createExecutive(this.brain)
+				: new ML.MlBrain(this.brain);
+			if (!this.brain && this.executive.core) {
+				this.brain = this.executive.core;
+			}
+		}
+		return this.executive;
+	};
+	/**
+	 * Unified selection: this surface's candidate goes through the
+	 * one executive (MlBrain.selectAnswer) — calculator gate,
+	 * bottleneck, latent/uncertainty/reasoning scoring, calibrated
+	 * confidence, decline-math answered from the exact trace.
+	 * Only when the ML executive is absent from this realm does
+	 * the degraded core-only form of the same contract run
+	 * (calculator gate + Brain.process), labeled as such; it is
+	 * not a separate architecture, just the same executive
+	 * contract with fewer organs loaded.
+	 */
+	LayeredIndex.prototype._finalize = function (question, result) {
+		var executive = null, executiveError = null;
+		try { executive = this._executive(); }
+		catch (e) { executiveError = String(e && e.message || e); }
+		if (executive) {
+			try {
+				var fin = executive.selectAnswer(question, result.text,
+					result.mechanism || 'layered-retrieval',
+					result.confidence || 0);
+				result.text = fin.text;
+				if (fin.mechanism) result.mechanism = fin.mechanism;
+				if (typeof fin.answered === 'boolean') {
+					result.answered = fin.answered;
+				}
+				result.confidence = result.answered
+					? fin.calibratedConfidence : 0;
+				result.uncertainty = fin.uncertainty;
+				result.grounding = fin.grounding;
+				result.groundingStatus = fin.groundingStatus;
+				result.chimera = fin.chimera;
+				result.reasoning = fin.reasoning;
+				result.reasoningStatus = fin.reasoningStatus;
+				result.router = fin.router || null;
+				result.routerStatus = fin.routerStatus ||
+					'router=unknown';
+				result.abstain = !!fin.abstain;
+				result.escalate = !!fin.escalate;
+				result.selection = fin.selection || null;
+				result.executive = 'unified-selection';
+				result.attribution = 'harness-surface mechanism=' +
+					(result.mechanism || 'layered-retrieval') +
+					' executive=unified-selection ' + fin.attribution;
+				return result;
+			} catch (e) {
+				executiveError = String(e && e.message || e);
+			}
+		}
+		var c = core();
+		var grounding = null;
+		var groundingStatus = 'calculator-grounding=unavailable ' +
+			'(core module not loaded)';
+		if (c && c.CalculatorGrounding) {
+			var enabled = !this.brain ||
+				this.brain.calculatorGroundingEnabled !== false;
+			try {
+				var grounded = c.CalculatorGrounding.groundAnswer(
+					question, result.text, enabled);
+				result.text = grounded.text;
+				grounding = grounded.report;
+				groundingStatus =
+					c.CalculatorGrounding.statusLine(grounding);
+				/* A declined math question is answered from the
+				 * exact trace (or fails closed when uncomputable),
+				 * mirroring KnowledgeBase.answer. */
+				if (enabled && !result.answered &&
+					c.CalculatorGrounding.looksLikeMath(question)) {
+					if (grounding.calculations.length) {
+						var trace = grounding.calculations[0];
+						result.answered = true;
+						result.mechanism = 'calculator-grounding';
+						result.text = trace.answerText || trace.resultText;
+						result.confidence = 0.99;
+						grounding.verifiedNumerals =
+							c.CalculatorGrounding.numeralsIn(result.text).length;
+						groundingStatus =
+							c.CalculatorGrounding.statusLine(grounding);
+					} else if (c.CalculatorGrounding.hasUncomputable(question)) {
+						result.answered = true;
+						result.mechanism = 'calculator-grounding';
+						result.text = "I can't compute that exactly — the " +
+							'expression is undefined or outside exact ' +
+							'calculation (for example, division by zero ' +
+							'or a domain error).';
+						result.confidence = 0.99;
+						grounding.hedged.push(question);
+						groundingStatus =
+							c.CalculatorGrounding.statusLine(grounding);
+					}
+				}
+			} catch (e) {
+				groundingStatus = 'calculator-grounding=error (' +
+					String(e && e.message || e) + ')';
+			}
+		}
+		if (!this.brain && c && c.Brain) {
+			try { this.brain = new c.Brain(); } catch (e) { this.brain = null; }
+		}
+		var decision = null, processError = null;
+		if (this.brain && this.brain.process) {
+			try {
+				decision = this.brain.process(question, !!result.answered);
+			} catch (e) { processError = String(e && e.message || e); }
+		}
+		if (decision && typeof decision.uncertainty === 'number' &&
+			result.mechanism !== 'calculator-grounding') {
+			result.confidence = Math.min(1, Math.max(0,
+				result.confidence * (1 - 0.1 * decision.uncertainty)));
+		}
+		if (decision && decision.abstain && !result.answered) {
+			result.text = 'I am abstaining on this one: calibrated ' +
+				'uncertainty is too high for a reliable local answer, ' +
+				'and no escalation endpoint is configured.';
+		}
+		result.grounding = grounding;
+		result.groundingStatus = groundingStatus;
+		result.uncertainty = decision ? decision.uncertainty : null;
+		result.chimera = decision ? decision.chimera || null : null;
+		result.reasoning = decision ? decision.reasoning || null : null;
+		result.reasoningStatus = decision ? decision.reasoningStatus ||
+			'reasoning-core=unknown'
+			: 'reasoning-core=unavailable (brain not run)';
+		result.router = decision ? decision.router || null : null;
+		result.routerStatus = decision ? decision.routerStatus ||
+			'router=unknown' : 'router=unavailable (brain not run)';
+		result.abstain = !!(decision && decision.abstain);
+		result.escalate = !!(decision && decision.escalate);
+		result.selection = null;
+		result.executive = 'core-fallback';
+		result.attribution = 'harness-surface mechanism=' +
+			(result.mechanism || 'layered-retrieval') +
+			' executive=core-fallback (' +
+			(executiveError || 'ml executive not loaded in this realm') +
+			') ' +
+			(decision
+				? 'brain-process=on uncertainty=' +
+					Number(decision.uncertainty).toFixed(3) +
+					' action=' + decision.action +
+					' deq=' + decision.deqIterations + 'it resid=' +
+					Number(decision.deqResidual).toFixed(4) +
+					' chimera=' + (decision.chimera &&
+						decision.chimera.enabled
+						? decision.chimera.mode + '/' +
+							decision.chimera.topBranch + '#' +
+							decision.chimera.calls : 'off')
+				: 'brain-process=unavailable (' +
+					(processError || 'core module not loaded') + ')') +
+			' ' + groundingStatus + ' ' + result.reasoningStatus +
+			' ' + result.routerStatus;
+		return result;
+	};
+	/** Extractive candidate over layered hits; declines honestly.
+	 * Every result routes through _finalize — the unified
+	 * executive selection — before it is returned. */
 	LayeredIndex.prototype.answer = function (question, options) {
 		options = options || {};
 		var hits = this.search(question, options.limit || 6);
@@ -286,11 +472,12 @@ var LAYER_LABEL = {
 			return qWords.some(function (w) { return text.indexOf(w) >= 0; });
 		});
 		if (!hits.length || !hasEvidence) {
-			return {
-				answered: false, citations: [], confidence: 0, hits: [],
+			return this._finalize(question, {
+				answered: false, mechanism: 'decline',
+				citations: [], confidence: 0, hits: [],
 				text: 'I could not find that in your packs, the developer pack, ' +
 					'or this website. Import a Knowledge Pack or try rephrasing.',
-			};
+			});
 		}
 		var c = core();
 		var picked = [], citations = [], seen = {};
@@ -312,15 +499,27 @@ var LAYER_LABEL = {
 			var key = hit.chunk.url + '|' + hit.layer;
 			if (!seen[key]) { seen[key] = true; citations.push(self.citation(hit)); }
 		});
-		return {
+		return this._finalize(question, {
 			answered: true,
+			mechanism: 'layered-retrieval',
 			text: picked.slice(0, 3).join(' '),
 			citations: citations.slice(0, 4),
 			confidence: Math.min(1, 0.4 + hits.length * 0.1),
 			hits: hits,
-		};
+		});
 	};
 
+
+	/** Route another surface's candidate (identity answer, core
+	 * KnowledgeBase answer) through the same unified executive
+	 * selection as layered retrieval — no bypass paths. */
+	LayeredIndex.prototype.finalizeExternal = function (question, result) {
+		result = Object.assign({
+			answered: true, mechanism: 'external-surface',
+			citations: [], confidence: 0.8, hits: [],
+		}, result || {});
+		return this._finalize(question, result);
+	};
 
 	/* -------------------------------------- identity files (visitor) */
 	/* SOUL.md / MEMORY.md / PERSONALITY.md: site defaults come from
@@ -1177,18 +1376,45 @@ var LAYER_LABEL = {
 	 * no Worker, CSP, file:// — falls back to the main thread and the
 	 * UI reports which path ran. */
 
-	function workerSource(engineUrl, harnessUrl) {
-		return 'importScripts(' + JSON.stringify(engineUrl) + ',' +
-			JSON.stringify(harnessUrl) + ');\n' +
+	function workerSource(engineUrl, harnessUrl, mlUrl, reasoningUrl, plusUrl) {
+		/* Unified executive in-worker: engine, reasoning core and
+		 * ML executive load before the harness surface, so worker
+		 * answers run the same selection as every other surface.
+		 * Missing optional URLs degrade honestly in attribution. */
+		var scripts = [engineUrl, reasoningUrl, plusUrl, mlUrl, harnessUrl]
+			.filter(Boolean);
+		return 'importScripts(' +
+			scripts.map(function (u) { return JSON.stringify(u); })
+				.join(',') + ');\n' +
 			'var index=null;\n' +
 			'onmessage=function(e){var m=e.data;try{\n' +
-			'if(m.type==="init"){index=new StanPressAIHarness.LayeredIndex(m.siteChunks,m.packs);' +
+			'if(m.type==="init"){if(m.config)globalThis.STANPRESS_AI_CONFIG=m.config;' +
+			'index=new StanPressAIHarness.LayeredIndex(m.siteChunks,m.packs);' +
 			'postMessage({id:m.id,ok:true,result:{chunks:index.chunks.length}});}\n' +
 			'else if(m.type==="search"){postMessage({id:m.id,ok:true,result:index.search(m.query,m.limit).map(function(h){' +
 			'return{chunk:h.chunk,score:h.score,layer:h.layer};})});}\n' +
+			/* Worker answer carries the full unified-selection
+			 * contract (executive ran in-worker). */
 			'else if(m.type==="answer"){var a=index.answer(m.query);' +
 			'postMessage({id:m.id,ok:true,result:{answered:a.answered,text:a.text,' +
-			'citations:a.citations,confidence:a.confidence}});}\n' +
+			'citations:a.citations,confidence:a.confidence,mechanism:a.mechanism,' +
+			'attribution:a.attribution,uncertainty:a.uncertainty,' +
+			'grounding:a.grounding,groundingStatus:a.groundingStatus,' +
+			'chimera:a.chimera,reasoning:a.reasoning,' +
+			'reasoningStatus:a.reasoningStatus,router:a.router,' +
+			'routerStatus:a.routerStatus,abstain:a.abstain,' +
+			'selection:a.selection,executive:a.executive,' +
+			'escalate:a.escalate}});}\n' +
+			'else if(m.type==="finalize"){var f=index.finalizeExternal(m.query,m.result);' +
+			'postMessage({id:m.id,ok:true,result:{answered:f.answered,text:f.text,' +
+			'citations:f.citations,confidence:f.confidence,mechanism:f.mechanism,' +
+			'attribution:f.attribution,uncertainty:f.uncertainty,' +
+			'grounding:f.grounding,groundingStatus:f.groundingStatus,' +
+			'chimera:f.chimera,reasoning:f.reasoning,' +
+			'reasoningStatus:f.reasoningStatus,router:f.router,' +
+			'routerStatus:f.routerStatus,abstain:f.abstain,' +
+			'selection:f.selection,executive:f.executive,' +
+			'escalate:f.escalate}});}\n' +
 			'else if(m.type==="verify"){postMessage({id:m.id,ok:true,' +
 			'result:StanPressAIHarness.verifyStatic(m.path,m.code)});}\n' +
 			'else if(m.type==="buildPack"){postMessage({id:m.id,ok:true,' +
@@ -1197,10 +1423,29 @@ var LAYER_LABEL = {
 			'}catch(err){postMessage({id:m.id,ok:false,error:String(err&&err.message||err)});}};';
 	}
 
+	/** Sibling asset URL next to the harness script (same folder
+	 * on static hosting), for the unified executive modules. */
+	function siblingUrl(harnessUrl, file) {
+		if (!harnessUrl) return '';
+		var out = String(harnessUrl).replace(
+			/stanpress-ai-harness\.js([?#].*)?$/, file + '$1');
+		return out === harnessUrl ? '' : out;
+	}
 	function WorkerClient(options) {
 		options = options || {};
 		this.engineUrl = options.engineUrl || '';
 		this.harnessUrl = options.harnessUrl || '';
+		this.mlUrl = options.mlUrl ||
+			siblingUrl(this.harnessUrl, 'stanpress-ai-ml.js');
+		this.reasoningUrl = options.reasoningUrl ||
+			siblingUrl(this.harnessUrl, 'stanpress-ai-reasoning.js');
+		this.plusUrl = options.plusUrl ||
+			siblingUrl(this.harnessUrl, 'stanpress-ai-plus.js');
+		/* WP Admin -> Plugins settings, forwarded to the worker
+		 * executive (reasoning preset, chimera, calculator,
+		 * router toggles all read STANPRESS_AI_CONFIG). */
+		this.config = options.config ||
+			global.STANPRESS_AI_CONFIG || null;
 		this.worker = null;
 		this.pending = new Map();
 		this.seq = 0;
@@ -1216,7 +1461,8 @@ var LAYER_LABEL = {
 		}
 		try {
 			var blob = new Blob(
-				[workerSource(this.engineUrl, this.harnessUrl)],
+				[workerSource(this.engineUrl, this.harnessUrl,
+					this.mlUrl, this.reasoningUrl, this.plusUrl)],
 				{ type: 'text/javascript' });
 			this.worker = new Worker(URL.createObjectURL(blob));
 		} catch (e) {
@@ -1239,7 +1485,7 @@ var LAYER_LABEL = {
 			self.usingWorker = false;
 			self.localIndex = new LayeredIndex(self.siteChunks, self.packs);
 		};
-		return this.call({ type: 'init', siteChunks: this.siteChunks, packs: this.packs })
+		return this.call({ type: 'init', siteChunks: this.siteChunks, packs: this.packs, config: this.config })
 			.then(function (result) {
 				self.usingWorker = true;
 				return result;
@@ -1264,7 +1510,7 @@ var LAYER_LABEL = {
 		this.siteChunks = siteChunks || this.siteChunks;
 		this.packs = packs || this.packs;
 		if (this.worker && this.usingWorker) {
-			return this.call({ type: 'init', siteChunks: this.siteChunks, packs: this.packs });
+			return this.call({ type: 'init', siteChunks: this.siteChunks, packs: this.packs, config: this.config });
 		}
 		return this.fallback();
 	};
@@ -1281,6 +1527,22 @@ var LAYER_LABEL = {
 		}
 		if (!this.localIndex) this.localIndex = new LayeredIndex(this.siteChunks, this.packs);
 		return Promise.resolve(this.localIndex.answer(query));
+	};
+	/** Route an external surface's candidate (identity / core KB)
+	 * through the same unified executive selection, in-worker
+	 * when the worker is up. */
+	WorkerClient.prototype.finalizeAnswer = function (query, result) {
+		if (this.worker && this.usingWorker) {
+			return this.call({ type: 'finalize', query: query, result: {
+				answered: result.answered, text: result.text,
+				mechanism: result.mechanism,
+				confidence: result.confidence,
+				citations: result.citations || [],
+			} });
+		}
+		if (!this.localIndex) this.localIndex = new LayeredIndex(this.siteChunks, this.packs);
+		return Promise.resolve(
+			this.localIndex.finalizeExternal(query, result));
 	};
 	WorkerClient.prototype.verify = function (path, code) {
 		if (this.worker && this.usingWorker) {
@@ -1376,6 +1638,9 @@ var LAYER_LABEL = {
 	/**
 	 * Mount the full harness. kb is the core KnowledgeBase (site +
 	 * developer chunks); options: {persona, engineUrl, harnessUrl,
+	 * mlUrl, reasoningUrl, plusUrl (derived from harnessUrl when
+	 * omitted), config (Plugins settings; defaults to the page's
+	 * STANPRESS_AI_CONFIG),
 	 * store}. Returns a handle for tests/hosts.
 	 */
 	function mountHarness(root, kb, options) {
@@ -1409,6 +1674,10 @@ var LAYER_LABEL = {
 		var client = new WorkerClient({
 			engineUrl: options.engineUrl || '',
 			harnessUrl: options.harnessUrl || '',
+			mlUrl: options.mlUrl || '',
+			reasoningUrl: options.reasoningUrl || '',
+			plusUrl: options.plusUrl || '',
+			config: options.config || null,
 		});
 		var currentFile = 'main.js';
 		var proposal = null;
@@ -1525,9 +1794,18 @@ var LAYER_LABEL = {
 			});
 			msg.appendChild(box);
 		}
-		function botSay(text, citations) {
+		function botSay(text, citations, meta) {
 			var msg = el('div', 'spai-h-msg spai-h-bot', text);
 			renderCitations(msg, citations);
+			/* Brain-process attribution + confidence, when the
+			 * answer path produced them (worker or main thread). */
+			if (meta && (meta.attribution ||
+				typeof meta.confidence === 'number')) {
+				msg.appendChild(el('div', 'spai-h-note',
+					(typeof meta.confidence === 'number'
+						? 'confidence=' + meta.confidence.toFixed(2) + ' '
+						: '') + (meta.attribution || '')));
+			}
 			log.appendChild(msg);
 			log.scrollTop = log.scrollHeight;
 			return msg;
@@ -1662,23 +1940,39 @@ var LAYER_LABEL = {
 			var eff = effectiveIdentity(siteIdentity, visitorIdentity);
 			var idAns = c && c.identityAnswer
 				? c.identityAnswer(q, persona, eff.identity) : null;
-			if (idAns) { botSay(idAns.text, idAns.citations); return; }
+			if (idAns) {
+				/* Identity is a surface of the one executive too:
+				 * exact-plan selection, disclosure verbatim. */
+				client.finalizeAnswer(q, idAns).then(function (fin) {
+					botSay(fin.text, fin.citations, fin);
+				}).catch(function () {
+					botSay(idAns.text, idAns.citations, idAns);
+				});
+				return;
+			}
 			if (/\b(change|edit|fix|add|write|implement|create|update|refactor)\b/i.test(q) &&
 				/\b(file|code|function|\.js|\.ts|\.html|\.css|\.py|\.rs|main|index)\b/i.test(q)) {
 				proposeChange(q);
 				return;
 			}
 			client.answer(q).then(function (result) {
-				/* Core engine still handles reasoning/identity when the
-				 * layered corpus has no evidence. */
+				/* Core KB is another evidence surface of the same
+				 * executive: its candidate routes through unified
+				 * selection before display, never around it. */
 				if (!result.answered && kb && kb.answer) {
 					var coreAnswer = kb.answer(q);
 					if (coreAnswer && coreAnswer.answered) {
-						botSay(coreAnswer.text, coreAnswer.citations);
+						client.finalizeAnswer(q, coreAnswer)
+							.then(function (fin) {
+								botSay(fin.text, fin.citations, fin);
+							}).catch(function () {
+								botSay(coreAnswer.text,
+									coreAnswer.citations, coreAnswer);
+							});
 						return;
 					}
 				}
-				botSay(result.text, result.citations);
+				botSay(result.text, result.citations, result);
 			}).catch(function (err) { botSay('Something went wrong: ' + err.message); });
 		});
 
