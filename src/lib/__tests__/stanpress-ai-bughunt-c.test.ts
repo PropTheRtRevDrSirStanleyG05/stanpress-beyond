@@ -287,8 +287,8 @@ describe("low-severity batch", () => {
   });
   it("version consistency check catches header/constant/readme drift", () => {
     const readme = read("wordpress/plugins/stanpress-ai/readme.txt");
-    expect(checkVersionConsistency(php, readme)).toBe("0.6.7");
-    expect(() => checkVersionConsistency(php, readme.replace("Stable tag: 0.6.7", "Stable tag: 9.9.9")))
+    expect(checkVersionConsistency(php, readme)).toBe("0.6.8");
+    expect(() => checkVersionConsistency(php, readme.replace("Stable tag: 0.6.8", "Stable tag: 9.9.9")))
       .toThrow(/version mismatch/);
   });
   it("assemble markers cover all 20 assets", () => {

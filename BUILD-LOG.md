@@ -1412,3 +1412,24 @@
   workflow files: 403) + Cargo.toml rust-version raised to 1.97. App
   0.1.13->0.1.14 consistent; Android versionCode 1014. Release notes
   docs/release-notes-v0.1.14.md. Untracked qa/ screenshots untouched.
+
+- 2026-12-26 — v0.1.15 / plugin 0.6.8 version bump for release (Stanley
+  approved push + publish). Architecture interconnection (local commit
+  1d5f834 on v0.1.14): perception/MC first, ledger+equation+LaTeX
+  calculator, generator competition, independent MC votes, citation
+  drop, code oracle/repair loop; fully unified incl. Chimera; settings
+  in WP Admin > Plugins; disclosures unchanged. App 0.1.14->0.1.15
+  consistent: package.json/lock, tauri.conf.json, Cargo.toml/lock
+  (stanpress-beyond entry only), core VERSION, UpdatesPanel; Android
+  versionName 0.1.15 / versionCode 1015 via Tauri scheme. Plugin
+  0.6.7->0.6.8: stanpress-ai.php header + STANPRESS_AI_VERSION,
+  readme.txt Stable tag + 0.6.8 changelog, asset version strings
+  (stanpress-ai.js, stanpress-ai-harness.js), test assertions
+  (plugin-package, bughunt-c, harness, identity). Release notes
+  docs/release-notes-v0.1.15.md. README status + checklist updated.
+  Targeted tests 109/109 (interconnection, plugin-package, harness,
+  identity, bughunt-c, selection, harness-selection) + tsc clean;
+  identity memory-fact regression from interconnection fixed
+  (MEMORY.md chunks retrievable in extractive, evidence bar light
+  stemming). Remote main expected 0f693f2 before snapshot push.
+  Untracked qa/ screenshots untouched, not committed.

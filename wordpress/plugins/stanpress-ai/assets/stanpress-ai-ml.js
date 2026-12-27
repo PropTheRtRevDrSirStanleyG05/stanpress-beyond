@@ -7445,7 +7445,10 @@
 			groundingReport && Core && Core.CalculatorGrounding &&
 			Core.CalculatorGrounding.looksLikeMath(query)) {
 			if (groundingReport.calculations.length) {
-				var trace = groundingReport.calculations[0];
+				var trace = Core.CalculatorGrounding.primaryTrace
+					? Core.CalculatorGrounding.primaryTrace(
+						query, groundingReport.calculations)
+					: groundingReport.calculations[0];
 				raw = trace.answerText || trace.resultText;
 				mechanism = 'calculator-grounding';
 				confidence = 0.99;
@@ -7647,6 +7650,26 @@
 		 * exactly the legacy score. */
 		function scoreParts(candidate) {
 			if (!protectedPreserved(raw, candidate)) return null;
+			/* A varied candidate must pass the same gates as
+			 * the raw answer: no wrong step claims the
+			 * calculator would correct, and an MC letter in
+			 * the raw answer cannot change under variation. */
+			if (Core && Core.CalculatorGrounding &&
+					Core.CalculatorGrounding.verifyStepClaims &&
+					groundingEnabled) {
+				var stepped = Core.CalculatorGrounding
+					.verifyStepClaims(candidate);
+				if (stepped.corrected.length ||
+						stepped.flagged.length) return null;
+			}
+			var rawLetter = String(raw).match(
+				/Answer:\s*\(([A-F])\)/);
+			if (rawLetter) {
+				var candLetter = String(candidate).match(
+					/Answer:\s*\(([A-F])\)/);
+				if (!candLetter ||
+						candLetter[1] !== rawLetter[1]) return null;
+			}
 			if (groundingReport && groundingReport.protectedValues &&
 				!groundingReport.protectedValues.every(function (v) {
 					return raw.indexOf(v) === -1 ||

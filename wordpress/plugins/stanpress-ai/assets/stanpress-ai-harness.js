@@ -34,7 +34,7 @@
 (function (global) {
 'use strict';
 
-var VERSION = '0.6.7';
+var VERSION = '0.6.8';
 var LAYERS = ['identity', 'identity-dev', 'visitor', 'developer', 'site'];
 var LAYER_LABEL = {
 		identity: 'Your identity file',
@@ -463,8 +463,90 @@ var LAYER_LABEL = {
 	/** Extractive candidate over layered hits; declines honestly.
 	 * Every result routes through _finalize — the unified
 	 * executive selection — before it is returned. */
+	/* Structured candidate before retrieval: an MC question
+	 * with an exact calculator/kb/reason match, or a word
+	 * problem / equation with a primary calculator trace, is
+	 * answered by that exact stage (through _finalize) instead
+	 * of retrieval prose that loses the letter/value. Retrieval
+	 * still answers MCs with no exact path. */
+	LayeredIndex.prototype._structuredCandidate = function (question) {
+		var c = core();
+		if (!c || !c.CalculatorGrounding) return null;
+		var G = c.CalculatorGrounding;
+		if (this.brain &&
+				this.brain.calculatorGroundingEnabled === false) {
+			return null;
+		}
+		var parsed = G.parseMcQuestion
+			? G.parseMcQuestion(question) : null;
+		if (parsed) {
+			var stem = parsed.stem || question;
+			var primary = G.primaryTrace(stem, G.perceive(stem));
+			var calcValue = primary &&
+				typeof primary.value === 'number'
+				? primary.value : null;
+			var factText = null;
+			if (global.StanPressAIKB &&
+					global.StanPressAIKB.factAnswer) {
+				try {
+					var fact = global.StanPressAIKB.factAnswer(stem);
+					factText = fact == null ? null : String(fact);
+				} catch (e) { factText = null; }
+			}
+			var extremum = /\b(largest|greatest|biggest|maximum|highest)\b/i
+					.test(stem) ? 'max'
+				: /\b(smallest|least|minimum|lowest)\b/i.test(stem)
+					? 'min' : null;
+			var values = parsed.choices.map(function (ch) {
+				return G.choiceValues(ch.text);
+			});
+			var winner = null;
+			parsed.choices.forEach(function (ch, idx) {
+				if (winner) return;
+				var calcHit = calcValue !== null &&
+					values[idx].some(function (v) {
+						return Math.abs(v - calcValue) <=
+							Math.max(1e-9,
+								Math.abs(calcValue) * 1e-12);
+					});
+				var factHit = factText !== null &&
+					ch.text.toLowerCase().replace(/[.!?]+$/, '') ===
+						factText.toLowerCase()
+							.replace(/[.!?]+$/, '');
+				if (calcHit || factHit) winner = ch;
+			});
+			if (!winner && extremum && values.every(function (v) {
+					return v.length === 1;
+				})) {
+				var bestIdx = 0;
+				values.forEach(function (v, idx) {
+					if (extremum === 'max'
+							? v[0] > values[bestIdx][0]
+							: v[0] < values[bestIdx][0]) {
+						bestIdx = idx;
+					}
+				});
+				winner = parsed.choices[bestIdx];
+			}
+			if (!winner) return null;
+			return { answered: true, mechanism: 'mc-structured',
+				text: 'Answer: (' + winner.letter + ') ' + winner.text,
+				citations: [], confidence: 0.97, hits: [] };
+		}
+		var trace = G.primaryTrace(question, G.perceive(question));
+		if (trace && (trace.kind === 'word-problem' ||
+				trace.kind === 'equation')) {
+			return { answered: true,
+				mechanism: 'calculator-grounding',
+				text: trace.answerText || trace.resultText,
+				citations: [], confidence: 0.99, hits: [] };
+		}
+		return null;
+	};
 	LayeredIndex.prototype.answer = function (question, options) {
 		options = options || {};
+		var structured = this._structuredCandidate(question);
+		if (structured) return this._finalize(question, structured);
 		var hits = this.search(question, options.limit || 6);
 		var qWords = words(question).filter(function (w) { return w.length > 2; });
 		var hasEvidence = hits.some(function (hit) {
@@ -493,11 +575,18 @@ var LAYER_LABEL = {
 				}).length;
 				if (overlap > bestOverlap) { bestOverlap = overlap; best = sentence; }
 			});
+			var wasPicked = false;
 			if (best && (bestOverlap > 0 || !picked.length) && picked.indexOf(best) < 0) {
 				picked.push(best);
+				wasPicked = true;
 			}
+			/* Cite only hits whose sentence was actually used;
+			 * citing every retrieved hit claims support the
+			 * answer does not have. */
 			var key = hit.chunk.url + '|' + hit.layer;
-			if (!seen[key]) { seen[key] = true; citations.push(self.citation(hit)); }
+			if (wasPicked && !seen[key]) {
+				seen[key] = true; citations.push(self.citation(hit));
+			}
 		});
 		return this._finalize(question, {
 			answered: true,
@@ -1955,25 +2044,64 @@ var LAYER_LABEL = {
 				proposeChange(q);
 				return;
 			}
-			client.answer(q).then(function (result) {
-				/* Core KB is another evidence surface of the same
-				 * executive: its candidate routes through unified
-				 * selection before display, never around it. */
-				if (!result.answered && kb && kb.answer) {
-					var coreAnswer = kb.answer(q);
-					if (coreAnswer && coreAnswer.answered) {
-						client.finalizeAnswer(q, coreAnswer)
-							.then(function (fin) {
-								botSay(fin.text, fin.citations, fin);
-							}).catch(function () {
-								botSay(coreAnswer.text,
-									coreAnswer.citations, coreAnswer);
-							});
-						return;
-					}
+			/* Ordering: MC / math / code questions go to the
+			 * core executive first (MC letter selection,
+			 * calculator ledger, code verification via
+			 * answerAsync) — layered retrieval prose must not
+			 * preempt them. Other questions keep retrieval
+			 * first, with the core as the declined fallback.
+			 * Either way the candidate routes through unified
+			 * selection (finalizeAnswer) before display. */
+			var structuredCue = /\([A-F]\)/.test(q) ||
+				(/\d/.test(q) && /\b(how many|how much|what is|calculate|compute|remain|left|each|equally)\b/i.test(q)) ||
+				/\b(write|implement|code|function|program)\b/i.test(q);
+			var coreFirst = structuredCue && kb &&
+				(kb.answerAsync || kb.answer);
+			var runCore = function () {
+				return kb.answerAsync ? kb.answerAsync(q)
+					: Promise.resolve(kb.answer(q));
+			};
+			var showCore = function (coreAnswer) {
+				if (coreAnswer && coreAnswer.answered) {
+					return client.finalizeAnswer(q, coreAnswer)
+						.then(function (fin) {
+							botSay(fin.text, fin.citations, fin);
+							return true;
+						}).catch(function () {
+							botSay(coreAnswer.text,
+								coreAnswer.citations, coreAnswer);
+							return true;
+						});
 				}
-				botSay(result.text, result.citations, result);
-			}).catch(function (err) { botSay('Something went wrong: ' + err.message); });
+				return Promise.resolve(false);
+			};
+			var runLayered = function () {
+				return client.answer(q).then(function (result) {
+					if (!result.answered && kb &&
+							(kb.answerAsync || kb.answer)) {
+						return runCore().then(function (coreAnswer) {
+							return showCore(coreAnswer)
+								.then(function (shown) {
+									if (!shown) {
+										botSay(result.text,
+											result.citations, result);
+									}
+								});
+						});
+					}
+					botSay(result.text, result.citations, result);
+					return null;
+				});
+			};
+			(coreFirst
+				? runCore().then(function (coreAnswer) {
+					return showCore(coreAnswer)
+						.then(function (shown) {
+							return shown ? null : runLayered();
+						});
+				})
+				: runLayered()
+			).catch(function (err) { botSay('Something went wrong: ' + err.message); });
 		});
 
 		/* ---------------- workspace panel ---------------- */

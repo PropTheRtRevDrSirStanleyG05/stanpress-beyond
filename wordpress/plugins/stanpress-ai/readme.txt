@@ -4,7 +4,7 @@ Tags: ai, chat, knowledge base, coding, static site
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.7
+Stable tag: 0.6.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,6 +81,25 @@ No. Standard WordPress is fully supported. StanPress Beyond is only
 needed for the static-export workflow.
 
 == Changelog ==
+
+= 0.6.8 =
+* Architecture interconnection: MC/format parsing and calculator
+  perception (word-problem quantity ledger, linear equations, LaTeX,
+  one primary trace) run before generation, so no generator
+  pre-empts an MC letter or a multi-step value with a bare partial
+  answer.
+* Exact generators and multi-hop retrieval submit candidates that
+  compete with the calculator candidate in the one unified executive
+  selection seam (agreement keeps the richer text, disagreement lets
+  the exact trace win); MC choices are scored by independent corpus /
+  kb-fact / kb-table / calculator / reason / latent paths that vote.
+* Citation support is centered in selection and unsupported
+  citations are dropped per-citation; code answers are fenced for
+  verification, prompt examples serve as the repair oracle, verifier
+  findings feed repair, and repairs re-verify before being claimed.
+* Fully unified including Chimera; fully client-side, settings in
+  WP Admin > Plugins, educational-AI / local-only disclosures
+  unchanged. No GGUF/Seed tier.
 
 = 0.6.7 =
 * Fully unified executive selection: every answer path — Pseudo-AI,

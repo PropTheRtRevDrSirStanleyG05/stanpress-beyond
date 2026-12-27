@@ -127,7 +127,21 @@ scope, full-scale constants/tables; see the port ledger. A
 selection-path unification fix is in progress (2026-12-26) so
 candidates compete in the executive's selection stage rather than an
 early route pre-empting them; no benchmark result is claimed for it
-yet:
+yet. Interconnection audit (2026-12-26) fixed the stage ordering
+inside that selection: MC/format parsing and calculator perception
+(word-problem quantity ledger, linear equations, LaTeX, one primary
+trace) run **before** generation, so no generator pre-empts an MC
+letter or a multi-step value with a bare partial answer; exact
+generators and multi-hop retrieval submit candidates that compete
+with the calculator candidate (agreement keeps the richer text,
+disagreement lets the exact trace win); MC choices are scored by
+independent corpus / kb-fact / kb-table / calculator / reason /
+latent paths that vote; citation support is centered in selection
+and unsupported citations are dropped per-citation; code answers
+are fenced for verification, prompt examples serve as the repair
+oracle, verifier findings feed repair, and repairs re-verify
+before being claimed. The harness surface runs the same structured
+stages before layered retrieval for MC/math/code questions:
 
 - **BM25 retrieval** — same formula/constants as `pseudo_ai.rs`
   (k1 = 1.5, b = 0.75).

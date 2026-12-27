@@ -685,23 +685,43 @@
 	Brain.prototype.process = function (query, retrieved) {
 		this.ensure();
 		var x = bundle(query);
+		/* Perception FIRST (calculator grounding): deterministic
+		 * numeric perception runs before Chimera/reasoning so
+		 * every downstream stage — Chimera stream, router task
+		 * type, reasoning checkpoint, DEQ latent — sees the
+		 * exact primary trace, not just the raw query. */
+		var calcReport = this.calculatorGroundingEnabled
+			? { enabled: true, calculations: calcPerceive(query),
+				verifiedNumerals: 0, corrected: [], hedged: [] }
+			: { enabled: false, calculations: [],
+				verifiedNumerals: 0, corrected: [], hedged: [] };
+		var primaryTrace = calcPrimaryTrace(query,
+			calcReport.calculations);
+		calcReport.primary = primaryTrace;
 		var task = x.slice(0, 16);
 		var modulation = this.hyper.modulate(task);
 		var cfcState = this.cfc.step(x, 1.0, modulation.cfcGate);
 		var esnPred = this.esn.predict(x);
 		/* Chimera layer runs on every answer: gated branch mix
 		 * (LIV/StateMatrix/GatedDelta/ROSA/SuLoRA/TTT/JEPA/Titans)
-		 * over the query latent, feeding the DEQ bottleneck. */
-		var chimeraResult = this.chimera ? this.chimera.step(x) : null;
+		 * over the query latent blended with the verified
+		 * calculation latent when perception found one, feeding
+		 * the DEQ bottleneck. */
+		var chimeraInput = x;
+		if (primaryTrace && typeof primaryTrace.value === 'number') {
+			var calcBundle = bundle('verified calculation: ' +
+				primaryTrace.source + ' = ' +
+				primaryTrace.resultText);
+			chimeraInput = new Float32Array(DIM);
+			for (var ci2 = 0; ci2 < DIM; ci2++) {
+				chimeraInput[ci2] = Math.tanh(
+					x[ci2] + 0.5 * calcBundle[ci2]);
+			}
+		}
+		var chimeraResult = this.chimera
+			? this.chimera.step(chimeraInput) : null;
 		var titansRead = chimeraResult ? chimeraResult.titansRead
 			: this.titans.read(x);
-		/* Calculator grounding: deterministic numeric perception;
-		 * first exact value enters the DEQ latent (squashed). */
-		var calcReport = this.calculatorGroundingEnabled
-			? { enabled: true, calculations: calcPerceive(query),
-				verifiedNumerals: 0, corrected: [], hedged: [] }
-			: { enabled: false, calculations: [],
-				verifiedNumerals: 0, corrected: [], hedged: [] };
 		/* Recurrent Reasoning Core: latent reasoning over the
 		 * Chimera/brain state, calculator checkpoint from exact
 		 * traces, folded latent into the DEQ bottleneck. Cached
@@ -717,13 +737,12 @@
 		var effectivePreset = this.reasoningPreset;
 		var routerChoice = null;
 		if (this.plus && this.architecture.uncertaintyRouterEnabled) {
-			var taskType = calcReport.calculations.length ? 'numeric'
+			var taskType = primaryTrace ? 'numeric'
 				: /```|\b(function|code|script|program)\b/i.test(query)
 					? 'code'
 					: /\b(why|how|compare|because)\b/i.test(query)
 						? 'multihop' : 'general';
-			var routeUncertainty = calcReport.calculations.length
-				? 0.05 : 0.45;
+			var routeUncertainty = primaryTrace ? 0.05 : 0.45;
 			var cap = this.plus.governor.capPreset(this.reasoningPreset);
 			routerChoice = this.plus.router.choose({
 				taskType: taskType,
@@ -741,9 +760,9 @@
 		}
 		var reasoning = null;
 		if (this.reasoningCore) {
-			var expected = calcReport.calculations.length &&
-				calcReport.calculations[0].value != null
-				? calcReport.calculations[0].value : null;
+			var expected = primaryTrace &&
+				primaryTrace.value != null
+				? primaryTrace.value : null;
 			/* Cache key includes the relevant state the
 			 * report depends on: query, preset, retrieved
 			 * flag, calculator expectation, and core
@@ -796,9 +815,9 @@
 					status: reasoning.status,
 				};
 				/* Verified traces train the core (in-browser). */
-				if (calcReport.calculations.length) {
+				if (primaryTrace) {
 					this.reasoningCore.trainVerifiedTrace(query,
-						calcReport.calculations[0].resultText || '', x);
+						primaryTrace.resultText || '', x);
 					/* Own training must not invalidate the
 					 * entry just cached for this query. */
 					this.lastReasoning.cacheKey = [query,
@@ -816,7 +835,7 @@
 						? rout.report.latencyMs : null;
 					this.plus.router.learn(routerChoice.taskType,
 						effectivePreset,
-						calcReport.calculations.length > 0 ||
+						!!primaryTrace ||
 							rout.uncertainty < 0.5,
 						latencyMs,
 						{ uncertainty: routerChoice.uncertainty });
@@ -951,6 +970,37 @@
 		}
 		return blocks;
 	}
+	/* Code generators sometimes return bare code (a Python
+	 * def with no fence): verification only sees fenced
+	 * blocks, so unfenced code silently bypassed the whole
+	 * verify/repair stage. Fence code-shaped generator output
+	 * so it enters verification like any other code answer. */
+	function fenceUnfencedCode(question, result) {
+		if (!result || typeof result.text !== 'string' ||
+				extractCodeBlocks(result.text).length) return result;
+		var t = result.text.trim();
+		var codeLike = /^(def |function |async function |class |const |let |var |import |from |#include|fn |pub fn )/
+			.test(t) && /[{}();:=]/.test(t);
+		if (!codeLike) return result;
+		/* Code shape wins over the requested language: a
+		 * Python def labelled javascript would be verified
+		 * (and fail) as the wrong language. */
+		var lang = /^def |^from [a-z_.]+ import |^import [a-z_]+$/m.test(t)
+			? 'python'
+			: /\bjavascript\b|\bjs\b/i.test(question)
+			? 'javascript'
+			: /\bpython\b/i.test(question) ? 'python'
+			: /\brust\b/i.test(question) ? 'rust'
+			: 'javascript';
+		result.text = '```' + lang + '\n' + t + '\n```';
+		return result;
+	}
+	function codeRequestCue(question) {
+		return /\b(write|implement|create|code|function|program|script|class)\b/i
+				.test(question) &&
+			/\b(code|function|program|script|class|javascript|python|rust|gdscript|java|c\+\+|typescript)\b/i
+				.test(question);
+	}
 	/* Additions round (2026-12-26): lazy module loaded when any
 	 * addition toggle is on; each mechanism re-checks its own
 	 * config flag inside the module (disabled = honest label). */
@@ -1077,6 +1127,73 @@
 				expected: expected });
 		});
 		return tests;
+	}
+	/* Oracle examples stated in the question itself
+	 * ("add(2, 3) = 5", "add(2,3) -> 5", "returns 5 for
+	 * add(2, 3)"): real chat supplies no codeVerify options,
+	 * so without this the repair loop never had an oracle
+	 * outside tests. Literal args/expected only, parsed
+	 * without eval. */
+	function parseCodeLiteral(text) {
+		var t = String(text).trim().replace(/\.$/, '');
+		if (/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(t)) {
+			return parseFloat(t);
+		}
+		if (/^(true|false)$/.test(t)) return t === 'true';
+		if (t === 'null') return null;
+		var str = t.match(/^"([^"]*)"$/) || t.match(/^'([^']*)'$/);
+		if (str) return str[1];
+		if (/^\[.*\]$/.test(t)) {
+			var inner = t.slice(1, -1).trim();
+			if (!inner) return [];
+			var parts = splitCodeArgs(inner);
+			if (!parts) return undefined;
+			var arr = parts.map(parseCodeLiteral);
+			return arr.some(function (v) { return v === undefined; })
+				? undefined : arr;
+		}
+		return undefined;
+	}
+	function splitCodeArgs(text) {
+		var parts = [], depth = 0, cur = '', quote = null;
+		for (var i = 0; i < text.length; i++) {
+			var ch = text[i];
+			if (quote) {
+				cur += ch;
+				if (ch === quote) quote = null;
+			} else if (ch === '"' || ch === "'") {
+				quote = ch; cur += ch;
+			} else if (ch === '[' || ch === '(') {
+				depth++; cur += ch;
+			} else if (ch === ']' || ch === ')') {
+				depth--; cur += ch;
+			} else if (ch === ',' && depth === 0) {
+				parts.push(cur); cur = '';
+			} else cur += ch;
+		}
+		if (quote || depth !== 0) return null;
+		parts.push(cur);
+		return parts.map(function (x) { return x.trim(); })
+			.filter(function (x) { return x !== ''; });
+	}
+	function derivePromptCodeExamples(question) {
+		var examples = [];
+		var re = /([A-Za-z_$][\w$]*)\s*\(([^()]*)\)\s*(?:=|->|=>|returns?)\s*([^\n;,]+)/g;
+		var m;
+		while ((m = re.exec(String(question))) !== null &&
+				examples.length < 8) {
+			var argTexts = m[2].trim() ? splitCodeArgs(m[2]) : [];
+			if (!argTexts) continue;
+			var args = argTexts.map(parseCodeLiteral);
+			var expected = parseCodeLiteral(m[3]);
+			if (expected === undefined ||
+					args.some(function (v) {
+						return v === undefined;
+					})) continue;
+			examples.push({ fn: m[1], args: args,
+				expected: expected });
+		}
+		return examples;
 	}
 	function attachCodeVerification(result, verification, opts) {
 		if (!result || !verification ||
@@ -1479,7 +1596,7 @@
 	/** Corpus MC bonus (pseudo_corpus.rs): support=0.5*coverage+
 	 * 0.3*choice-doc+0.2*phrase, bonus=conf*(-1+4*support) clamp[-1,3],
 	 * negated stem x-0.7. Site KB stands in for the SimpleWiki corpus. */
-	KnowledgeBase.prototype.mcBonus = function (question, choice) {
+	KnowledgeBase.prototype.mcBonus = function (question, choice, options) {
 		var qTerms = contentWords(question);
 		var cTerms = contentWords(choice).filter(function (w) {
 			return qTerms.indexOf(w) === -1;
@@ -1525,8 +1642,12 @@
 		var bonus = confidence * (-1 + 4 * support);
 		if (/\b(not|never|except|false|incorrect)\b/.test(norm(question))) bonus *= -0.7;
 		bonus = Math.min(3, Math.max(-1, bonus));
-		// pseudo_kb.rs tables (lazy module): fact/commonsense bonuses.
-		if (global.StanPressAIKB) {
+		// pseudo_kb.rs tables (lazy module): fact/commonsense
+		// bonuses. solveMc passes corpusOnly so the corpus vote
+		// and the kb-table vote are independent paths instead
+		// of the same signal counted twice.
+		if (global.StanPressAIKB &&
+				!(options && options.corpusOnly)) {
 			bonus += global.StanPressAIKB.kbBonus(question, choice) +
 				global.StanPressAIKB.commonsenseBonus(question, choice);
 		}
@@ -1544,19 +1665,53 @@
 	 * citation support, and MC choices additionally vote across
 	 * independent paths (corpus/kb/calc/latent). ---- */
 	function parseMcQuestion(question) {
-		var matches = [...String(question).matchAll(
-			/\(?([A-D])[).]\s*([^()]+?)(?=\(?[A-D][).]|$)/g)];
-		var choices = matches.map(function (m) {
-			return { letter: m[1],
-				text: m[2].trim().replace(/[?;,]+$/, '').trim() };
-		}).filter(function (c) { return c.text; });
-		var letters = {};
-		choices.forEach(function (c) { letters[c.letter] = true; });
-		if (choices.length < 2 || Object.keys(letters).length < 2) {
-			return null;
+		/* Markers are a consecutive run starting at (A): A..F,
+		 * parenthesised or bare, inline or line-listed. Choice
+		 * text runs to the next marker, so choices containing
+		 * parentheses/LaTeX survive; a prose "Section A. ..."
+		 * with no consecutive B/C run is not an MC question. */
+		var text = String(question);
+		var markerRe = /(?:^|[\s\n])\(?([A-F])[).]\s+/g;
+		var markers = [], m;
+		while ((m = markerRe.exec(text)) !== null) {
+			markers.push({ letter: m[1],
+				at: m.index + m[0].indexOf(m[1]),
+				contentAt: m.index + m[0].length,
+				parenthesised: m[0].indexOf('(') !== -1 });
 		}
-		return { stem: String(question).slice(0, matches[0].index).trim(),
-			choices: choices };
+		var start = markers.findIndex(function (mk) {
+			return mk.letter === 'A';
+		});
+		if (start === -1) return null;
+		var run = [markers[start]];
+		for (var i = start + 1; i < markers.length; i++) {
+			var want = String.fromCharCode(
+				65 + run.length);
+			if (markers[i].letter !== want) break;
+			run.push(markers[i]);
+		}
+		if (run.length < 2) return null;
+		/* Bare markers need a question-shaped stem or a line
+		 * list, so ordinary prose enumeration stays prose. */
+		var stem = text.slice(0, run[0].at).trim()
+			.replace(/\($/, '').trim();
+		var lineList = run.every(function (mk) {
+			return mk.at === 0 || text[mk.at - 1] === '\n' ||
+				text.slice(Math.max(0, mk.at - 2), mk.at)
+					.indexOf('\n') !== -1;
+		});
+		if (!run[0].parenthesised && !lineList &&
+				!/[?:]\s*$/.test(stem)) return null;
+		var choices = run.map(function (mk, idx) {
+			var end = idx + 1 < run.length
+				? run[idx + 1].at : text.length;
+			var choiceText = text.slice(mk.contentAt, end)
+				.trim().replace(/\($/, '').trim()
+				.replace(/[;,]+$/, '').trim();
+			return { letter: mk.letter, text: choiceText };
+		}).filter(function (c) { return c.text; });
+		if (choices.length < 2) return null;
+		return { stem: stem, choices: choices };
 	}
 	/* A kb-fact bare answer ("Paris") maps to a choice only on an
 	 * exact/phrase match, never on a shared stopword. */
@@ -1706,7 +1861,8 @@
 			if (support == null && candidate.sources &&
 					candidate.sources.length) {
 				var checked = self.citationSupport(
-					candidate.result.text, candidate.sources);
+					candidate.claimText || candidate.result.text,
+					candidate.sources);
 				if (checked) {
 					support = checked.support;
 					if (!candidate.result.citationVerification) {
@@ -1717,10 +1873,53 @@
 				}
 			}
 			if (support != null) citationUsed = true;
+			/* Unsupported citations are dropped, not displayed:
+			 * a grounded answer citing pages that support none
+			 * of it (the old MC behaviour) misleads. Extractive
+			 * candidates already reranked sentence-level. */
+			if (support != null && !candidate.sentences &&
+					candidate.result.citations &&
+					candidate.result.citations.length &&
+					candidate.sources && candidate.sources.length) {
+				/* Per-citation: keep only citations whose own
+				 * source supports the claim; overall support
+				 * from one good source must not launder the
+				 * irrelevant ones beside it. */
+				var claim = candidate.claimText ||
+					candidate.result.text;
+				var keptCitations = candidate.result.citations
+					.filter(function (cite) {
+						var own = candidate.sources.filter(
+							function (src) {
+								return src.id &&
+									src.id.indexOf(cite.url) === 0;
+							});
+						if (!own.length) return support >= 0.34;
+						var ownSupport = self.citationSupport(
+							claim, own);
+						return ownSupport === null ||
+							ownSupport.support >= 0.34;
+					});
+				if (keptCitations.length !==
+						candidate.result.citations.length) {
+					candidate.result.citationVerification =
+						candidate.result.citationVerification || {};
+					candidate.result.citationVerification
+						.droppedCitations =
+						candidate.result.citations.length -
+						keptCitations.length;
+					candidate.result.citations = keptCitations;
+				}
+			}
 			var latentCosine = latent
 				? cosine(latent, bundle(candidate.result.text)) : 0;
+			/* Centered support: verified support rewards,
+			 * unsupported penalizes, unknown is neutral —
+			 * previously unsupported scored the same as
+			 * unknown and only extractive could gain. */
 			var score = candidate.baseScore +
-				0.10 * latentCosine + 0.12 * (support || 0);
+				0.10 * latentCosine +
+				(support == null ? 0 : 0.12 * (support - 0.5));
 			return { candidate: candidate, index: index,
 				mechanism: candidate.mechanism, score: score,
 				baseScore: candidate.baseScore,
@@ -1810,13 +2009,24 @@
 		var self = this;
 		var calcEnabled = !this.brain ||
 			this.brain.calculatorGroundingEnabled !== false;
-		var calcValues = calcEnabled
-			? calcPerceive(stem || question)
-				.map(function (t) { return t.value; })
-				.filter(function (v) {
-					return typeof v === 'number' && isFinite(v);
-				})
-			: [];
+		/* Calculator path: the PRIMARY trace only (ledger /
+		 * equation / NL / focused expression). Any-trace
+		 * matching let intermediate values false-exact-match
+		 * distractor choices. */
+		var primary = calcEnabled
+			? calcPrimaryTrace(stem || question,
+				calcPerceive(stem || question)) : null;
+		var calcValue = primary &&
+			typeof primary.value === 'number' &&
+			isFinite(primary.value) ? primary.value : null;
+		var negated = /\b(not|never|except|false|incorrect)\b/
+			.test(norm(stem));
+		/* Extremum stems: the calculator compares choice
+		 * values directly when every choice is numeric. */
+		var extremum = /\b(largest|greatest|biggest|maximum|highest)\b/
+			.test(norm(stem)) ? 'max'
+			: /\b(smallest|least|minimum|lowest)\b/
+				.test(norm(stem)) ? 'min' : null;
 		var fact = null;
 		if (global.StanPressAIKB && global.StanPressAIKB.factAnswer) {
 			try { fact = global.StanPressAIKB.factAnswer(stem || question); }
@@ -1825,34 +2035,97 @@
 		var factText = fact == null ? null
 			: (typeof fact === 'string' ? fact
 				: (fact.text || fact.answer || String(fact)));
-		var scored = parsed.choices.map(function (c) {
-			var numerals = calcNumeralsIn(c.text)
-				.map(calcNumeralValue)
-				.filter(function (v) { return v !== null; });
-			if (calcEnabled && /[+\-*/^%×÷]/.test(c.text)) {
-				calcPerceive(c.text).forEach(function (t) {
-					if (typeof t.value === 'number' && isFinite(t.value)) {
-						numerals.push(t.value);
-					}
-				});
+		/* Structured-head path: the reason module answers the
+		 * stem as its own candidate and its answer is mapped
+		 * to a choice — a vote independent of corpus/kb/calc,
+		 * instead of preempting the letter format entirely. */
+		var reasonText = null;
+		if (global.StanPressAIReason &&
+				global.StanPressAIReason.answer) {
+			try {
+				var reasoned = global.StanPressAIReason
+					.answer(stem || question, this);
+				if (reasoned) {
+					reasonText = typeof reasoned === 'string'
+						? reasoned : (reasoned.text || null);
+				}
+			} catch (e) { reasonText = null; }
+		}
+		var reasonValue = null;
+		if (reasonText) {
+			var rNums = calcNumeralsIn(
+				String(reasonText).replace(/^answer[:\s]*/i, ''));
+			if (rNums.length) {
+				reasonValue = calcNumeralValue(
+					rNums[rNums.length - 1]);
 			}
-			var calcExact = calcValues.some(function (v) {
-				return numerals.some(function (n) {
-					return calcValuesMatch(v, n);
-				});
+		}
+		var choiceValues = parsed.choices.map(function (c) {
+			var values = calcEnabled ? calcChoiceValues(c.text) : [];
+			/* Percent choices against a percent stem assert
+			 * the percentage number (30% == 30 there). */
+			if (/%|percent/i.test(stem) && /%\s*$/.test(c.text.trim())) {
+				values = values.concat(values.map(function (v) {
+					return v * 100;
+				}));
+			}
+			return values;
+		});
+		var extremumLetter = null;
+		if (extremum && choiceValues.every(function (v) {
+				return v.length === 1;
+			})) {
+			var bestIdx = 0;
+			choiceValues.forEach(function (v, idx) {
+				if (extremum === 'max'
+						? v[0] > choiceValues[bestIdx][0]
+						: v[0] < choiceValues[bestIdx][0]) {
+					bestIdx = idx;
+				}
 			});
-			var calcBonus = calcExact ? 10
-				: (calcValues.length && numerals.length ? -2 : 0);
+			extremumLetter = parsed.choices[bestIdx].letter;
+		}
+		var scored = parsed.choices.map(function (c, idx) {
+			var numerals = choiceValues[idx];
+			var calcExact = calcValue !== null && numerals.some(
+				function (n) {
+					return calcValuesMatch(calcValue, n);
+				});
+			if (extremumLetter) {
+				calcExact = c.letter === extremumLetter;
+			}
+			/* Negated stem: matching the computed/fact value
+			 * is evidence AGAINST the choice. */
+			var calcBonus = calcExact ? (negated ? -10 : 10)
+				: ((calcValue !== null || extremumLetter) &&
+					numerals.length ? (negated ? 0 : -2) : 0);
 			var kbMatch = factText !== null &&
 				(choiceMatchesFact(c.text, factText) ||
 					numerals.some(function (n) {
 						var fv = calcNumeralValue(factText);
 						return fv !== null && calcValuesMatch(fv, n);
 					}));
+			var kbTableBonus = global.StanPressAIKB
+				? global.StanPressAIKB.kbBonus(stem, c.text) +
+					global.StanPressAIKB
+						.commonsenseBonus(stem, c.text)
+				: 0;
+			var reasonMatch = !!reasonText &&
+				((reasonValue !== null && numerals.some(
+					function (n) {
+						return calcValuesMatch(reasonValue, n);
+					})) || choiceMatchesFact(c.text,
+					String(reasonText)
+						.replace(/^answer[:\s]*/i, '')));
 			return { letter: c.letter, text: c.text,
-				corpusBonus: self.mcBonus(stem, c.text),
-				calcBonus: calcBonus, calcExact: calcExact,
-				kbFactBonus: kbMatch ? 6 : 0, kbFactMatch: kbMatch,
+				corpusBonus: self.mcBonus(stem, c.text,
+					{ corpusOnly: true }),
+				calcBonus: calcBonus, calcExact: calcExact && !negated,
+				kbFactBonus: kbMatch ? (negated ? -6 : 6) : 0,
+				kbFactMatch: kbMatch && !negated,
+				kbTableBonus: kbTableBonus,
+				reasonBonus: reasonMatch ? (negated ? -4 : 4) : 0,
+				reasonMatch: reasonMatch && !negated,
 				latentCosine: decision.latent
 					? cosine(decision.latent,
 						bundle((stem ? stem + ' ' : '') + c.text)) : 0,
@@ -1861,19 +2134,21 @@
 		var paths = {
 			corpus: pathVoteLetter(scored, 'corpusBonus', 1e-9),
 			kb: pathVoteLetter(scored, 'kbFactBonus', 0),
+			kbTable: pathVoteLetter(scored, 'kbTableBonus', 1e-9),
 			calc: pathVoteLetter(scored, 'calcBonus', 0),
+			reason: pathVoteLetter(scored, 'reasonBonus', 0),
 			/* Latent is the weakest path: it votes only on a
 			 * clear margin, never on tie noise. */
 			latent: pathVoteLetter(scored, 'latentCosine', 0.08),
 		};
-		var ballots = [paths.corpus, paths.kb, paths.calc, paths.latent]
-			.filter(Boolean);
+		var ballots = [paths.corpus, paths.kb, paths.kbTable,
+			paths.calc, paths.reason, paths.latent].filter(Boolean);
 		scored.forEach(function (c) {
 			c.votes = ballots.filter(function (l) {
 				return l === c.letter;
 			}).length;
 			c.bonus = c.corpusBonus + c.calcBonus + c.kbFactBonus +
-				0.10 * c.votes;
+				c.kbTableBonus + c.reasonBonus + 0.10 * c.votes;
 		});
 		scored.sort(function (a, b) { return b.bonus - a.bonus; });
 		var margin = scored[0].bonus - (scored[1] ? scored[1].bonus : 0);
@@ -1887,7 +2162,11 @@
 		else if (scored[0].kbFactMatch) {
 			confidence = Math.max(confidence, 0.92);
 		}
-		var hits = this.search(stem + ' ' + scored[0].text, 2);
+		var hits = this.search(stem + ' ' + scored[0].text, 2)
+			.filter(function (h) {
+				return h.chunk.source !== 'identity' &&
+					h.chunk.source !== 'system';
+			});
 		var result = {
 			answered: true, mechanism: 'mc-corpus-bonus',
 			text: 'Answer: (' + scored[0].letter + ') ' + scored[0].text,
@@ -1896,6 +2175,7 @@
 			}),
 			confidence: confidence,
 			scores: scored, vote: vote, paths: paths,
+			primaryTrace: primary,
 			uncertainty: decision.uncertainty,
 			chimera: decision.chimera, grounding: decision.grounding,
 			groundingStatus: decision.groundingStatus,
@@ -1916,7 +2196,19 @@
 	KnowledgeBase.prototype.extractiveCandidate =
 		function (question, options) {
 		options = options || {};
-		var hits = this.search(question, options.limit || 4);
+		/* SOUL/PERSONALITY identity chunks are persona material,
+		 * not evidence for arbitrary questions: they used to win
+		 * extractive selection for unrelated math questions (a
+		 * PERSONALITY.md line as the answer), and identity
+		 * questions are handled by identityAnswer upstream.
+		 * MEMORY.md chunks stay retrievable evidence: remembered
+		 * facts must answer ordinary questions about them. */
+		var hits = this.search(question, (options.limit || 4) * 2)
+			.filter(function (h) {
+				return h.chunk.source !== 'system' &&
+					(h.chunk.source !== 'identity' ||
+						h.chunk.identityFile === 'memory');
+			}).slice(0, options.limit || 4);
 		var qWords = contentWords(question);
 		var hasEvidence = hits.some(function (hit) {
 			var text = (hit.chunk.title + ' ' + hit.chunk.text).toLowerCase();
@@ -1951,6 +2243,24 @@
 		});
 		picked = picked.slice(0, 3);
 		if (!picked.length) return null;
+		/* Evidence bar: at least one picked sentence must
+		 * share two content words with the question (or the
+		 * question is a short keyword lookup sharing one).
+		 * A single incidental word is not grounding. Light
+		 * suffix stemming so prefer/prefers, widget/widgets
+		 * count as the same word. */
+		var stemLite = function (w) {
+			return w.replace(/(ing|ed|es|s)$/, '');
+		};
+		var qStems = qWords.map(stemLite);
+		var bestOverlap = Math.max.apply(null, picked.map(
+			function (x) {
+				var sStems = contentWords(x.text).map(stemLite);
+				return qStems.filter(function (w) {
+					return sStems.indexOf(w) !== -1;
+				}).length;
+			}));
+		if (bestOverlap < 2 && qWords.length > 2) return null;
 		var coverage = qWords.length
 			? qWords.filter(function (w) {
 				return picked.map(function (x) { return x.text; })
@@ -1989,6 +2299,8 @@
 			if (mc) {
 				candidates.push({ mechanism: 'mc', result: mc,
 					baseScore: 0.62 + 0.33 * mc.confidence,
+					claimText: (mcParsed.stem || '') + ' ' +
+						mc.text.replace(/^Answer:\s*\([A-F]\)\s*/, ''),
 					sources: mc._sources || [] });
 			}
 			extractive = this.extractiveCandidate(
@@ -2017,18 +2329,16 @@
 			var calcEnabled = !this.brain ||
 				this.brain.calculatorGroundingEnabled !== false;
 			if (calcEnabled && calcLooksLikeMath(question)) {
-				var traces = calcPerceive(question).filter(
-					function (t) {
-						return typeof t.value === 'number' &&
-							isFinite(t.value);
-					});
-				if (traces.length) {
+				var primary = calcPrimaryTrace(question,
+					calcPerceive(question));
+				if (primary && typeof primary.value === 'number' &&
+						isFinite(primary.value)) {
 					candidates.push({ mechanism: 'calculator',
 						baseScore: 0.90, sources: [], support: 1,
 						result: { answered: true,
 							mechanism: 'calculator-grounding',
-							text: traces[0].answerText ||
-								traces[0].resultText,
+							text: primary.answerText ||
+								primary.resultText,
 							citations: [], confidence: 0.99 } });
 				}
 			}
@@ -2125,53 +2435,151 @@
 		});
 	};
 
+	/* Generator-vs-calculator competition, shared by exact
+	 * generators and multi-hop retrieval: when perception has
+	 * a primary trace (or the candidate carries code, which
+	 * needs a runner-up for re-selection), the candidate does
+	 * not first-hit return — it competes in executive
+	 * selection. Agreement keeps the richer candidate text;
+	 * disagreement lets the exact trace win. Returns null
+	 * when no competition applies. */
+	KnowledgeBase.prototype.competeWithCalculator =
+		function (question, generator, options) {
+		options = options || {};
+		fenceUnfencedCode(question, generator.result);
+		var calcEnabled = !this.brain ||
+			this.brain.calculatorGroundingEnabled !== false;
+		var primary = calcEnabled && calcLooksLikeMath(question)
+			? calcPrimaryTrace(question, calcPerceive(question))
+			: null;
+		var hasPrimary = primary &&
+			typeof primary.value === 'number' &&
+			isFinite(primary.value);
+		var hasCode = extractCodeBlocks(
+			generator.result.text || '').length > 0;
+		if (!hasPrimary && !hasCode) return null;
+		var agrees = hasPrimary && calcNumeralsIn(
+			generator.result.text || '')
+			.map(calcNumeralValue)
+			.some(function (v) {
+				return v !== null &&
+					calcValuesMatch(v, primary.value);
+			});
+		var candidates = [{
+			mechanism: generator.result.mechanism ||
+				generator.mechanism,
+			result: generator.result,
+			baseScore: hasPrimary && !agrees
+				? Math.min(generator.baseScore, 0.78)
+				: hasPrimary && agrees
+					? Math.max(generator.baseScore, 1.0)
+					: generator.baseScore,
+			sources: generator.sources || [],
+			claimText: generator.claimText,
+		}];
+		if (hasPrimary) {
+			candidates.push({ mechanism: 'calculator',
+				baseScore: 0.92, sources: [], support: 1,
+				result: { answered: true,
+					mechanism: 'calculator-grounding',
+					text: primary.answerText ||
+						primary.resultText,
+					citations: [], confidence: 0.99 } });
+		}
+		if (hasCode) {
+			var alt = this.extractiveCandidate(question, options);
+			if (alt) {
+				alt.baseScore = 0.45;
+				candidates.push(alt);
+			}
+		}
+		if (candidates.length < 2) return null;
+		var decision = this.brain.process(question, true);
+		candidates.forEach(function (candidate) {
+			if (candidate.result.chimera === undefined) {
+				candidate.result.chimera = decision.chimera;
+			}
+			if (candidate.result.uncertainty === undefined) {
+				candidate.result.uncertainty = decision.uncertainty;
+			}
+		});
+		return this.selectCandidates(question, candidates, decision);
+	};
+
 	KnowledgeBase.prototype.answerUngrounded = function (question, options) {
 		options = options || {};
+		/* Stage order (interconnection audit): perception and
+		 * format parsing come before generation. An MC
+		 * question is parsed FIRST so no generator can preempt
+		 * it with a bare value/fact and lose the letter; the
+		 * generators then vote inside solveMc. Identity is
+		 * exact and non-MC by construction. */
+		var mcParsed = parseMcQuestion(question);
+		if (mcParsed) return this.seamAnswer(question, options, mcParsed);
 		var idAns = identityAnswer(question, this.persona,
 			options.identity || this.identity);
 		if (idAns) return this.executiveAccept(question, 'identity', idAns, 0.95);
-		// Reasoning module (lazy): math/symbolic payloads first.
+		/* Exact generators submit a candidate; they no longer
+		 * first-hit return. When calculator perception has a
+		 * primary trace, generator and calculator compete in
+		 * executive selection: agreement keeps the richer
+		 * generator text, disagreement (a partial first-step
+		 * word-problem answer) lets the exact trace win. */
+		var generator = null;
 		if (global.StanPressAIReason && global.StanPressAIReason.answer) {
 			var reasoned = global.StanPressAIReason.answer(question, this);
 			if (reasoned) {
-				return this.executiveAccept(question, 'reason',
-					reasoned, 0.95);
+				generator = { mechanism: 'reason',
+					result: typeof reasoned === 'string'
+						? { answered: true, mechanism: 'reason', text: reasoned, citations: [], confidence: 0.9 }
+						: reasoned, baseScore: 0.95 };
 			}
 		}
-		if (global.StanPressAISymbolic && global.StanPressAISymbolic.answer) {
+		if (!generator && global.StanPressAISymbolic && global.StanPressAISymbolic.answer) {
 			var sym = global.StanPressAISymbolic.answer(question);
 			if (sym) {
-				return this.executiveAccept(question, 'symbolic',
-					typeof sym === 'string' ? { answered: true, mechanism: 'symbolic', text: sym, citations: [], confidence: 0.9 } : sym, 0.90);
+				generator = { mechanism: 'symbolic',
+					result: typeof sym === 'string' ? { answered: true, mechanism: 'symbolic', text: sym, citations: [], confidence: 0.9 } : sym,
+					baseScore: 0.90 };
 			}
 		}
-		if (global.StanPressAIExtra && global.StanPressAIExtra.answer) {
+		if (!generator && global.StanPressAIExtra && global.StanPressAIExtra.answer) {
 			try {
 				var extra = global.StanPressAIExtra.answer(question, options.extra || {});
-				if (extra && extra.answered) return this.executiveAccept(question, 'extra', extra, extra.confidence || 0.85);
+				if (extra && extra.answered) {
+					generator = { mechanism: 'extra', result: extra,
+						baseScore: extra.confidence || 0.85 };
+				}
 			} catch (e) { /* extra module is additive; fall through */ }
 		}
-		if (global.StanPressAIML) {
+		if (!generator && global.StanPressAIML) {
 			var mlAns = null;
 			['moreMlAnswer','nlpAnswer','sweepMlAnswer','multimodalAnswer'].forEach(function (fn) {
 				if (!mlAns && global.StanPressAIML[fn]) { try { mlAns = global.StanPressAIML[fn](question); } catch (e) { mlAns = null; } }
 			});
 			if (mlAns) {
-				return this.executiveAccept(question, 'ml',
-					typeof mlAns === 'string' ? { answered: true, mechanism: 'ml', text: mlAns, citations: [], confidence: 0.85 } : mlAns, 0.85);
+				generator = { mechanism: 'ml',
+					result: typeof mlAns === 'string' ? { answered: true, mechanism: 'ml', text: mlAns, citations: [], confidence: 0.85 } : mlAns,
+					baseScore: 0.85 };
 			}
 		}
-		/* Unified executive: MC is parsed BEFORE kb-fact /
-		 * fluency generators can preempt it with a bare fact
-		 * ("Paris" instead of "(B) Paris"); kb-fact, calculator,
-		 * extractive and conversational then compete as scored
-		 * candidates in executive selection. Multi-hop and
-		 * long-form are cue-gated generators, then fall into the
-		 * same selection stage when they decline. */
-		var mcParsed = parseMcQuestion(question);
-		if (mcParsed) return this.seamAnswer(question, options, mcParsed);
+		if (generator) {
+			var competed = this.competeWithCalculator(
+				question, generator, options);
+			if (competed) return competed;
+			return this.executiveAccept(question,
+				generator.mechanism, generator.result,
+				generator.baseScore);
+		}
+		/* kb-fact, calculator, extractive and conversational
+		 * compete as scored candidates in executive selection.
+		 * Multi-hop and long-form are cue-gated generators,
+		 * then fall into the same selection stage when they
+		 * decline. A code request is not a long-form request:
+		 * "write a function" used to compose an essay scaffold
+		 * and bypass code generation + verification entirely. */
 		var longformCue = /\b(write|compose|essay|article|explain in detail|long[- ]form|opinion)\b/i
-			.test(question);
+				.test(question) && !codeRequestCue(question);
 		var multihopPossible = !!(this.brain.architecture.multihopEnabled &&
 			global.StanPressAISkills);
 		if (!longformCue && !multihopPossible) {
@@ -2196,6 +2604,16 @@
 						}),
 						decomposition: mh.decomposition,
 					};
+					/* Multi-hop retrieval is a candidate, not a
+					 * preemption: a word problem whose chained
+					 * evidence is unrelated prose must lose to
+					 * the exact calculator ledger. */
+					var mhGenerator = { mechanism: 'multi-hop',
+						result: mh,
+						baseScore: mh.confidence || 0.8 };
+					var mhCompeted = this.competeWithCalculator(
+						question, mhGenerator, options);
+					if (mhCompeted) return mhCompeted;
 					return this.executiveAccept(question, 'multi-hop', mh, mh.confidence || 0.8);
 				}
 			}
@@ -2240,7 +2658,8 @@
 		} else if (enabled && !result.answered &&
 			grounded.report.calculations.length &&
 			calcLooksLikeMath(question)) {
-			var trace = grounded.report.calculations[0];
+			var trace = calcPrimaryTrace(question,
+				grounded.report.calculations);
 			result.answered = true;
 			result.mechanism = 'calculator-grounding';
 			result.text = trace.answerText || trace.resultText;
@@ -2341,8 +2760,20 @@
 			return Promise.resolve(result);
 		}
 		var self = this;
+		/* Oracle: caller options first, else examples stated
+		 * in the question — the same oracle feeds the initial
+		 * verification and the repair loop. */
+		var codeVerifyOpts = Object.assign({},
+			options.codeVerify || {});
+		if (!codeVerifyOpts.examples && !codeVerifyOpts.tests &&
+				!codeVerifyOpts.spec) {
+			var promptExamples = derivePromptCodeExamples(question);
+			if (promptExamples.length) {
+				codeVerifyOpts.examples = promptExamples;
+			}
+		}
 		return this.brain.verifyCodeAnswer(result.text,
-			options.codeVerify || {}).then(function (verification) {
+			codeVerifyOpts).then(function (verification) {
 			attachCodeVerification(result, verification,
 				{ flagFailure: false });
 			if (verification.label !== 'failed' &&
@@ -2356,7 +2787,7 @@
 			 * Otherwise the failure is flagged in the text. */
 			var blocks = extractCodeBlocks(result.text);
 			var tests = blocks.length === 1
-				? deriveCodeRepairTests(options.codeVerify || {},
+				? deriveCodeRepairTests(codeVerifyOpts,
 					blocks[0].code) : [];
 			var lang = blocks.length ? blocks[0].language : '';
 			var repairable = tests.length && global.StanPressAISkills &&
@@ -2369,7 +2800,25 @@
 						? 'repair unavailable'
 						: 'no test oracle supplied');
 			}
-			return self.verifyCode(blocks[0].code, tests, question)
+			/* Verifier findings feed the repair loop as the
+			 * problem statement, instead of repair searching
+			 * blind from the original question alone. */
+			var findings = (verification.blocks || []).map(
+				function (b) {
+					var msgs = ((b.staticCheck &&
+						b.staticCheck.findings) || [])
+						.map(function (f) {
+							return f.message || f.code || '';
+						}).filter(Boolean);
+					return b.language + ':' + b.label +
+						(msgs.length
+							? ' (' + msgs.slice(0, 3).join('; ') + ')'
+							: '');
+				}).join(', ');
+			return self.verifyCode(blocks[0].code, tests,
+				question + '\nCode verification failed: ' +
+				verification.label +
+				(findings ? ' [' + findings + ']' : ''))
 				.then(function (repair) {
 					result.codeRepair = { attempted: true,
 						verified: !!repair.verified,
@@ -2378,22 +2827,50 @@
 						error: repair.error || null };
 					if (repair.verified && repair.code &&
 							repair.code !== blocks[0].code) {
-						result.text = result.text.replace(
+						var repairedText = result.text.replace(
 							/```([A-Za-z0-9_+#.-]*)[^\S\n]*\n[\s\S]*?```/,
 							function () {
 								return '```' + lang + '\n' +
 									repair.code.replace(/\n?$/, '\n') +
 									'```';
 							});
-						result.text += '\n\nCode verification: the ' +
-							'original code failed verification; the ' +
-							'repaired version above passed ' +
-							tests.length + ' test(s)' +
-							(repair.repairs && repair.repairs.length
-								? ' after repair: ' +
-									repair.repairs.join('; ') : '') + '.';
-						result.codeVerifyLabel = 'repaired-verified';
-						return result;
+						/* The repaired answer re-enters the same
+						 * verification + calculator gates; only
+						 * a repair that passes both is claimed
+						 * repaired-verified. */
+						return self.brain.verifyCodeAnswer(
+							repairedText, codeVerifyOpts)
+							.then(function (recheck) {
+							if (recheck.label !== 'verified' &&
+									recheck.label !==
+										'static-verified') {
+								result.codeRepair.verified = false;
+								return reselectAfterCodeFailure(
+									self, question, result,
+									verification,
+									'repair failed re-verification');
+							}
+							var enabled = !self.brain ||
+								self.brain
+									.calculatorGroundingEnabled !== false;
+							var regrounded = calcGroundAnswer(
+								question, repairedText, enabled);
+							result.text = regrounded.text +
+								'\n\nCode verification: the ' +
+								'original code failed verification; the ' +
+								'repaired version above passed ' +
+								tests.length + ' test(s)' +
+								(repair.repairs && repair.repairs.length
+									? ' after repair: ' +
+										repair.repairs.join('; ') : '') + '.';
+							result.grounding = regrounded.report;
+							result.groundingStatus =
+								calcGroundingStatus(regrounded.report);
+							result.codeVerification = recheck;
+							result.codeVerifyLabel =
+								'repaired-verified';
+							return result;
+						});
 					}
 					return reselectAfterCodeFailure(self, question,
 						result, verification,
@@ -6128,7 +6605,15 @@ var ToolsEngine = (function () {
 	 * engine does not tokenize: 0x/0b/0o and postfix percent
 	 * (50% = 0.5; 10%3 stays modulo). */
 	function calcEvaluate(expr) {
-		var s = calcNormalizeText(expr)
+		var s = calcNormalizeText(expr);
+		/* Thousands separators are part of the numeral
+		 * (1,000 + 250), never argument separators here. */
+		var prevComma;
+		do {
+			prevComma = s;
+			s = s.replace(/(\d),(?=\d{3}(?:\D|$))/g, '$1');
+		} while (s !== prevComma);
+		s = s
 			.replace(/\b0[xX]([0-9a-fA-F]+)/g, function (_, h) {
 				return '(' + parseInt(h, 16) + ')';
 			})
@@ -6248,7 +6733,10 @@ var ToolsEngine = (function () {
 		return out;
 	}
 	function calcLooksLikeMath(query) {
+		query = calcDeLatex(query);
 		if (calcPerceiveDateDiff(query)) return true;
+		if (calcPerceiveWordProblem(query) ||
+				calcPerceiveEquation(query)) return true;
 		var q = calcWordsToDigits(calcMaskNonArithmetic(query))
 			.toLowerCase();
 		if (!/[0-9]/.test(q)) return false;
@@ -6362,14 +6850,327 @@ var ToolsEngine = (function () {
 	 * returns an identity in the original engine — grounding must
 	 * never inject that), then NL ask, then explicit expressions.
 	 * Date/phone/version patterns are masked out of arithmetic. */
+
+	/* MATH-style LaTeX -> plain arithmetic text for perception
+	 * only (draft correction keeps original indices and does
+	 * not use this): \frac{a}{b}, \sqrt{a}, \times, \cdot,
+	 * \div, \pi, ^{..}, _{..}, \left( \right), $..$, \%,
+	 * \text{..} dropped, spacing commands dropped. */
+	function calcDeLatex(text) {
+		var s = calcNormalizeText(text);
+		if (s.indexOf('\\') === -1 && s.indexOf('$') === -1) return s;
+		s = s.replace(/\\(?:dfrac|tfrac|frac)\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g,
+			'(($1)/($2))');
+		s = s.replace(/\\sqrt\s*\{([^{}]+)\}/g, 'sqrt($1)');
+		s = s.replace(/\\sqrt\s*(\d+(?:\.\d+)?)/g, 'sqrt($1)');
+		s = s.replace(/\^\s*\{([^{}]+)\}/g, '^($1)');
+		s = s.replace(/_\s*\{[^{}]*\}/g, '');
+		s = s.replace(/\\(?:left|right)\s*/g, '');
+		s = s.replace(/\\times/g, '*').replace(/\\cdot/g, '*')
+			.replace(/\\div/g, '/').replace(/\\pi/g, 'pi')
+			.replace(/\\%/g, '%').replace(/\\pm/g, '+')
+			.replace(/\\(?:le|ge|neq|approx|infty)\b/g, ' ')
+			.replace(/\\text\s*\{[^{}]*\}/g, ' ')
+			.replace(/\\(?:,|;|:|!|quad|qquad|displaystyle)\b/g, ' ')
+			.replace(/\\[a-zA-Z]+/g, ' ');
+		s = s.replace(/\$/g, ' ').replace(/[{}]/g, ' ');
+		return s;
+	}
+	/* Word-problem quantity ledger: compose the arithmetic a
+	 * multi-step problem actually describes (group product /
+	 * rate x duration / equal share as the initial quantity,
+	 * then ordered add/subtract events), instead of perceiving
+	 * only explicit operator expressions. Conservative by
+	 * construction: it fires only when an initial quantity and
+	 * at least one operation are unambiguous AND every numeral
+	 * in the problem is consumed exactly once — a partial
+	 * reading (the old first-step answer) abstains. */
+	function calcPerceiveWordProblem(query) {
+		var raw = calcDeLatex(query);
+		if (!/\b(how many|how much|remain|remaining|left|total|altogether|in all|now have|does .* have|did .* (sell|give|use)|per (box|group|bag|person|each)|each (box|group|bag|person) (get|have|receive))/i
+			.test(raw)) return null;
+		/* Word numerals -> plain digits for the ledger only. */
+		var s = raw;
+		var spans = calcWordNumeralSpans(s);
+		for (var wi = spans.length - 1; wi >= 0; wi--) {
+			s = s.slice(0, spans[wi].at) + spans[wi].value +
+				s.slice(spans[wi].end);
+		}
+		var lower = s.toLowerCase();
+		var numerals = calcNumeralsIn(s).map(calcNumeralValue)
+			.filter(function (v) { return v !== null; });
+		if (numerals.length < 2 || numerals.length > 8) return null;
+		var consumed = [];
+		function consume(v) { consumed.push(v); }
+		var NUM = '(-?\\d[\\d,]*(?:\\.\\d+)?)';
+		function numVal(t) { return parseFloat(String(t).replace(/,/g, '')); }
+		var expr = null, value = null, scanFrom = 0;
+		/* Rate x duration against a total, remainder asked. */
+		var rate = lower.match(new RegExp(NUM +
+			'\\s+[a-z]+\\s+(?:every|per)\\s+(?:day|hour|week|minute)' +
+			'\\s+for\\s+' + NUM + '\\s+(?:days|hours|weeks|minutes)'));
+		if (rate && /\b(remain|remaining|left)\b/.test(lower)) {
+			var rest = lower.replace(rate[0], ' ');
+			var total = rest.match(new RegExp(
+				'(?:has|have|had|is|are|was|total of|contains?)\\s+' +
+				NUM + '\\b')) || rest.match(new RegExp(NUM +
+				'\\s+[a-z]+\\s+(?:in total|altogether)'));
+			if (total) {
+				var tv = numVal(total[1]), rv = numVal(rate[1]),
+					dv = numVal(rate[2]);
+				consume(tv); consume(rv); consume(dv);
+				expr = tv + ' - ' + rv + ' * ' + dv;
+				value = tv - rv * dv;
+				scanFrom = lower.length;
+			}
+		}
+		/* Equal share, optionally taking some of the shares. */
+		if (expr === null) {
+			var share = lower.match(new RegExp(NUM +
+				'\\b[^.?!]*?\\b(?:equally|evenly)\\b[^.?!]*?' +
+				'\\b(?:into|among|between)\\s+' + NUM + '\\b')) ||
+				lower.match(new RegExp(NUM +
+					'\\b[^.?!]*?\\b(?:shared|split|divided)\\b' +
+					'[^.?!]*?\\b(?:among|between|into)\\s+' +
+					NUM + '\\b'));
+			if (share) {
+				var sv = numVal(share[1]), kv = numVal(share[2]);
+				if (kv === 0) return null;
+				consume(sv); consume(kv);
+				var afterShare = lower.slice(
+					lower.indexOf(share[0]) + share[0].length);
+				var take = afterShare.match(new RegExp(
+					'\\b(?:sells?|sold|takes?|took|gives?|gave|uses?|used|keeps?|kept|buys?|bought)\\s+' +
+					NUM + '\\s+(?:boxes|box|groups?|bags?|shares?|parts?|packets?|crates?)\\b'));
+				if (take) {
+					var tk = numVal(take[1]);
+					consume(tk);
+					expr = sv + ' / ' + kv + ' * ' + tk;
+					value = sv / kv * tk;
+				} else {
+					expr = sv + ' / ' + kv;
+					value = sv / kv;
+				}
+				scanFrom = lower.length;
+			}
+		}
+		/* Group product / plain initial quantity + ordered deltas. */
+		if (expr === null) {
+			var initial = null, initialExpr = null;
+			var group = lower.match(new RegExp(NUM +
+				'\\s+(?:[a-z]+\\s+){0,2}?(?:with|of|containing)\\s+' +
+				NUM + '\\b[^.?!]*?\\beach\\b')) ||
+				lower.match(new RegExp(NUM +
+					'\\s+(?:trays?|boxes|box|bags?|groups?|packs?|packets?|crates?|rows?|shelves|shelf|classes|teams?)\\s+of\\s+' +
+					NUM + '\\b')) ||
+				lower.match(new RegExp(NUM +
+					'\\s+[a-z]+\\s+in\\s+each\\s+of\\s+(?:the\\s+)?' +
+					NUM + '\\b'));
+			if (group) {
+				var g1 = numVal(group[1]), g2 = numVal(group[2]);
+				consume(g1); consume(g2);
+				initial = g1 * g2;
+				initialExpr = g1 + ' * ' + g2;
+				scanFrom = lower.indexOf(group[0]) + group[0].length;
+			} else {
+				var plain = lower.match(new RegExp(
+					'\\b(?:has|have|had|starts? with|started with|there are|there were|makes?|made|bakes?|baked|owns?|holds?)\\s+' +
+					NUM + '\\b'));
+				if (!plain) return null;
+				initial = numVal(plain[1]);
+				initialExpr = String(initial);
+				consume(initial);
+				scanFrom = lower.indexOf(plain[0]) + plain[0].length;
+			}
+			var tail = lower.slice(scanFrom);
+			var deltaRe = new RegExp(
+				'\\b(gives? away|gave away|gives?|gave|loses?|lost|sells?|sold|spends?|spent|eats?|ate|removes?|removed|uses?|used|drops?|dropped|pays?|paid|throws? away|threw away|takes? away|took away|buys?|bought|gets?|got|receives?|received|finds?|found|bakes?|baked|makes?|made|cooks?|cooked|adds?|added|earns?|earned|gains?|gained|collects?|collected|picks?|picked)\\s+(?:another\\s+)?' +
+				NUM + '\\b(\\s+more)?', 'g');
+			var SUB = /away|los|lost|sell|sold|spen|eat|ate|remov|us|drop|pay|paid|throw|threw|takes? away|took away|gives?|gave/;
+			var steps = [], dm, ops = 0;
+			value = initial;
+			while ((dm = deltaRe.exec(tail)) !== null) {
+				var dv2 = numVal(dm[2]);
+				var verb = dm[1];
+				var isSub = SUB.test(verb) && !dm[3];
+				/* "makes/bakes N" without "more" after the
+				 * initial quantity is a new batch only when
+				 * phrased as more/another; otherwise it is
+				 * likely restating the initial quantity. */
+				if (/^(makes?|made|bakes?|baked|cooks?|cooked)$/.test(verb) &&
+						!dm[3] && !/\banother\b/.test(dm[0])) {
+					continue;
+				}
+				consume(dv2); ops++;
+				if (isSub) { value -= dv2; steps.push('- ' + dv2); }
+				else { value += dv2; steps.push('+ ' + dv2); }
+			}
+			if (!group && !ops) return null;
+			expr = initialExpr + (steps.length
+				? ' ' + steps.join(' ') : '');
+		}
+		if (expr === null || value === null || !isFinite(value)) {
+			return null;
+		}
+		/* Completeness: every numeral consumed exactly once. */
+		var pool = numerals.slice();
+		for (var ci = 0; ci < consumed.length; ci++) {
+			var at = pool.findIndex(function (v) {
+				return calcValuesMatch(v, consumed[ci]);
+			});
+			if (at === -1) return null;
+			pool.splice(at, 1);
+		}
+		if (pool.length) return null;
+		var text = calcFormatValue(value);
+		return { source: expr, value: value, resultText: text,
+			answerText: expr + ' = ' + text, kind: 'word-problem' };
+	}
+	/* Simple linear equation in one unknown (x + 5 = 12,
+	 * 3x = 21, 2x + 4 = 10, x/3 = 4): structured-head
+	 * perception the expression scanner cannot see. */
+	function calcPerceiveEquation(query) {
+		var s = calcDeLatex(query);
+		if (!/\b(what is|find|solve|value of)\b/i.test(s) &&
+				!/^\s*(?:solve\s+)?[0-9a-z]/i.test(s)) return null;
+		var m = s.match(/([0-9a-zA-Z+\-*/(). ]+)=([0-9a-zA-Z+\-*/(). ]+)/);
+		if (!m) return null;
+		function side(text) {
+			/* Strip prose lead-in ("If x + 5") — multi-letter
+			 * words are never the unknown. */
+			var t = text.trim().replace(/^(?:[A-Za-z]{2,}\s+)+/, '')
+				.replace(/\s+/g, '');
+			if (!t || /[^0-9a-zA-Z+\-*/().]/.test(t)) return null;
+			/* Parenthesised side: only a bare (expr) unwrap. */
+			if (/^\((.+)\)$/.test(t)) t = t.slice(1, -1);
+			if (/[()]/.test(t)) return null;
+			var terms = t.replace(/-/g, '+-').split('+')
+				.filter(function (x) { return x !== ''; });
+			var a = 0, b = 0, varName = null;
+			for (var i = 0; i < terms.length; i++) {
+				var term = terms[i];
+				var vm2 = term.match(/^(-?\d+(?:\.\d+)?)?\*?([a-zA-Z])$/) ||
+					term.match(/^(-?[a-zA-Z])\/(\d+(?:\.\d+)?)$/);
+				if (vm2 && term.indexOf('/') !== -1) {
+					varName = vm2[1].replace('-', '');
+					a += (vm2[1][0] === '-' ? -1 : 1) /
+						parseFloat(vm2[2]);
+				} else if (vm2) {
+					varName = vm2[2];
+					a += vm2[1] == null || vm2[1] === ''
+						? 1 : parseFloat(vm2[1]);
+				} else if (/^-?\d+(?:\.\d+)?$/.test(term)) {
+					b += parseFloat(term);
+				} else return null;
+			}
+			return { a: a, b: b, varName: varName };
+		}
+		var lhs = side(m[1].replace(/^.*?(?=[0-9a-zA-Z(+-])/, ''));
+		var rhs = side(m[2].replace(/[?.!,;].*$/, ''));
+		if (!lhs || !rhs) return null;
+		var varName = lhs.varName || rhs.varName;
+		if (!varName || (lhs.varName && rhs.varName &&
+				lhs.varName !== rhs.varName)) return null;
+		var denom = lhs.a - rhs.a;
+		if (denom === 0) return null;
+		var value = (rhs.b - lhs.b) / denom;
+		if (!isFinite(value)) return null;
+		var text = calcFormatValue(value);
+		return { source: m[0].trim(), value: value,
+			resultText: text,
+			answerText: varName + ' = ' + text, kind: 'equation' };
+	}
+	/* The trace that answers the question, as opposed to a
+	 * subexpression/intermediate perceived along the way:
+	 * structured traces (ledger/equation/unit/date/NL) first,
+	 * else the expression after the last question cue, else
+	 * the longest expression. MC exact-match, the calculator
+	 * candidate, bare-answer replacement, the reasoning
+	 * checkpoint and decline handling all use this one
+	 * primary trace instead of calculations[0] / any-trace. */
+	function calcPrimaryTrace(query, traces) {
+		if (!traces || !traces.length) return null;
+		var structured = traces.filter(function (t) {
+			return t.kind && t.kind !== 'expression' &&
+				typeof t.value === 'number' && isFinite(t.value);
+		});
+		if (structured.length) return structured[0];
+		var q = calcDeLatex(query).replace(/\s+/g, '');
+		var cue = Math.max(q.toLowerCase().lastIndexOf('whatis'),
+			q.toLowerCase().lastIndexOf('howmany'),
+			q.toLowerCase().lastIndexOf('howmuch'),
+			q.toLowerCase().lastIndexOf('calculate'),
+			q.toLowerCase().lastIndexOf('compute'),
+			q.toLowerCase().lastIndexOf('find'));
+		var best = null, bestScore = -Infinity;
+		traces.forEach(function (t) {
+			if (typeof t.value !== 'number' || !isFinite(t.value)) return;
+			var src = String(t.source || '').replace(/\s+/g, '');
+			var at = src ? q.indexOf(src) : -1;
+			var score = src.length + (at > cue && cue !== -1 ? 1000 : 0);
+			if (score > bestScore) { bestScore = score; best = t; }
+		});
+		return best || traces[0];
+	}
+	/* Values a choice actually asserts: a pure numeric
+	 * expression choice (5/4, $\frac{5}{4}$, 1 1/2, $1,250,
+	 * 30%, sqrt(9), 2^3, 408 widgets) asserts its evaluated
+	 * value only — never its component numerals, which used
+	 * to false-exact-match a stem value of 5 or 4. Prose
+	 * choices keep numeral + expression perception. */
+	function calcChoiceValues(text) {
+		var t = calcDeLatex(text).trim()
+			.replace(/^[£€$]\s*/, '').replace(/\.$/, '').trim();
+		var mixed = t.match(/^(-?)(\d+)\s+(\d+)\/(\d+)$/);
+		if (mixed) {
+			var mv = (parseInt(mixed[2], 10) +
+				parseInt(mixed[3], 10) / parseInt(mixed[4], 10)) *
+				(mixed[1] === '-' ? -1 : 1);
+			return isFinite(mv) ? [mv] : [];
+		}
+		var stripped = t.replace(/\s+[a-zA-Z][a-zA-Z ]*$/, '').trim();
+		if (/^[-+0-9.,%+*/^()! ]+$/.test(stripped) &&
+				/\d/.test(stripped) && !/\d\s+\d/.test(stripped)) {
+			try {
+				var v = calcEvaluate(stripped);
+				if (isFinite(v)) return [v];
+			} catch (e) { /* fall through to numerals */ }
+		}
+		if (/^(?:sqrt|cbrt|ln|log|exp|abs|floor|ceil|round)\s*\(/i
+				.test(stripped)) {
+			try {
+				var fv = calcEvaluate(stripped);
+				if (isFinite(fv)) return [fv];
+			} catch (e) { /* fall through */ }
+		}
+		var values = calcNumeralsIn(t).map(calcNumeralValue)
+			.filter(function (x) { return x !== null; });
+		calcPerceive(t).forEach(function (tr) {
+			if (typeof tr.value === 'number' && isFinite(tr.value) &&
+					!values.some(function (x) {
+						return calcValuesMatch(x, tr.value);
+					})) values.push(tr.value);
+		});
+		return values;
+	}
 	function calcPerceive(query) {
-		query = String(query == null ? '' : query).slice(0, 8192);
+		query = calcDeLatex(
+			String(query == null ? '' : query).slice(0, 8192));
 		var traces = [];
 		var masked = calcMaskNonArithmetic(query);
 		var unit = calcPerceiveUnitConversion(query);
-		if (unit) traces.push(unit);
+		if (unit) { unit.kind = 'unit'; traces.push(unit); }
 		var dates = calcPerceiveDateDiff(query);
-		if (dates) traces.push(dates);
+		if (dates) { dates.kind = 'date'; traces.push(dates); }
+		/* Structured perception before NL/expression scanning:
+		 * a word-problem ledger or linear equation is the
+		 * question's actual arithmetic; NL templates and bare
+		 * subexpressions are partial readings of it. */
+		var ledgerTrace = calcPerceiveWordProblem(query);
+		if (ledgerTrace) traces.push(ledgerTrace);
+		var equationTrace = ledgerTrace ? null
+			: calcPerceiveEquation(query);
+		if (equationTrace) traces.push(equationTrace);
 		if (!unit && calcLooksLikeMath(query)) {
 			try {
 				var ans = ToolsEngine.nlAsk(calcWordsToDigits(masked).trim());
@@ -6400,7 +7201,7 @@ var ToolsEngine = (function () {
 							source: String(query).trim(),
 							resultText: resultText,
 							answerText: answerText,
-							value: value,
+							value: value, kind: 'nl',
 						});
 					}
 				}
@@ -6426,6 +7227,7 @@ var ToolsEngine = (function () {
 				traces.push({
 					source: cand, value: v, resultText: text,
 					answerText: cand + ' = ' + text,
+					kind: 'expression',
 				});
 			} catch (e) { /* uncomputable: gate fails closed below */ }
 		});
@@ -6647,7 +7449,8 @@ var ToolsEngine = (function () {
 			}
 		}
 		if (bareNumericLike && calcLooksLikeMath(query)) {
-			var first = report.calculations[0];
+			var first = calcPrimaryTrace(query,
+				report.calculations);
 			if (first && typeof first.value === 'number' &&
 				isFinite(first.value) &&
 				(bareValue === null ||
@@ -6697,6 +7500,11 @@ var ToolsEngine = (function () {
 		hasUncomputable: calcHasUncomputable,
 		statusLine: calcGroundingStatus,
 		latentValue: calcLatentValue,
+		primaryTrace: calcPrimaryTrace,
+		choiceValues: calcChoiceValues,
+		deLatex: calcDeLatex,
+		verifyStepClaims: calcVerifyStepClaims,
+		parseMcQuestion: parseMcQuestion,
 		engines: {
 			CalcEngine: CalcEngine, ToolsEngine: ToolsEngine,
 			DiffEngine: DiffEngine,
@@ -8514,13 +9322,19 @@ var ToolsEngine = (function () {
 	function ensureModules(question) {
 		var jobs = [];
 		var q = String(question || '');
-		if (/(\d\s*[-+*/%^]\s*\d|%\s+of|\bof\s+\d|choose\s+\d|dung:|dsep:|consecutive|together|\bkm\b|\bc to f\b)/i.test(q))
+		if (/(\d\s*[-+*/%^]\s*\d|%\s+of|\bof\s+\d|choose\s+\d|dung:|dsep:|consecutive|together|\bkm\b|\bc to f\b)/i.test(q) ||
+				/* MC + word problems: reason votes inside
+				 * solveMc / competes with the ledger, so it
+				 * must be loaded for those shapes too. */
+				/\([A-F]\)/.test(q) ||
+				(/\d/.test(q) && /\b(how many|how much|remain|left|total|each|equally)\b/i.test(q)))
 			jobs.push(loadModule('stanpress-ai-reason.js', 'StanPressAIReason'));
 		if (/^[a-z][a-z0-9-]*:/i.test(q.trim()) || /\b(sat|walksat|smt|datalog|knapsack|hungarian|stable matching|vickrey)\b/i.test(q))
 			jobs.push(loadModule('stanpress-ai-symbolic.js', 'StanPressAISymbolic'));
 		if (/^(ml|nlp|media|image|audio|table|chart|forecast|anomaly|cluster|classify|stem|readability):/i.test(q.trim()))
 			jobs.push(loadModule('stanpress-ai-ml.js', 'StanPressAIML'));
-		if (/^(task family:|procedural:|coding:|community:|session:|agent memory:)/i.test(q.trim()) || /\b(write|implement|code|function|program)\b[^?]*\b(gcd|vowels|two-fer|in (python|rust|javascript|gdscript))\b/i.test(q))
+		if (/^(task family:|procedural:|coding:|community:|session:|agent memory:)/i.test(q.trim()) || /\b(write|implement|code|function|program)\b[^?]*\b(gcd|vowels|two-fer|in (python|rust|javascript|gdscript))\b/i.test(q) ||
+				codeRequestCue(q))
 			jobs.push(loadModule('stanpress-ai-extra.js', 'StanPressAIExtra'));
 		// Chat-shaped questions: KB facts + fluency/intent/long-form.
 		jobs.push(loadModule('stanpress-ai-reasoning.js',
@@ -8617,7 +9431,7 @@ var ToolsEngine = (function () {
 		}
 
 		var api = {
-			version: '0.6.7',
+			version: '0.6.8',
 			INDEX_VERSION: INDEX_VERSION,
 			norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 			splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,
