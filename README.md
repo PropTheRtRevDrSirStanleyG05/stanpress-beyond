@@ -275,8 +275,10 @@ imply endorsement.
 
 ## Status
 
-**v0.1.13 / Orion-Synthexis 0.6.7 approved for publish by Stanley
-2026-12-26** (fully unified executive incl. Chimera: one candidate
+**v0.1.14 / Orion-Synthexis 0.6.7 approved for publish by Stanley
+2026-12-26** (CI fix: generated fixture avatar, Rust 1.97 toolchain;
+notes in docs/release-notes-v0.1.14.md). **v0.1.13 / plugin 0.6.7
+published 2026-12-26** (fully unified executive incl. Chimera: one candidate
 selection seam with latent + citation scoring for Pseudo-AI, Chimera,
 calculator grounding, knowledge base, reasoning core, code
 verification with active repair/reselection, and the coding harness;

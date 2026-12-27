@@ -73,3 +73,6 @@ qa/ia-media/*
 qa/stanpress-ai/*
 !qa/stanpress-ai/evidence.json
 qa/.*-bundle/
+
+# Generated binary test fixture (scripts/gen-fixture-avatars.mjs; binaries cannot ride snapshot push)
+qa/fixtures/multi-author/public/wp-content/uploads/avatars/*.png

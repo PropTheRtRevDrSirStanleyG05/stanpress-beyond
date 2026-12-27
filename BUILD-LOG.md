@@ -1400,3 +1400,14 @@
   072af28 (v0.1.12 squash) with the unified commit replayed on top;
   pre-realign HEAD 7ea2de2 kept on branch pre-v0.1.13-local-7ea2de2.
   Untracked qa/ screenshots untouched, not committed.
+
+- 2026-12-26 — v0.1.14 CI-fix bump (Stanley approved push + publish
+  after CI green; plugin stays 0.6.7). CI #94 failures: (1) frontend
+  author-profiles 2 tests — fixture pfp
+  qa/fixtures/multi-author/.../avatars/jane-doe.png never committed
+  (binaries cannot ride snapshot push); now generated deterministically
+  by scripts/gen-fixture-avatars.mjs via pretest, gitignored.
+  (2) Rust job rustc 1.94.0 vs cargo-platform 0.3.5 requiring 1.97;
+  CI toolchain + Cargo.toml rust-version raised to 1.97. App
+  0.1.13->0.1.14 consistent; Android versionCode 1014. Release notes
+  docs/release-notes-v0.1.14.md. Untracked qa/ screenshots untouched.
