@@ -9,8 +9,9 @@ packaging and port bookkeeping. Settings toggles are executive
 stage controls. StanPress is fully unified including Chimera (no
 GGUF/API tiers in the plugin; in KeimKern, Chimera Memory Layers are
 shared across Tier 1/Tier 2/Tier 3 via the `ChimeraState` bus). A selection-path unification fix (candidate
-competition in selection) is in progress (2026-12-26); no benchmark
-result is claimed for it yet. Source audited 2026-12-19 at synthexis
+competition in selection), interconnection, latency/parity, and
+citation-hedge fixes landed 2026-12-26 (plugin 0.6.7–0.6.10 /
+KeimKern v0.3.14–v0.3.17 parity; docs/interconnection-parity.md). Source audited 2026-12-19 at synthexis
 `c341b36` (136 Rust files in `src/`, ~210k lines; brain CPU-reference
 math lives in `gpu_pseudo.rs` ll.199–450, delegated to by
 `pseudo_brain.rs`). Status: **ported** (same formulas/constants, parity
@@ -20,7 +21,7 @@ for free GitHub Pages / Cloudflare Pages ToS support).
 
 ### Benchmark scope
 
-The 46-suite scores in the [Synthexis Pseudo-AI report](https://github.com/PropTheRtRevDrSirStanleyG05/synthexis-keimkern-studio/blob/main/docs/benchmarks/pseudo-benchmarks-2026-12-23.md) apply to the tested Synthexis Rust source and its stated configuration only. They are not measurements of this browser plugin and must not be transferred to StanPress as answer-quality, speed, or parity claims. The StanPress plugin needs its own matched browser evaluation before product-level benchmark scores can be stated.
+The 46-suite scores in the [consolidated Synthexis Pseudo-AI report](https://github.com/PropTheRtRevDrSirStanleyG05/synthexis-keimkern-studio/blob/main/docs/benchmarks/pseudo-benchmarks.md) (latest: v0.3.17 hedge-fixed pass 1 OFF pre-memory 7,698/19,221 = 40.05%; pass 2 9B dropped per Stanley's 30-second rule) apply to the tested Synthexis Rust source and its stated configuration only. They are not measurements of this browser plugin and must not be transferred to StanPress as answer-quality, speed, or parity claims. The StanPress plugin needs its own matched browser evaluation before product-level benchmark scores can be stated.
 
 Parity notes: Rust brain/Chimera math is `f32`; JS uses Float32Array +
 `Math.fround` at storage points (tests use Rust tolerances 1e-3–5e-3).

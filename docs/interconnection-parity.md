@@ -65,3 +65,17 @@ mechanisms; fixes mirror KeimKern semantics:
 | MC kb-table | `kb_contribution`: type-scaled tanh soft cap (0.45–3.0), negated commonsense flip −0.6, margin-relative `kb_shrink` | Same formula/caps/shrink in `mcKbContribution` + `solveMc` (raw sum ran to ~+10 and could outvote reason +4 / kb-fact +6 heads); label sets get no kb-table vote | Equivalent |
 | MC choice priors | Length, absolute-term elimination (truthful ×2.2), hedged-choice credit (truthful +0.65), all/none-of-the-above, exact-duplicate penalty | Same priors in `mcChoicePrior` (absent before; truthful myth-echo corpus case now resolves to the hedged choice) | Equivalent |
 | Char-boundary safety | Byte-slice previews panicked mid-char (`calc_tools` parse-error preview); fix slices by chars | JS equivalent: `truncateSafe`/`sliceSafe`/`tailSafe`/`capFirst` (surrogate-pair-safe) on executive truncations incl. calc parse-error preview; `denoisingRewrite` no longer applies a lowercased-string index to the original | Equivalent |
+
+## Hedge-format fix + verification (2026-12-26, v0.3.17 / v0.1.17-0.6.10)
+
+Hedge format rule (both repos): structured/short-form/exact answers
+are never prefixed with hedge prose; the citation hedge is
+metadata-only for those surfaces, textual hedging is prose-only.
+This fixed the v0.3.16 rerun NLI answered-rate collapse. Verified by
+full 46-suite KeimKern pass 1 (preset OFF, pre-memory):
+**7,698/19,221 = 40.05%** (ANLI 173, MNLI 230, XNLI 241, CB 12
+restored; corpus/math gains held); pass 2 post-memory 9B dropped
+per Stanley's 30-second inference-speed rule (600s timeout, rate
+unchanged). Consolidated record: KeimKern
+`docs/benchmarks/pseudo-benchmarks.md`. StanPress has no matched
+browser benchmark score; mechanism parity only.

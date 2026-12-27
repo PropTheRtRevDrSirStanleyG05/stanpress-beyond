@@ -17,9 +17,12 @@ including Chimera (no GGUF/API tiers in the plugin; in KeimKern,
 Chimera is instead shared across tiers via the `ChimeraState` bus).
 Lazy-loaded files are
 packaging; Plugins settings toggles/presets are executive stage
-controls. A selection-path unification fix is in progress
-(2026-12-26) so candidates compete in selection; no benchmark
-result is claimed for it yet.
+controls. The selection-path unification fix landed 2026-12-26
+so candidates compete in selection; interconnection,
+latency/parity, and citation-hedge fixes followed the same day
+(plugin 0.6.8–0.6.10, KeimKern v0.3.15–v0.3.17 parity). KeimKern's
+46-suite hedge-fixed pass 1 measured 40.05% on the Rust source; no
+StanPress browser benchmark score is claimed.
 
 The Chimera-memory stage — composed Chimera layer (LIV, State
 Matrix, Gated DeltaNet, ROSA, SuLoRA, TTT-E2E, JEPA, Titans) — runs

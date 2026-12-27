@@ -124,10 +124,12 @@ executive, not a cross-tier shared layer here. Lazy-loaded files are packaging, 
 settings toggles/presets are executive stage controls (how much of a
 stage runs), not switches for bolt-on AIs. Mechanism parity in
 scope, full-scale constants/tables; see the port ledger. A
-selection-path unification fix is in progress (2026-12-26) so
-candidates compete in the executive's selection stage rather than an
-early route pre-empting them; no benchmark result is claimed for it
-yet. Interconnection audit (2026-12-26) fixed the stage ordering
+selection-path unification, interconnection, latency/parity, and
+citation-hedge fixes landed 2026-12-26 (v0.1.13–v0.1.17 / plugin
+0.6.7–0.6.10, KeimKern v0.3.14–v0.3.17 parity). The KeimKern
+46-suite hedge-fixed pass 1 (OFF, pre-memory) measured
+7,698/19,221 = 40.05% on the Rust source; that is not a StanPress
+browser measurement (see port ledger benchmark scope). Interconnection audit (2026-12-26) fixed the stage ordering
 inside that selection: MC/format parsing and calculator perception
 (word-problem quantity ledger, linear equations, LaTeX, one primary
 trace) run **before** generation, so no generator pre-empts an MC

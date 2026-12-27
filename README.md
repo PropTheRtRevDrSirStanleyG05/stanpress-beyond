@@ -278,7 +278,7 @@ imply endorsement.
 **v0.1.17 / Orion-Synthexis 0.6.10** (citation-hedge format fix:
 structured/short-form answers never prefixed, hedge metadata-only,
 KeimKern v0.3.17 parity; MC corpus/KB gating; unicode-safe
-slicing; notes in docs/release-notes-v0.1.17.md). **v0.1.16 /
+slicing; notes in docs/release-notes-v0.1.17.md; KeimKern parity benchmark pass 1 OFF = 7,698/19,221 = 40.05% on the Rust source, not a StanPress browser score). **v0.1.16 /
 Orion-Synthexis 0.6.9** (latency: inverted-index BM25,
 batch MC bonuses; KeimKern parity: finalize citation stage, diverse
 calculator candidate, router-after-evidence; notes in
