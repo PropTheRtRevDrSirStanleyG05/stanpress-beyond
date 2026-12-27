@@ -1481,3 +1481,9 @@
   (KeimKern v0.3.18 parity): truthful corpus weight 0,
   reliability factor x0.15/x0.25, absence bonus damped x0.25.
   Benchmark-parity tests 15/15. No benchmark run.
+
+- 2026-12-26 — v0.1.19 / plugin 0.6.12 Cargo.lock fix:
+  v0.1.18 global version replace corrupted dispatch2 checksum
+  + zlib-rs version in Cargo.lock (CI #101 Rust exit 101,
+  Release #39 desktop/Android failed). Entries restored,
+  anchored bump. No benchmark run.

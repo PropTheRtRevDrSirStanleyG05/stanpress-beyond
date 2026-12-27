@@ -275,7 +275,7 @@ imply endorsement.
 
 ## Status
 
-**v0.1.18 / Orion-Synthexis 0.6.11** (corpus MC calibration, KeimKern v0.3.18 parity; notes docs/release-notes-v0.1.18.md). **v0.1.17 / Orion-Synthexis 0.6.10** (citation-hedge format fix:
+**v0.1.19 / Orion-Synthexis 0.6.12** (Cargo.lock build fix for v0.1.18 bump corruption; corpus MC calibration, KeimKern v0.3.18 parity; notes docs/release-notes-v0.1.19.md). **v0.1.18 / Orion-Synthexis 0.6.11** (corpus MC calibration; release builds failed on lockfile corruption, superseded by v0.1.19). **v0.1.17 / Orion-Synthexis 0.6.10** (citation-hedge format fix:
 structured/short-form answers never prefixed, hedge metadata-only,
 KeimKern v0.3.17 parity; MC corpus/KB gating; unicode-safe
 slicing; notes in docs/release-notes-v0.1.17.md; KeimKern parity benchmark pass 1 OFF = 7,698/19,221 = 40.05% on the Rust source, not a StanPress browser score). **v0.1.16 /

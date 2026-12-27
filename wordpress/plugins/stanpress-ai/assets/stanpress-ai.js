@@ -9778,7 +9778,7 @@ var ToolsEngine = (function () {
 		}
 
 		var api = {
-			version: '0.6.11',
+			version: '0.6.12',
 			INDEX_VERSION: INDEX_VERSION,
 			norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 			truncateSafe: truncateSafe, sliceSafe: sliceSafe,
