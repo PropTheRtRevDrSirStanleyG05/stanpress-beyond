@@ -1,5 +1,11 @@
 name: Release
 
+# Artifact naming scheme (all release assets, uniform):
+#   StanPress.Beyond_<version>_<platform>-<arch>.<ext>   (desktop: Tauri bundle names)
+#   StanPress.Beyond_<version>_android-arm64.apk
+#   Orion-Synthexis_<plugin-version>_wordpress.zip
+#   latest.json (+ .sig per desktop bundle) — exact name required by the Tauri updater endpoint
+
 # Tag push (v*)  -> build everything and attach to a DRAFT GitHub release.
 # Manual dispatch -> build everything and upload workflow artifacts only
 #                    (no release is created).
@@ -317,53 +323,40 @@ jobs:
           else
             npm run tauri -- android build --apk --debug
           fi
-      - name: Name arm64-only APKs from their native ABI
+      - name: Name APK to match the other release packages
         shell: bash
         run: |
           set -euo pipefail
+          # Scheme: StanPress.Beyond_<version>_android-arm64.apk
+          # (debug/unsigned dispatch builds get a -debug suffix so they
+          # never masquerade as the signed release APK).
+          version="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
+          suffix=""; [ "$signed" = "true" ] || suffix="-debug"
           apk_root="src-tauri/gen/android/app/build/outputs/apk"
           mapfile -d '' apks < <(find "$apk_root" -type f -name '*.apk' -print0)
-          for apk in "${apks[@]}"; do
-            mapfile -t abis < <(
-              unzip -Z1 "$apk" |
-                sed -nE 's#^lib/([^/]+)/[^/]+\.so$#\1#p' |
-                sort -u
-            )
-            if [[ ${#abis[@]} -ne 1 || "${abis[0]}" != "arm64-v8a" ]]; then
-              continue
-            fi
-            base="$(basename "$apk")"
-            if [[ "$base" == *universal* ]]; then
-              out_base="${base//universal/arm64}"
-            elif [[ "$base" == *arm64* ]]; then
-              out_base="$base"
-            else
-              out_base="${base%.apk}-arm64.apk"
-            fi
-            out_dir="$apk_root/arm64/$(basename "$(dirname "$apk")")"
-            out="$out_dir/$out_base"
-            if [[ "$out" == "$apk" ]]; then
-              continue
-            fi
+          if [[ ${#apks[@]} -ne 1 ]]; then
+            echo "::error::Expected exactly one APK, found ${#apks[@]}: ${apks[*]}"
+            exit 1
+          fi
+          apk="${apks[0]}"
+          mapfile -t abis < <(
+            unzip -Z1 "$apk" |
+              sed -nE 's#^lib/([^/]+)/[^/]+\.so$#\1#p' |
+              sort -u
+          )
+          if [[ ${#abis[@]} -ne 1 || "${abis[0]}" != "arm64-v8a" ]]; then
+            echo "::error::APK native ABIs are not arm64-only: ${abis[*]:-none}"
+            exit 1
+          fi
+          out="$apk_root/StanPress.Beyond_${version}_android-arm64${suffix}.apk"
+          if [[ "$out" != "$apk" ]]; then
             if [[ -e "$out" ]]; then
-              echo "::error::Refusing to overwrite existing arm64 APK: $out"
+              echo "::error::Refusing to overwrite existing APK: $out"
               exit 1
             fi
-            mkdir -p "$out_dir"
             mv -- "$apk" "$out"
-            echo "Renamed arm64-only APK: $base -> $out"
-          done
-          while IFS= read -r -d '' apk; do
-            mapfile -t abis < <(
-              unzip -Z1 "$apk" |
-                sed -nE 's#^lib/([^/]+)/[^/]+\.so$#\1#p' |
-                sort -u
-            )
-            if [[ ${#abis[@]} -eq 1 && "${abis[0]}" == "arm64-v8a" && ( "$apk" == *universal* ) ]]; then
-              echo "::error::Arm64-only APK still has a universal label: $apk"
-              exit 1
-            fi
-          done < <(find "$apk_root" -type f -name '*.apk' -print0)
+          fi
+          echo "Release APK name: $(basename "$out")"
       - name: Verify APK contains bundled Playground assets
         shell: bash
         run: |
@@ -407,7 +400,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: orion-synthexis-plugin
-          path: dist/orion-synthexis-*.zip
+          path: dist/Orion-Synthexis_*.zip
           if-no-files-found: error
           retention-days: 30
       - name: Attach plugin zip to release (tag pushes only)
@@ -415,4 +408,4 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.ref_name }}" dist/orion-synthexis-*.zip --clobber
+        run: gh release upload "${{ github.ref_name }}" dist/Orion-Synthexis_*.zip --clobber
