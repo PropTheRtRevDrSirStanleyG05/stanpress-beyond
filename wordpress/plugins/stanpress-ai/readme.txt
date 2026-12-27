@@ -4,7 +4,7 @@ Tags: ai, chat, knowledge base, coding, static site
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.6.10
+Stable tag: 0.6.11
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -82,7 +82,7 @@ needed for the static-export workflow.
 
 == Changelog ==
 
-= 0.6.10 =
+= 0.6.11 =
 * Citation-hedge format fix (KeimKern parity): unsupported
   structured/short-form answers (entailment labels, MC letters,
   numerals, yes/no, short spans) are never prefixed with

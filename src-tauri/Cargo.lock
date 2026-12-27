@@ -881,7 +881,7 @@ dependencies = [
 name = "dispatch2"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
+checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51018ae1abfb97adbd38"
 dependencies = [
  "bitflags",
  "block2",
@@ -3805,7 +3805,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "stanpress-beyond"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "android-native-keyring-store",
  "anyhow",
@@ -5932,7 +5932,7 @@ dependencies = [
 
 [[package]]
 name = "zlib-rs"
-version = "0.6.10"
+version = "0.6.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 

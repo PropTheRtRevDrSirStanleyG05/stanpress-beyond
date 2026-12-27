@@ -1937,7 +1937,7 @@
 		 * corpus vote at all. All-numeric gating is applied by the
 		 * caller, which owns the parsed choice values. */
 		var corpusWeight = type === 'general' || type === 'definition' ? 1
-			: type === 'truthful' ? 0.35
+			: type === 'truthful' ? 0
 			: type === 'medical' ? 0.6 : 0;
 		if ((ql.indexOf('how would') !== -1 || ql.indexOf('how does') !== -1 ||
 			ql.indexOf('how did') !== -1) &&
@@ -1947,6 +1947,31 @@
 		}
 		if (labelSet || q.length >= 2000) corpusWeight = 0;
 		return { type: type, corpusWeight: corpusWeight, labelSet: labelSet };
+	}
+	/* Corpus reliability by question shape (KeimKern
+	 * corpus_reliability_factor): retrieval support measures
+	 * topical association, not the asked relation, for
+	 * named-person social vignettes (x0.15) and full-sentence
+	 * choices restating a question stem (x0.25). */
+	function mcCorpusReliabilityFactor(stem, choices) {
+		var q = String(stem || '');
+		var ql = q.toLowerCase();
+		var factor = 1;
+		var ws = q.split(/\s+/).filter(Boolean);
+		var namedPerson = ws.some(function (w, i) {
+			if (!i) return false;
+			var prev = ws[i - 1];
+			return /[a-z]$/.test(prev) && /^[A-Z][a-z]/.test(w);
+		});
+		var social = ['how would', 'how does', 'how did', 'what will',
+			'what would', 'want', 'feel', 'describe', 'happen', 'react']
+			.some(function (x) { return ql.indexOf(x) !== -1; });
+		if (namedPerson && social) factor = Math.min(factor, 0.15);
+		var avg = choices.length ? choices.reduce(function (a, c) {
+			return a + String(c).split(/\s+/).filter(Boolean).length;
+		}, 0) / choices.length : 0;
+		if (avg >= 6 && q.indexOf('?') !== -1) factor = Math.min(factor, 0.25);
+		return factor;
 	}
 	/* Calibrated KB+commonsense contribution (KeimKern
 	 * kb_contribution): type-scaled, tanh soft-capped so a direct
@@ -2366,6 +2391,8 @@
 					.filter(Boolean).length <= 3;
 		});
 		if (allNumeric) gate.corpusWeight = 0;
+		gate.corpusFactor = mcCorpusReliabilityFactor(stem,
+			parsed.choices.map(function (c) { return c.text; }));
 		var choiceLens = parsed.choices.map(function (c) {
 			return Math.max(1, c.text.length);
 		}).sort(function (a, b) { return a - b; });
@@ -9751,11 +9778,12 @@ var ToolsEngine = (function () {
 		}
 
 		var api = {
-			version: '0.6.10',
+			version: '0.6.11',
 			INDEX_VERSION: INDEX_VERSION,
 			norm: norm, words: words, tokenize: tokenize, contentWords: contentWords,
 			truncateSafe: truncateSafe, sliceSafe: sliceSafe,
 			mcQuestionType: mcQuestionType, mcKbContribution: mcKbContribution,
+			mcCorpusReliabilityFactor: mcCorpusReliabilityFactor,
 			splitSentences: splitSentences, htmlToText: htmlToText, extractTitle: extractTitle,
 			Bm25: Bm25, Brain: Brain, Cfc: Cfc, Deq: Deq,
 		tokenHv: tokenHv, bundle: bundle, cosine: cosine,

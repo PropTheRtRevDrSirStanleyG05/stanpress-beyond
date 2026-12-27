@@ -1476,3 +1476,8 @@
   round above (MC corpus/KB gating, unicode-safe slicing).
   Targeted tests 91/91. Release notes docs/release-notes-v0.1.17.md.
   App 0.1.16->0.1.17, plugin 0.6.9->0.6.10.
+
+- 2026-12-26 — v0.1.18 / plugin 0.6.11 corpus MC calibration
+  (KeimKern v0.3.18 parity): truthful corpus weight 0,
+  reliability factor x0.15/x0.25, absence bonus damped x0.25.
+  Benchmark-parity tests 15/15. No benchmark run.

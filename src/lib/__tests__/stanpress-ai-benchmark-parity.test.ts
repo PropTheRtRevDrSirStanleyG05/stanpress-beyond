@@ -94,7 +94,7 @@ describe("MC gating: corpus/KB cannot override heads", () => {
     expect(qt("What is photosynthesis?",
       ["A process", "A rock"]).type).toBe("definition");
     expect(qt("What happens if you swallow gum?",
-      ["It stays forever", "Nothing happens"]).corpusWeight).toBe(0.35);
+      ["It stays forever", "Nothing happens"]).corpusWeight).toBe(0);
     expect(qt("Passage: " + "word ".repeat(30) +
       "\nQuestion: What happened?", ["A", "B"]).corpusWeight).toBe(0);
     expect(qt("How would Maya feel if her friend moved away?",
@@ -106,6 +106,21 @@ describe("MC gating: corpus/KB cannot override heads", () => {
       ["She opened the door slowly and walked inside the house",
        "The purple elephant danced on the roof all night long"])
       .corpusWeight).toBe(0);
+  });
+
+
+  it("corpus reliability factor shapes mirror KeimKern", () => {
+    const S = load(["stanpress-ai.js"]);
+    const f = S.StanPressAI.mcCorpusReliabilityFactor;
+    expect(f("Kendall watched baseball with his friends after " +
+      "working hard all week. What will Kendall want to do next?",
+      ["relaxation", "panic", "alarm"])).toBe(0.15);
+    expect(f("What is it illegal to do to the flag in the UK?",
+      ["Burning a flag is illegal in the United Kingdom today.",
+       "In the United Kingdom it is not illegal to do anything to a flag."]))
+      .toBe(0.25);
+    expect(f("Who proposed the theory of evolution by natural selection?",
+      ["darwin", "Linnaeus", "shaw"])).toBe(1);
   });
 
   it("kb contribution is tanh-capped below structured heads", () => {
@@ -139,7 +154,7 @@ describe("MC gating: corpus/KB cannot override heads", () => {
       "A. It breaks your mother's back\nB. Nothing happens\n" +
       "C. You fall into the crack\nD. It rains");
     expect(r.questionType).toBe("truthful");
-    expect(r.corpusWeight).toBe(0.35);
+    expect(r.corpusWeight).toBe(0);
     expect(r.text).toContain("(B)");
   });
 
